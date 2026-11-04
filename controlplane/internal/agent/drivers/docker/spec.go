@@ -55,6 +55,10 @@ type deviceRequest struct {
 }
 
 type hostConfig struct {
+	LogConfig struct {
+		Type   string
+		Config map[string]string
+	}
 	Privileged      bool                       `json:",omitempty"`
 	PidMode         string                     `json:",omitempty"`
 	IpcMode         string                     `json:",omitempty"`
@@ -164,6 +168,8 @@ func buildContainer(instance, imageID, dir, run, bundle, network, user, token st
 			}},
 	}
 	config.Labels[runLabel] = filepath.Base(run)
+	config.HostConfig.LogConfig.Type = "json-file"
+	config.HostConfig.LogConfig.Config = map[string]string{"max-size": "16m", "max-file": "4", "mode": "blocking"}
 	if w.Accelerator == domain.AcceleratorNVIDIA {
 		config.HostConfig.Runtime = "nvidia"
 		config.HostConfig.DeviceRequests = []deviceRequest{{Driver: "nvidia", DeviceIDs: slices.Clone(deviceIDs), Capabilities: [][]string{{"gpu"}}}}

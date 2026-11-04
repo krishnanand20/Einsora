@@ -217,3 +217,17 @@ func TestSize(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownDockerHistoryGapIsSaidOnce(t *testing.T) {
+	f := newFixture(t, domain.RegionLocal)
+	p := output.Piece{Stream: domain.StreamStdout, Source: "docker-output", Discontinuity: true, Data: []byte("safe output\n")}
+	f.append(p, 1<<20, testutil.T0)
+	f.append(p, 1<<20, testutil.T0)
+	chunks := f.chunks()
+	if len(chunks) != 2 || chunks[0].Stream != domain.StreamEinsora || !strings.Contains(chunks[0].Text, "byte count is unknown") || chunks[1].Text != "safe output\n" {
+		t.Fatalf("Docker loss was omitted or duplicated: %+v", chunks)
+	}
+	if f.state(domain.StreamStdout).LostBytes != 0 {
+		t.Fatal("unknown loss was misreported as an exact byte count")
+	}
+}

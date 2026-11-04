@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/krishnanand20/einsora/controlplane/internal/agent"
+	"github.com/krishnanand20/einsora/controlplane/internal/agent/protocol"
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 )
 
@@ -65,5 +67,63 @@ func TestReadOutput(t *testing.T) {
 	}
 	if _, _, _, err := d.ReadOutput(ctx, id, domain.StreamEinsora, 0, 100); err == nil {
 		t.Error("read a stream drivers don't have")
+	}
+}
+
+func TestMissingStartedOutputIsAnError(t *testing.T) {
+	d, _ := newDriver(t)
+	ctx := context.Background()
+	w := notebook(1)
+	if err := d.Run(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Remove(ctx, w.ID) })
+	status(t, d, w.ID, ready)
+	if err := os.Remove(filepath.Join(d.dir(w.ID), "logs", "stdout.log")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ReadOutputWindow(ctx, w.ID, domain.StreamStdout, 0, 100); err == nil {
+		t.Fatal("missing started output was treated as an empty stream")
+	}
+	w.Attempt++
+	if err := d.Run(ctx, w); err == nil {
+		t.Fatal("a new admission recreated missing committed output")
+	}
+
+}
+
+type outputSink struct{}
+
+func (outputSink) Sync(context.Context, protocol.SyncRequest) (protocol.SyncResponse, error) {
+	return protocol.SyncResponse{}, nil
+}
+func (outputSink) Output(_ context.Context, req protocol.OutputRequest) (protocol.OutputResponse, error) {
+	var out protocol.OutputResponse
+	for _, c := range req.Chunks {
+		out.Streams = append(out.Streams, protocol.OutputCursor{ID: c.ID, Stream: c.Stream, Source: c.Source, Next: c.Offset + int64(len(c.Data))})
+	}
+	return out, nil
+}
+func TestAgentCanDeleteBeforeNativeProcessStarts(t *testing.T) {
+	d, _ := newDriver(t)
+	ctx := context.Background()
+	w := notebook(1)
+	// Force a real preparation path which never creates a process (the fixture's uv is false).
+	lock, _ := envs.ReadFile("envs/" + runtimeRef + ".txt")
+	_, env := d.envDir(runtimeRef, lock)
+	if err := os.Remove(filepath.Join(env, ".einsora-ready")); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Run(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	a := agent.New(outputSink{}, []agent.Driver{d}, nil, "test", slog.New(slog.DiscardHandler))
+	w.Mode = protocol.ModeRemove
+	if !a.Apply(ctx, []protocol.Desired{w}) {
+		t.Fatal("could not apply removal")
+	}
+	all, err := d.Statuses(ctx)
+	if err != nil || len(all) != 0 {
+		t.Fatalf("never-started workload could not be deleted: %+v %v", all, err)
 	}
 }

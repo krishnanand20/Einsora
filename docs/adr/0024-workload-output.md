@@ -6,6 +6,10 @@
 - **Builds on:** ADR-0015 (logs and transparency: what's collected, for whom, 14 days), ADR-0016 (the
   agent protocol), ADR-0017 (native drivers)
 
+> **Amended by [ADR-0025](0025-bounded-driver-output.md):** Docker output is collected, local
+> prefixes are reclaimed with durable offsets, and deletion waits for asynchronous writers to stop.
+> Read errors retain output for retry; Docker history gaps are disclosed even when their size is unknown.
+
 ## Context
 
 ADR-0015 decided that a workload's owner can read its output (stdout and stderr), follow it live, and

@@ -23,6 +23,28 @@ type OutputReader interface {
 	ReadOutput(ctx context.Context, id uuid.UUID, stream domain.OutputStream, offset int64, max int) (data []byte, source string, size int64, err error)
 }
 
+// OutputWindowReader also reports a retained stream's absolute start. Offsets before it are
+// missing output, counted by the control plane. Discontinuity reports a Docker history gap whose
+// original byte count the daemon cannot provide.
+type OutputWindowReader interface {
+	ReadOutputWindow(context.Context, uuid.UUID, domain.OutputStream, int64, int) (OutputWindow, error)
+}
+
+type OutputWindow struct {
+	Data          []byte
+	Source        string
+	Offset, Size  int64
+	Discontinuity bool
+}
+
+func readOutput(ctx context.Context, r OutputReader, id uuid.UUID, stream domain.OutputStream, offset int64, limit int) (OutputWindow, error) {
+	if reader, ok := r.(OutputWindowReader); ok {
+		return reader.ReadOutputWindow(ctx, id, stream, offset, limit)
+	}
+	data, source, size, err := r.ReadOutput(ctx, id, stream, offset, limit)
+	return OutputWindow{Data: data, Source: source, Offset: offset, Size: size}, err
+}
+
 const (
 	// outputEvery is how often the agent sends new output.
 	outputEvery = time.Second
@@ -44,6 +66,7 @@ type outputCursor struct {
 	source         string
 	next           int64
 	partialSince   time.Time // when a partial line was first held back
+	readFailing    bool
 }
 
 // outputSource is a workload whose output a driver keeps.
@@ -95,9 +118,9 @@ func (a *Agent) shipOutput(ctx context.Context, from []outputSource, flush, prun
 		}
 	}
 	for range flushRounds {
-		req := a.outputRequest(ctx, from, flush)
+		req, readable := a.outputRequest(ctx, from, flush)
 		if len(req.Chunks) == 0 {
-			return true
+			return readable
 		}
 		resp, err := a.conn.Output(ctx, req)
 		if err != nil {
@@ -121,14 +144,15 @@ func (a *Agent) shipOutput(ctx context.Context, from []outputSource, flush, prun
 }
 
 // outputRequest gathers what to send. Call with a.outMu held.
-func (a *Agent) outputRequest(ctx context.Context, from []outputSource, flush bool) protocol.OutputRequest {
+func (a *Agent) outputRequest(ctx context.Context, from []outputSource, flush bool) (protocol.OutputRequest, bool) {
 	req := protocol.OutputRequest{Version: protocol.Version}
+	readable := true
 	size := 0
 	now := a.clock()
 	for _, s := range from {
 		for _, stream := range outputStreams {
 			if len(req.Chunks) == protocol.MaxOutputChunks || size >= protocol.MaxOutputRequest {
-				return req
+				return req, false
 			}
 			k := outputKey{s.id, stream}
 			cur := a.out[k]
@@ -141,34 +165,50 @@ func (a *Agent) outputRequest(ctx context.Context, from []outputSource, flush bo
 			}
 			if !cur.known {
 				// Where does the control plane have it up to? It answers with the offset to send from.
-				if _, source, _, err := s.r.ReadOutput(ctx, s.id, stream, 0, 0); err == nil {
-					req.Chunks = append(req.Chunks, protocol.OutputChunk{ID: s.id, Stream: stream, Source: source})
+				if window, err := readOutput(ctx, s.r, s.id, stream, 0, 0); err == nil {
+					req.Chunks = append(req.Chunks, protocol.OutputChunk{ID: s.id, Stream: stream, Source: window.Source, Offset: window.Offset})
+				} else {
+					a.outputReadError(k, cur, err)
+					readable = false
 				}
 				continue
 			}
 			limit := min(protocol.MaxOutputChunk, protocol.MaxOutputRequest-size)
-			data, source, fileSize, err := s.r.ReadOutput(ctx, s.id, stream, cur.next, limit)
+			window, err := readOutput(ctx, s.r, s.id, stream, cur.next, limit)
 			if err != nil {
+				a.outputReadError(k, cur, err)
+				readable = false
 				continue
 			}
-			offset, restart := cur.next, false
-			if source != cur.source || fileSize < cur.next {
+			restart := false
+			if window.Source != cur.source || window.Size < cur.next {
 				// A new file, or this one started over: send it from the start.
-				restart, offset = source == cur.source, 0
-				if data, source, _, err = s.r.ReadOutput(ctx, s.id, stream, 0, limit); err != nil {
+				restart = window.Source == cur.source
+				if window, err = readOutput(ctx, s.r, s.id, stream, 0, limit); err != nil {
+					a.outputReadError(k, cur, err)
+					readable = false
 					continue
 				}
 			}
+			cur.readFailing = false
+			data, source, offset := window.Data, window.Source, window.Offset
 			data = sendable(cur, data, limit, flush, now)
 			if len(data) == 0 && offset == cur.next && source == cur.source {
 				continue
 			}
 			req.Chunks = append(req.Chunks, protocol.OutputChunk{ID: s.id, Stream: stream, Source: source,
-				Restart: restart, Offset: offset, Data: data})
+				Restart: restart, Offset: offset, Data: data, Discontinuity: window.Discontinuity})
 			size += len(data)
 		}
 	}
-	return req
+	return req, readable
+}
+
+func (a *Agent) outputReadError(k outputKey, cur *outputCursor, err error) {
+	if !cur.readFailing {
+		a.log.Warn("couldn't read workload output; retaining it for retry", "workload", k.id, "stream", k.stream, "err", redact.Secrets(err.Error()))
+	}
+	cur.readFailing = true
 }
 
 // sendable is what of data, read up to limit bytes, to send now. Output is cut only between lines,

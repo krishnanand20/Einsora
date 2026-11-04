@@ -286,5 +286,5 @@ CLI commands take a workload's name or ID: a name is looked up among the caller'
 - **Models:** `einsora-ml ingest` validates, then caches per machine or region (Phases 2–3)
 - **Access:** on the control plane's machine, the access proxy opens notebooks and serves endpoints to API tokens (built, ADR-0017). A relay through the control plane to workloads on other machines, and VM SSH (Phase 2).
 - **Usage API:** `GET /v1/usage`, for reports and fairness, never money (Phase 2)
-- **Logs** ([ADR-0015](../adr/0015-logs-and-transparency.md)): workload output (built, [ADR-0024](../adr/0024-workload-output.md); the docker driver's next), and the per-tenant activity log (Phase 2)
+- **Logs** ([ADR-0015](../adr/0015-logs-and-transparency.md)): workload output (native and Docker, [ADR-0024](../adr/0024-workload-output.md), with bounded local retention and explicit gaps in [ADR-0025](../adr/0025-bounded-driver-output.md)), and the per-tenant activity log (Phase 2)
 - **Operations:** `/metrics`, admission aging (Phase 3). Leader election is the region lease (built).

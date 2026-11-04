@@ -12,6 +12,9 @@ import (
 // applied. Check effective limits and isolation before any first start or recovered start.
 func (d *Driver) checkProtection(info containerInfo, st state) error {
 	h := info.HostConfig
+	if h.LogConfig.Type != "json-file" || h.LogConfig.Config["max-size"] != "16m" || h.LogConfig.Config["max-file"] != "4" || h.LogConfig.Config["mode"] != "blocking" {
+		return fmt.Errorf("docker did not apply bounded workload output logging")
+	}
 	mem := st.Desired.MemoryMiB * 1024 * 1024
 	if info.Config.User != d.user || h.Privileged || h.PidMode != "" || h.IpcMode != "" && h.IpcMode != "private" ||
 		h.NetworkMode != d.network(st.Desired.ID) || len(h.PortBindings) > 0 || h.PublishAllPorts || !h.ReadonlyRootfs || !h.Init || h.AutoRemove ||

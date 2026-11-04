@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -30,6 +31,7 @@ type fakeContainer struct {
 	info     containerInfo
 	listener net.Listener
 	server   *http.Server
+	output   []testOutputLine
 }
 type fakeEngine struct {
 	mu                sync.Mutex
@@ -194,6 +196,14 @@ func (f *fakeEngine) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch parts[1] {
+		case "logs":
+			for _, line := range c.output {
+				data := []byte(line.stamp + " " + line.text)
+				header := [8]byte{line.stream}
+				binary.BigEndian.PutUint32(header[4:], uint32(len(data))) //nolint:gosec // bounded test fixture
+				_, _ = w.Write(header[:])
+				_, _ = w.Write(data)
+			}
 		case "json":
 			if f.inspectFailures > 0 {
 				f.inspectFailures--
@@ -487,7 +497,7 @@ func TestAgentCanRemoveAnOrphanAfterParkingIt(t *testing.T) {
 	if err := os.Remove(filepath.Join(d.dir(w.ID), "state.json")); err != nil {
 		t.Fatal(err)
 	}
-	a := agent.New(nil, []agent.Driver{d}, nil, "test", slog.New(slog.DiscardHandler))
+	a := agent.New(outputSink{}, []agent.Driver{d}, nil, "test", slog.New(slog.DiscardHandler))
 	if !a.Apply(ctx, nil) {
 		t.Fatal("could not park an unlisted workload")
 	}

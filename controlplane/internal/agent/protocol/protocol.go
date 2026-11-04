@@ -45,10 +45,11 @@ type OutputChunk struct {
 	Stream domain.OutputStream `json:"stream"` // stdout or stderr
 	// Source is the driver's identity for the stream's file. The control plane starts the stream
 	// over at 0 when it changes, or when Restart says the file started over by itself.
-	Source  string `json:"source"`
-	Restart bool   `json:"restart,omitempty"`
-	Offset  int64  `json:"offset"`
-	Data    []byte `json:"data,omitempty"`
+	Source        string `json:"source"`
+	Restart       bool   `json:"restart,omitempty"`
+	Offset        int64  `json:"offset"`
+	Data          []byte `json:"data,omitempty"`
+	Discontinuity bool   `json:"discontinuity,omitempty"` // Docker history has a gap of unknown size before this data
 }
 
 // OutputResponse says, for each stream in the request, where to send from next.

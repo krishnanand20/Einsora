@@ -90,6 +90,9 @@ func outputNotes(w domain.Workload, states []domain.OutputState) (bool, []string
 		collected = false
 		notes = append(notes, fmt.Sprintf("The %s driver doesn't send workload output to Einsora yet. Its timeline shows every step Einsora took.", w.Driver))
 	}
+	if w.Driver == domain.DriverDocker {
+		notes = append(notes, "Docker keeps a bounded output buffer. Each read covers up to 4096 recent records; earlier output may already be unavailable when collection begins. Initial and missing-anchor snapshots omit their first line through its newline to avoid leaking a credential fragment. Gaps are marked in the output; Docker cannot report their original byte count.")
+	}
 	var lost, trimmed, expired int64
 	for _, st := range states {
 		lost, trimmed, expired = lost+st.LostBytes, trimmed+st.TrimmedBytes, expired+st.ExpiredBytes

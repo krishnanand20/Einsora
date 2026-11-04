@@ -2,10 +2,16 @@ package agent
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/protocol"
+	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 )
 
 // Output is cut only between lines, unless one line is longer than a whole chunk, so redaction
@@ -42,5 +48,33 @@ func TestSendable(t *testing.T) {
 	}
 	if got := sendable(cur, []byte("loading"), protocol.MaxOutputChunk, false, now.Add(outputPartialAfter)); string(got) != "loading" {
 		t.Errorf("after waiting = %q", got)
+	}
+}
+
+type unreadableOutput struct{}
+
+func (unreadableOutput) ReadOutput(context.Context, uuid.UUID, domain.OutputStream, int64, int) ([]byte, string, int64, error) {
+	return nil, "", 0, errors.New("read failed")
+}
+func TestUnreadableOutputIsNotConsideredFlushed(t *testing.T) {
+	a := New(nil, nil, nil, "test", slog.New(slog.DiscardHandler))
+	if a.shipOutput(context.Background(), []outputSource{{id: uuid.New(), r: unreadableOutput{}}}, true, false) {
+		t.Fatal("read failure allowed deletion before output was flushed")
+	}
+}
+
+type retainedOutput struct{ unreadableOutput }
+
+func (retainedOutput) ReadOutputWindow(_ context.Context, _ uuid.UUID, _ domain.OutputStream, offset int64, _ int) (OutputWindow, error) {
+	return OutputWindow{Source: "retained", Offset: max(offset, 1024), Size: 1030, Data: []byte("after\n")}, nil
+}
+func TestRetainedOutputReportsAbsoluteGap(t *testing.T) {
+	a := New(nil, nil, nil, "test", slog.New(slog.DiscardHandler))
+	id := uuid.New()
+	a.out[outputKey{id, domain.StreamStdout}] = &outputCursor{known: true, source: "retained", next: 0}
+	a.out[outputKey{id, domain.StreamStderr}] = &outputCursor{known: true, ignored: true}
+	req, ok := a.outputRequest(context.Background(), []outputSource{{id: id, r: retainedOutput{}}}, true)
+	if !ok || len(req.Chunks) != 1 || req.Chunks[0].Offset != 1024 || string(req.Chunks[0].Data) != "after\n" {
+		t.Fatalf("retention lost the absolute offset: %+v %v", req, ok)
 	}
 }

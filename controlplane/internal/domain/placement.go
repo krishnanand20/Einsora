@@ -191,7 +191,7 @@ func LookupDriver(driver string) (DriverSpec, bool) {
 			Accelerators: []AcceleratorKind{AcceleratorCPU}}, true
 	case DriverDocker:
 		return DriverSpec{Isolation: IsolationWeak, OS: "linux", Kinds: notebooksAndEndpoints,
-			Accelerators: []AcceleratorKind{AcceleratorNVIDIA, AcceleratorCPU}}, true
+			Accelerators: []AcceleratorKind{AcceleratorNVIDIA, AcceleratorCPU}, CapturesOutput: true}, true
 	case DriverLibvirt:
 		return DriverSpec{Isolation: IsolationStrong, OS: "linux", Kinds: []WorkloadKind{KindVM},
 			Accelerators: []AcceleratorKind{AcceleratorNVIDIA, AcceleratorCPU}}, true

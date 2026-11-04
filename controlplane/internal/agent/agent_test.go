@@ -520,3 +520,37 @@ func TestRemovalWaitsForItsOutput(t *testing.T) {
 		t.Errorf("sent %q; want everything, including the partial line and what it wrote as it stopped", sent)
 	}
 }
+
+func TestRemovalWaitsForAsynchronousWriterToStop(t *testing.T) {
+	ctx := context.Background()
+	c := &conn{}
+	d := sim.New(domain.AcceleratorApple)
+	a := agent.New(c, []agent.Driver{lingering{d}}, macInventory, "test", slog.New(slog.DiscardHandler))
+	if _, err := a.Sync(ctx, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	w := gpuWorkload(protocol.ModeRun)
+	a.Apply(ctx, []protocol.Desired{w})
+	w.Mode = protocol.ModeRemove
+	a.Apply(ctx, []protocol.Desired{w})
+	if got := statuses(t, a, c)[w.ID]; got.Code != protocol.CodeSendingOutput {
+		t.Fatalf("removed a live asynchronous writer: %+v", got)
+	}
+	d.Write(w.ID, domain.StreamStderr, "late shutdown output\n")
+	if err := d.Stop(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.Apply(ctx, []protocol.Desired{w})
+	if _, still := statuses(t, a, c)[w.ID]; still {
+		t.Fatal("stopped writer was not removed")
+	}
+	found := false
+	for _, ch := range c.output {
+		if strings.Contains(string(ch.Data), "late shutdown output") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("lost output written while asynchronous stop was pending")
+	}
+}

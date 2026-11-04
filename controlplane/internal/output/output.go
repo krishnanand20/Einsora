@@ -20,11 +20,12 @@ import (
 // Piece is what an agent sent for one of a workload's streams: Data from Offset on, in the stream
 // the driver identifies as Source. Restart says the stream started over at 0 under the same Source.
 type Piece struct {
-	Stream  domain.OutputStream
-	Source  string
-	Restart bool
-	Offset  int64
-	Data    []byte
+	Stream        domain.OutputStream
+	Source        string
+	Restart       bool
+	Offset        int64
+	Data          []byte
+	Discontinuity bool
 }
 
 // Append stores p for workload w and returns the offset the stream is stored up to, where its agent
@@ -51,6 +52,11 @@ func Append(ctx context.Context, q store.Queries, w domain.Workload, p Piece, ma
 		st.Source, st.Next = p.Source, 0
 	}
 	data := p.Data
+	if p.Discontinuity && len(data) > 0 && p.Offset >= st.Next {
+		if err := add(ctx, q, w.ID, domain.StreamEinsora, fmt.Sprintf("%s before this point may be missing: Docker's buffered history was rotated or unavailable; its original byte count is unknown\n", p.Stream), 0, now); err != nil {
+			return 0, err
+		}
+	}
 	switch {
 	case p.Offset > st.Next:
 		gap := p.Offset - st.Next

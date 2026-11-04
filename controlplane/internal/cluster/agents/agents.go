@@ -235,7 +235,7 @@ func (h *Hub) Output(ctx context.Context, id uuid.UUID, req protocol.OutputReque
 				continue
 			}
 			next, err := output.Append(ctx, q, w, output.Piece{Stream: c.Stream, Source: c.Source, Restart: c.Restart,
-				Offset: c.Offset, Data: c.Data}, h.opts.OutputMaxBytes, now)
+				Offset: c.Offset, Data: c.Data, Discontinuity: c.Discontinuity}, h.opts.OutputMaxBytes, now)
 			if err != nil {
 				return err
 			}

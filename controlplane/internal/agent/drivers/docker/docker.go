@@ -148,7 +148,7 @@ func (d *Driver) name(st state) string {
 }
 func (d *Driver) network(id uuid.UUID) string { return "einsora-" + d.instance + "-" + id.String() }
 func (d *Driver) policy(kind domain.WorkloadKind) string {
-	text := "docker-isolation-v1"
+	text := "docker-isolation-v2-output"
 	if kind == domain.KindEndpoint {
 		text += d.bundle
 	}
@@ -279,6 +279,9 @@ func (d *Driver) Run(ctx context.Context, w protocol.Desired) error {
 		return agent.WithCode(protocol.CodeDevicesBusy, fmt.Errorf("the previous attempt has not stopped"))
 	}
 	if known {
+		if err := d.collectOutput(ctx, w.ID); err != nil {
+			return err
+		}
 		if err := d.removeContainer(ctx, previous); err != nil {
 			return err
 		}

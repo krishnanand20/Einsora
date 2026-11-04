@@ -538,6 +538,21 @@ func (a *Agent) removeFrom(ctx context.Context, d Driver, id uuid.UUID, refuse f
 		if stopErr != nil {
 			a.log.Warn("driver couldn't stop a workload before removing it", "workload", id, "driver", d.Name(), "err", redact.Secrets(stopErr.Error()))
 		}
+		if stopErr == nil {
+			// Drivers stop asynchronously. Flush only after the last writer really stopped;
+			// otherwise its shutdown messages can arrive after the apparent EOF.
+			sts, err := d.Statuses(ctx)
+			if err != nil {
+				refuse(id, protocol.StateProgressing, protocol.CodeSendingOutput)
+				return false
+			}
+			for _, st := range sts {
+				if st.ID == id && active(st.State) {
+					refuse(id, protocol.StateProgressing, protocol.CodeSendingOutput)
+					return false
+				}
+			}
+		}
 		if !a.shipOutput(ctx, []outputSource{{id, r}}, true, false) && stopErr == nil {
 			refuse(id, protocol.StateProgressing, protocol.CodeSendingOutput)
 			return false

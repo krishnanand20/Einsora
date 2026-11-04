@@ -44,6 +44,7 @@ internal/agent/         the node agent: syncs with the control plane and runs wo
   drivers/macosnative/  macos-native (darwin): JupyterLab (Apple GPU or CPU), MLX endpoints, and llama.cpp endpoints (Apple GPU or CPU;
                         a pinned release checked by SHA-256, llamacpp.go) in hashed uv environments under sandbox-exec
   drivers/docker/       docker (Linux): owner-only JupyterLab, NVIDIA vLLM, and llama.cpp (NVIDIA or CPU) through a local rootful Engine
+  drivers/logfile/      private output windows, durable retained offsets, and filesystem block reclamation (ADR-0025)
   drivers/pythonruntime/ shared embedded Python model policy and workers (regenerate with ml/scripts/bundle_native.py)
 internal/metering/      usage accounting: events → metered intervals → hourly usage records (no money)
 internal/output/        workload output (ADR-0024): stores what agents ship, credentials removed, and trims and expires it, counting what's removed

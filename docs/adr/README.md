@@ -26,6 +26,7 @@ identifiers to Einsora's.
 | [0022](0022-llama-cpp-endpoints.md) | **llama.cpp endpoints:** one pinned release (checked by SHA-256 on Macs, by digest in Docker), a separate GGUF endpoint image, one quantization per source, no silent CPU offload | Proposed (implemented; real Metal and Linux runs pending) |
 | [0024](0024-workload-output.md) | **Workload output:** agents ship stdout and stderr with an `Output` call at confirmed offsets; the control plane keeps it in the store, credentials removed, 14 days and 64 MiB per workload; lost, trimmed, and uncollected output is always said | Proposed (built for macos-native; docker next) |
 | [0023](0023-releases-and-packaging.md) | **Releases and packaging:** GoReleaser from tags on `main`, checksums signed with Sigstore (keyless), an install script that checks them, packages, a Homebrew formula built from source (no notarization), and `einsora service` as the user | Proposed (built; `v0.1.0-rc.1` released) |
+| [0025](0025-bounded-driver-output.md) | **Bounded driver output:** Docker collection, durable local offsets, block reclamation, and explicit output gaps | Proposed (implemented; live Docker verification pending) |
 | [0001](0001-kubernetes-kubevirt-gpu-operator.md) | Kubernetes, KubeVirt, and the GPU Operator | Accepted; Datacenter profile only (0012) |
 | [0002](0002-k3s-single-node-first.md) | k3s with embedded etcd | Accepted; Datacenter profile only (0012) |
 | [0003](0003-language-split.md) | Go for the core platform, Python for the ML layer, TypeScript for the dashboard | Accepted |

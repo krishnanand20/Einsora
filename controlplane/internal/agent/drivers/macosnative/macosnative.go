@@ -36,6 +36,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/krishnanand20/einsora/controlplane/internal/agent"
+	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/logfile"
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/process"
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/pythonruntime"
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/protocol"
@@ -265,8 +266,10 @@ type state struct {
 	MemoryMiB int64               `json:"memory_mib,omitempty"`
 	// Accelerator and VCPUs are an endpoint's allocation, which llama.cpp is started with (Metal or
 	// CPU, and its threads). Empty in older state files, whose endpoints all ran MLX.
-	Accelerator domain.AcceleratorKind `json:"accelerator,omitempty"`
-	VCPUs       int                    `json:"vcpus,omitempty"`
+	Accelerator    domain.AcceleratorKind `json:"accelerator,omitempty"`
+	VCPUs          int                    `json:"vcpus,omitempty"`
+	OutputTracked  bool                   `json:"output_tracked,omitempty"`
+	OutputExpected bool                   `json:"output_expected,omitempty"` // cumulative across stops and admissions
 }
 
 // runNameLen is the length of a run directory's name: short, for socket paths.
@@ -373,7 +376,16 @@ func (d *Driver) Run(_ context.Context, w protocol.Desired) error {
 	if known && process.Alive(st.Proc) {
 		return agent.WithCode(protocol.CodeInvalid, errors.New("another attempt is still running"))
 	}
+	if known && (st.OutputExpected || st.Proc.PID > 0) {
+		for _, name := range []string{"stdout.log", "stderr.log"} {
+			if _, err := os.Lstat(filepath.Join(d.dir(w.ID), "logs", name)); err != nil {
+				return agent.WithCode(protocol.CodeDriverProblem, fmt.Errorf("previously expected workload output is unavailable: %w", err))
+			}
+		}
+	}
 	data := filepath.Join(d.dir(w.ID), "data")
+	_, dataErr := os.Stat(data)
+	existingData := dataErr == nil
 	if _, err := os.Stat(data); errors.Is(err, os.ErrNotExist) {
 		if known {
 			// It ran here before, and its data is gone: never hand it a fresh, empty disk.
@@ -392,6 +404,8 @@ func (d *Driver) Run(_ context.Context, w protocol.Desired) error {
 	next := state{Attempt: w.Attempt, Phase: phasePreparing, Run: st.Run, Token: token, Runtime: w.Runtime.Ref, Kind: w.Kind,
 		Sandbox: d.sandboxFingerprint(w.Kind, w.Runtime.Ref), ModelURI: w.ModelURI, MemoryMiB: w.MemoryMiB,
 		Accelerator: w.Accelerator, VCPUs: w.VCPUs}
+	next.OutputTracked = true
+	next.OutputExpected = st.OutputExpected || st.Proc.PID > 0 || known && !st.OutputTracked || !known && existingData
 	if next.Run == "" {
 		if next.Run, err = d.newRunName(); err != nil {
 			return err
@@ -484,6 +498,13 @@ func (d *Driver) launch(w protocol.Desired, st state, lock []byte) {
 	spec := d.notebook(w.ID, env, st)
 	if w.Kind == domain.KindEndpoint {
 		spec = d.endpoint(w, env, st)
+	}
+	// Persist the expectation before handing writable descriptors to a child. Missing committed
+	// output is never reclassified as "never created" by a stop, restart, or restored admission.
+	st.OutputTracked, st.OutputExpected = true, true
+	if err := d.writeState(w.ID, st); err != nil {
+		d.opts.Log.Error("couldn't record expected workload output", "workload", w.ID, "err", err)
+		return
 	}
 	proc, err := process.Start(spec)
 	if err != nil {
@@ -888,35 +909,31 @@ func tail(out []byte) string {
 	return string(out)
 }
 
-// ReadOutput implements agent.OutputReader (ADR-0024): a workload's logs/stdout.log and
-// logs/stderr.log, which the agent writes and its sandbox can't touch, opened without following a
-// symlink all the same. The source is the file's inode, so a replaced file starts over.
-func (d *Driver) ReadOutput(_ context.Context, id uuid.UUID, stream domain.OutputStream, offset int64, limit int) ([]byte, string, int64, error) {
+// ReadOutput implements the legacy view; the agent uses ReadOutputWindow for retained offsets.
+func (d *Driver) ReadOutput(ctx context.Context, id uuid.UUID, stream domain.OutputStream, offset int64, limit int) ([]byte, string, int64, error) {
+	w, err := d.ReadOutputWindow(ctx, id, stream, offset, limit)
+	return w.Data, w.Source, w.Size, err
+}
+
+// ReadOutputWindow reclaims old disk blocks while the child keeps appending to the same inode.
+// Returning the retained offset lets the hub count exactly what was not shipped before retention.
+func (d *Driver) ReadOutputWindow(_ context.Context, id uuid.UUID, stream domain.OutputStream, offset int64, limit int) (agent.OutputWindow, error) {
 	name := map[domain.OutputStream]string{domain.StreamStdout: "stdout.log", domain.StreamStderr: "stderr.log"}[stream]
 	if name == "" {
-		return nil, "", 0, fs.ErrNotExist
+		return agent.OutputWindow{}, fs.ErrNotExist
 	}
-	f, err := os.OpenFile(filepath.Join(d.dir(id), "logs", name), os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // the driver's own log file, never through a symlink
-	if err != nil {
-		return nil, "", 0, err
+	lock := d.lock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	data, source, first, size, err := logfile.Read(filepath.Join(d.dir(id), "logs", name), offset, limit, logfile.KeepBytes)
+	// Keep 14a's external source identity so an upgrade does not replay the retained tail.
+	if i := strings.LastIndexByte(source, '-'); i >= 0 {
+		source = "inode-" + source[i+1:]
 	}
-	defer func() { _ = f.Close() }()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, "", 0, err
+	if errors.Is(err, fs.ErrNotExist) {
+		if st, known, readErr := d.readState(id); readErr == nil && known && st.OutputTracked && !st.OutputExpected {
+			return agent.OutputWindow{Source: "native-empty-" + id.String() + "-" + string(stream)}, nil
+		}
 	}
-	sys, ok := fi.Sys().(*syscall.Stat_t)
-	if !fi.Mode().IsRegular() || !ok {
-		return nil, "", 0, fmt.Errorf("%s isn't a regular file", name)
-	}
-	source, size := fmt.Sprintf("inode-%d", sys.Ino), fi.Size()
-	if limit <= 0 || offset < 0 || offset >= size {
-		return nil, source, size, nil
-	}
-	buf := make([]byte, min(int64(limit), size-offset))
-	n, err := f.ReadAt(buf, offset)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, "", 0, err
-	}
-	return buf[:n], source, size, nil
+	return agent.OutputWindow{Data: data, Source: source, Offset: first, Size: size}, err
 }

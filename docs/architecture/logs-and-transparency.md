@@ -32,8 +32,20 @@ owner only.
   and a note in the output marks where output was lost.
 - **Deleted workloads** keep their output until it expires. Deleting one waits until its last output
   has reached the control plane (its status says so meanwhile), so nothing it printed is lost unsaid.
-- **Not collected:** the inside of VMs (below), and runtimes that don't send it yet: Kubernetes
-  (Loki, Phase 3) and, for now, the Linux docker driver (roadmap step 14b). Reading those says so.
+- **Docker output is collected** through the local Engine API into a private spool. Each read covers
+  up to 4096 recent records. Docker keeps four 16 MiB files for new workloads. History may already
+  have rotated before collection begins, or during a burst/outage; a fixed note marks a missing
+  resume anchor, whose original byte count Docker cannot provide. The first line after initial
+  collection or a history gap is omitted, through its newline, so a credential suffix cannot leak.
+  This can omit a complete first line too; Docker logs and exports always explain the limit.
+- **Local files retain about 64 MiB per stream while the agent reads them** ([ADR-0025](../adr/0025-bounded-driver-output.md)).
+  Old disk blocks are reclaimed without replacing a running process's open descriptor. The
+  retained prefix begins on a line boundary, and exact skipped local bytes are counted as lost.
+  Logical file lengths remain large; `du` shows actual disk allocation. Native files can exceed
+  the target between polls and grow while the agent is offline. APFS or a Linux filesystem with
+  hole-punch support is required; an unsupported filesystem produces an operator error and holds
+  deletion for retry. Missing committed logs also block deletion instead of being treated as empty.
+- **Not collected:** the inside of VMs (below), and Kubernetes output (Loki, Phase 3). Reading those says so.
 
 ```bash
 einsora logs lab           # everything kept
@@ -102,7 +114,7 @@ For privacy, some things are never collected, so they can't be in any log. The p
 
 - **The inside of your VMs.** You have root, so read their logs over SSH. The timeline still shows every step the platform took.
 - **Guest workloads on community hosts:** only the driver's own status lines ([observability](observability.md#user-data-in-logs)).
-- **Output from runtimes that don't send it yet** (Kubernetes, and for now Linux docker): the export's `output_logs` says so.
+- **Output from runtimes that don't send it yet** (Kubernetes): the export's `output_logs` says so.
 
 ## Examples
 
@@ -138,7 +150,7 @@ your own `X-Request-ID`, it's logged as `client_request_id` for correlation and 
 | Stream | Solo and Lab | Datacenter |
 |---|---|---|
 | Timeline, usage | The store (SQLite or Postgres) | Postgres |
-| Workload output | Agents send it to the control plane, which keeps it in the store (built for macos-native; docker next) | Loki (Alloy ships pod logs), read by the API through the log store (planned) |
+| Workload output | Agents send it to the control plane, which keeps it in the store (built for macos-native and Docker) | Loki (Alloy ships pod logs), read by the API through the log store (planned) |
 | System logs | stderr and `EINSORA_LOG_FILE` | stderr, collected by Loki |
 
 The API reads output logs from the log store, never from the runtime directly (rule 1).

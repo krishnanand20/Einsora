@@ -74,7 +74,7 @@ checks each machine:
   reserve exact physical UUIDs; CPU containers use runc with no GPUs. Missing toolkit support never
   changes an allocation to CPU. Unknown owned containers remain visible through parking and explicit
   removal, with durable cleanup records. Outbound network access includes the LAN; this is weak,
-  owner-only isolation. Disk quotas and output export are still planned. Linux/CUDA validation is pending.
+  owner-only isolation. Disk quotas are still planned; workload output is collected through the Engine API, with bounded private spools (ADR-0025). Linux/CUDA validation is pending.
 - Native CPU notebooks and endpoints can still use Metal (owner code controls its device choice; a
   CPU endpoint's llama.cpp is started with `--device none`, but the sandbox can't enforce that). The
   controller and agent therefore reserve the Apple GPU exclusively while one is active, including
@@ -213,3 +213,9 @@ Einsora is software. **Whoever operates an instance is responsible** for the law
 - **Solo** keeps everything on the user's own machine.
 - **Labs and pools** hold account data, so their operator needs a privacy notice (GDPR, DPDP, CCPA and others apply to operators), an acceptable use policy, and a way to handle abuse reports and lawful requests.
 - **Models** come with their own licences, and users must follow them.
+
+Driver output is read only from private regular files without following symlinks or shared hard
+links. Local reclamation preserves absolute offsets, skips an incomplete first line to prevent
+credential-fragment leaks, and reports exact local gaps. Docker history loss has an explicit system
+note when its original byte count is unknown. Missing committed files or failed reads cannot count
+as EOF during deletion; asynchronous writers must stop first ([ADR-0025](../adr/0025-bounded-driver-output.md)).

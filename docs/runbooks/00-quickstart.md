@@ -364,3 +364,23 @@ cd controlplane
 EINSORA_TEST_NATIVE_ENV=/absolute/path/to/native/envs/jupyterlab-pytorch-mps-<hash> \
   go test ./internal/agent/drivers/macosnative -run TestRealNotebook -count=1 -v
 ```
+
+### Local output retention
+
+`einsora logs <workload> -f` and the dashboard's Output view include native and Docker workloads.
+Docker buffers are bounded to four 16 MiB files for new containers. Each collection reads up to
+4096 recent records; initial and missing-anchor snapshots omit their first line to avoid exposing
+a credential fragment. Their logs and exports say so, and mark unknown-size gaps. An upgrade stops
+older Docker containers for the new logging policy; restart them explicitly to use it.
+
+The agent reclaims old blocks from local output files, keeping about 64 MiB per stdout/stderr
+stream while it reads them. It preserves the running writer's descriptor. `du` shows allocated
+space; `ls -l` still shows the full logical length. The retained tail starts at a line boundary,
+and skipped local bytes are counted as lost. Native output can grow while the agent is offline,
+and bursts can exceed the target between reads. APFS or Linux hole-punch support is required;
+unsupported filesystems or missing committed logs produce operator errors and keep deletion waiting
+for retry. Read the operator log before manually changing any workload files.
+
+Deletion waits for writers to stop and their final output to be sent. The control plane's separate
+14-day/64-MiB-per-workload retention still applies to what was received. See
+[output retention](../architecture/logs-and-transparency.md#workload-output).
