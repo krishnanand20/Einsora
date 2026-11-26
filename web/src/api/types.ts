@@ -189,4 +189,41 @@ export interface Machine {
   last_seen_at?: string;
   workloads: number; // your workloads holding it now
   created_at: string;
+  /** Absent for an in-process Solo agent. Only public certificate lifecycle metadata. */
+  agent_certificate?: {
+    status: "active" | "expired" | "revoked" | "not_yet_valid";
+    expires_at: string;
+    revoked_at?: string;
+  };
+}
+
+// Network-agent enrollment. Only the create response includes a bootstrap secret.
+export interface AgentEnrollment {
+  id: string;
+  machine_id: string;
+  name: string;
+  region: string;
+  created_at: string;
+  expires_at: string;
+  used_at?: string;
+  revoked_at?: string;
+}
+
+export interface AgentEnrollmentList extends List<AgentEnrollment> {
+  enabled: boolean;
+  /** The fixed region of this API's enrollment listener; absent when disabled. */
+  region?: string;
+}
+
+export interface CreatedAgentEnrollment extends AgentEnrollment {
+  token: string;
+  server_url: string;
+  ca_sha256: string;
+}
+
+export interface CreateAgentEnrollmentInput {
+  name?: string;
+  machine_id?: string;
+  region?: string;
+  password?: string; // required for local sessions; development authentication has no password
 }

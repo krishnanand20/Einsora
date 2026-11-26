@@ -43,6 +43,9 @@ type Options struct {
 	// OutputMaxBytes is how much output each workload keeps; beyond it, its oldest output is
 	// removed, and readers are told (ADR-0024).
 	OutputMaxBytes int64
+	// AuthorizeRemote rechecks durable credentials before cached remote inventory is used.
+	// It is called outside the hub mutex. In-process agents use their local registration.
+	AuthorizeRemote func(context.Context, uuid.UUID) error
 }
 
 const (
@@ -551,8 +554,8 @@ func (h *Hub) Capacity(ctx context.Context) (cluster.Capacity, error) {
 		h.mu.Unlock()
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	out := cluster.Capacity{Machines: []cluster.MachineCapacity{}, Settling: settling}
+	remote := map[uuid.UUID]bool{}
 	for id, s := range h.sessions {
 		if !s.hasInventory || s.inventoryRefused || !h.online(s) {
 			continue
@@ -563,6 +566,18 @@ func (h *Hub) Capacity(ctx context.Context) (cluster.Capacity, error) {
 			mc.Drivers = append(mc.Drivers, cluster.Driver{Name: d.Name, Accelerators: slices.Clone(d.Accelerators)})
 		}
 		out.Machines = append(out.Machines, mc)
+		remote[id] = !s.local
+	}
+	h.mu.Unlock()
+	if h.opts.AuthorizeRemote != nil {
+		allowed := out.Machines[:0]
+		for _, m := range out.Machines {
+			if remote[m.ID] && h.opts.AuthorizeRemote(ctx, m.ID) != nil {
+				continue
+			}
+			allowed = append(allowed, m)
+		}
+		out.Machines = allowed
 	}
 	slices.SortFunc(out.Machines, func(a, b cluster.MachineCapacity) int { return cmp.Compare(a.ID.String(), b.ID.String()) })
 	return out, nil
@@ -594,14 +609,24 @@ func (h *Hub) nudge(id uuid.UUID) {
 }
 
 // Observe reports what the workload's agent last said, with reasons from a fixed vocabulary.
-func (h *Hub) Observe(_ context.Context, ref cluster.Ref) (cluster.Observed, string, error) {
+func (h *Hub) Observe(ctx context.Context, ref cluster.Ref) (cluster.Observed, string, error) {
 	if ref.MachineID == uuid.Nil {
 		return cluster.ObservedAbsent, "", nil // never placed on a machine
+	}
+	authorized := true
+	if h.opts.AuthorizeRemote != nil {
+		h.mu.Lock()
+		current, exists := h.sessions[ref.MachineID]
+		remote := exists && !current.local
+		h.mu.Unlock()
+		if remote {
+			authorized = h.opts.AuthorizeRemote(ctx, ref.MachineID) == nil
+		}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s, ok := h.sessions[ref.MachineID]
-	if !ok || !s.statusesKnown || !h.online(s) {
+	if !ok || !s.statusesKnown || !h.online(s) || !authorized {
 		offlineSince := h.started
 		if ok && s.lastSync.After(offlineSince) {
 			offlineSince = s.lastSync
@@ -675,6 +700,11 @@ func RegisterLocal(ctx context.Context, st store.Store, id uuid.UUID, owner, nam
 			case err == nil && existing.Region != region:
 				return domain.Errorf(domain.CodeConflict, "this machine is registered in region %s, not %s; a machine never moves region", existing.Region, region)
 			case err == nil:
+				if _, err := q.AgentCertificate(ctx, existing.TenantID, existing.ID); err == nil {
+					return domain.Errorf(domain.CodeConflict, "this identity belongs to a network agent")
+				} else if !domain.IsNotFound(err) {
+					return err
+				}
 				m = existing
 				return nil
 			case !domain.IsNotFound(err):
@@ -689,6 +719,11 @@ func RegisterLocal(ctx context.Context, st store.Store, id uuid.UUID, owner, nam
 				if existing.Name == name {
 					if existing.Region != region {
 						return domain.Errorf(domain.CodeConflict, "machine %s is registered in region %s, not %s; a machine never moves region", name, existing.Region, region)
+					}
+					if _, err := q.AgentCertificate(ctx, existing.TenantID, existing.ID); err == nil {
+						return domain.Errorf(domain.CodeConflict, "this machine name belongs to a network agent")
+					} else if !domain.IsNotFound(err) {
+						return err
 					}
 					m = existing
 					return nil

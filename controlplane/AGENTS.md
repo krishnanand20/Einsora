@@ -9,7 +9,7 @@ darwin/arm64** (rule 11): run `make build-all` from the repo root.
 
 ```
 cmd/einsora/            main: wiring only. Server subcommands: up (Solo: everything in one process) | service | api | controller |
-                        metering | migrate | seed | dev (planned: agent | gateway | backup | restore). up.go: the
+                        metering | migrate | seed | dev | agent | enroll-token (planned: gateway | backup | restore). up.go: the
                         data directory per OS, Solo's defaults, and the first-run account
                         client.go: CLI client commands workloads | machines | catalog | launch | stop | start | delete | events | logs | export
 internal/domain/        types, the state machine, and error codes. Imports nothing internal.
@@ -26,6 +26,7 @@ internal/api/           HTTP handlers (stdlib net/http); thin, and calls the ser
 internal/webui/         the dashboard built into the binary (make web-embed copies web/dist), with its security headers
 internal/access/        the access proxy (ADR-0017): opens a running workload at w-<id>.localhost with a one-time ticket
 internal/auth/          authenticators: Local (API tokens and session cookies, with the CSRF check), OIDC (JWT), and Dev (header)
+internal/agentidentity/ machine certificate identities, regional CA/CSR issuance and pinned enrollment (no runtime or store)
 internal/credential/    argon2id password hashing, and random tokens stored only as SHA-256 hashes
 internal/redact/        removes credentials from URIs and free text; imports nothing internal, so the agent can use it
 internal/client/        Go client for the /v1 API, used by the CLI commands (and tests); keeps exports byte-for-byte
@@ -37,8 +38,10 @@ internal/cluster/       Backend interface (runtime-neutral: Capacity, Run, Park,
 internal/controller/    reconcile loop: admit → observe → park → remove; placement.go decides where workloads run
 internal/agent/         the node agent: syncs with the control plane and runs workloads through drivers
   protocol/             the Sync messages, status codes, and the fixed reasons they map to
+  transport/            bounded HTTPS/mTLS protocol.Conn and hub adapter (ADR-0026); registration/region/revocation authorization required
   drivers/sim/          a driver that runs nothing (development and tests only)
   drivers/inventory/    CPUs, memory, and GPUs, per OS behind build tags
+  drivers/identityfiles/ owner-only atomic key/identity envelopes (ADR-0027)
   drivers/hostlock/     one agent per machine: an OS lock (flock) on its state directory
   drivers/process/      the process supervisor for native drivers: process groups, log files, start-time checks (Unix)
   drivers/macosnative/  macos-native (darwin): JupyterLab (Apple GPU or CPU), MLX endpoints, and llama.cpp endpoints (Apple GPU or CPU;
@@ -52,11 +55,13 @@ internal/devseed/       dev tenants (acme and globex untrusted, internal trusted
 internal/testutil/      fixtures: real catalog, seeded store, manual clock
 migrations/             goose SQL files embedded into the binary: postgres/ and sqlite/, one file per version in each
 (planned) internal/agent/drivers/    macosvz, macoscontainer, libvirt (Phase 2)
-(planned) the HTTPS agent transport, enrolment, and agent certificates (Phase 2)
+cmd/einsora/agent.go   opt-in regional TLS listener, CA persistence and remote agent command (ADR-0027)
+cmd/einsora/agent_renew.go automatic machine-certificate renewal in the remote agent (ADR-0028)
+cmd/einsora/agent_tokens.go local operator enrollment/renewal/revocation command
 ```
 
-Allowed imports flow downward: `api → service → store, domain`; `controller → service, cluster, store`;
-`cluster/agents → agent/protocol, store, catalog`; `agent → agent/protocol, domain`; `access → store, credential,
+Allowed imports flow downward: `api → service → store, domain, credential, agentidentity`; `controller → service, cluster, store`;
+`cluster/agents → agent/protocol, store, catalog`; `agent → agent/protocol, agentidentity, domain`; `access → store, credential,
 domain` (it finds workloads through an interface the agent backend implements). `api` must never import
 `cluster`, `controller`, `agent`, or `access`; `agent` never imports `store` or `cluster` (an agent knows only what it's
 told); and `domain` imports nothing internal.
@@ -94,7 +99,7 @@ told); and `domain` imports nothing internal.
 The [roadmap's Phase 1 task breakdown](../docs/roadmap.md#task-breakdown-the-solo-foundation-next-code-change)
 has the full list. Until it lands:
 
-- **Profiles and agents (ADR-0012, ADR-0013, ADR-0016):** don't assume Kubernetes, Postgres, or Linux outside their own packages. Everything above `cluster.Backend` and `store.Store` must work with the agent backend and SQLite. Agents joining over the network (HTTPS with mutual TLS, enrolment tokens, per-machine certificates) are Phase 2.
+- **Profiles and agents (ADR-0012, ADR-0013, ADR-0016):** don't assume Kubernetes, Postgres, or Linux outside their own packages. Everything above `cluster.Backend` and `store.Store` must work with the agent backend and SQLite. Networked agents with pinned enrollment, mutual TLS, persisted credentials and manual renewal are implemented (Phase 2, ADR-0027); dashboard enrollment and automatic renewal (ADR-0028) are built; mixed-machine verification remains.
 - **Regions (ADR-0009):** don't write code that assumes one region. Every workload, machine, and usage record carries one; the controller reconciles `Options.Region` only; regional queries (`WorkloadsInStates`, `GPUsAllocated`) take a `region` parameter.
 - **Fallbacks (ADR-0010):** don't treat the requested class (`gpu_class`) as the class that runs. Capacity, usage accounting, and display use `placed_class`, which the controller's `place` step records at admission, as `controller/placement.go` chose. `service.Transition` refuses provisioning or a metered state for an unplaced workload.
 - **Sharing (ADR-0014):** invite lists will join `Machine.CanHost`, and per-machine trust the placement in `controller/placement.go`. Keep placement logic there, in one place.

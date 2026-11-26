@@ -28,7 +28,7 @@ the CLI or dashboard and download a complete copy. Only secrets are redacted, an
 | Profile | For | Install |
 |---|---|---|
 | **Solo** | One person, one machine | One binary: `einsora up`, installed with a script or a package (the first release candidate, `v0.1.0-rc.1`, is out), or built from source |
-| **Lab** | Classes, teams, home labs, small companies, with mixed Mac and Linux machines | `einsora up` on one machine and `einsora agent` on the rest (planned) |
+| **Lab** | Classes, teams, home labs, small companies, with mixed Mac and Linux machines | `einsora up` on one machine and `einsora agent` on the rest ([Lab setup](docs/runbooks/lab-agents.md); relay and wider Lab features planned) |
 | **Datacenter** | Startups at scale, enterprises, big tech | Kubernetes with KubeVirt, KServe, and the GPU Operator ([deploy/](deploy/), [infra/](infra/)) |
 
 Every machine is **private by default**. Owners can share an idle machine with invited people, or with a
@@ -55,7 +55,7 @@ Details are in [docs/architecture/overview.md](docs/architecture/overview.md).
 ## Repository layout
 
 ```
-controlplane/   Go: the einsora binary — API, controller, usage accounting, (planned) node agent, dashboard host
+controlplane/   Go: the einsora binary — API, controller, usage accounting, node agent, dashboard host
 ml/             Python: model validation, ingestion, endpoint benchmarks, GPU burn-in
 web/            TypeScript: the dashboard
 deploy/         Datacenter profile: helmfile for cluster add-ons, cluster-config chart, einsora chart
@@ -126,9 +126,9 @@ hardware validation is pending.
 
 | | Built | Planned |
 |---|---|---|
-| Control plane | API, lifecycle, quotas, controller, usage accounting, SQLite, Postgres, and in-memory stores, Kubernetes backend, regions, machines, and placement in the data model, timeline and log export, workload output (`einsora logs`), CLI client, local accounts, `einsora up` (Solo, with the dashboard built in), in-process agent, Mac native and Linux Docker drivers, endpoints with vLLM, MLX, and llama.cpp (GGUF, also on CPU), `einsora service` (launchd and systemd), and the release pipeline (install script, .deb and .rpm, a Homebrew formula, Sigstore-signed checksums) | the first full release, `v0.1.0` (`v0.1.0-rc.1` is out), networked agents, VM drivers, choosing a region, fallback placement, sharing, activity log |
+| Control plane | API, lifecycle, quotas, controller, usage accounting, SQLite, Postgres, and in-memory stores, Kubernetes backend, regions, machines, and placement in the data model, timeline and log export, workload output (`einsora logs`), CLI client, local accounts, `einsora up` (Solo, with the dashboard built in), in-process and network agents (enrollment, manual renewal and revocation), Mac native and Linux Docker drivers, endpoints with vLLM, MLX, and llama.cpp (GGUF, also on CPU), `einsora service` (launchd and systemd), and the release pipeline (install script, .deb and .rpm, a Homebrew formula, Sigstore-signed checksums) | the first full release, `v0.1.0` (`v0.1.0-rc.1` is out), mixed-machine verification, VM drivers, choosing a region, fallback placement, sharing, activity log |
 | ML layer | Model validator (safetensors and GGUF), ingestion and endpoint model fetching (one GGUF quantization per source), benchmarking, GPU burn-in (CUDA and Metal) | Live runs on Linux with CUDA |
-| Dashboard | Workload list, launch form, workload timeline and full-log download, Machines page, built into the binary | Sharing, usage reports |
+| Dashboard | Workload list, launch form, workload timeline and full-log download, Machines page with enrollment, certificate status, renewal and revocation controls, built into the binary | Sharing, usage reports |
 | Datacenter | Charts, add-ons, Ansible, runbooks (rendered and linted, not yet run on hardware) | Production validation |
 
 The full plan is in the [roadmap](docs/roadmap.md). Your Mac is enough hardware for Phases 1–2.

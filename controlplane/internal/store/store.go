@@ -25,6 +25,25 @@ type Store interface {
 // System-wide methods are for the controller and metering only — never call them from
 // request handlers (AGENTS.md rule 8).
 type Queries interface {
+	// Agent enrollment (ADR-0027). Hash lookups are authentication-only exceptions to
+	// tenant scoping, like session/token lookups. The enrollment row is locked until commit.
+	CreateAgentEnrollment(ctx context.Context, e domain.AgentEnrollment) error
+	ListAgentEnrollments(ctx context.Context, tenantID uuid.UUID) ([]domain.AgentEnrollment, error)
+	AgentEnrollmentByHash(ctx context.Context, hash string) (domain.AgentEnrollment, error)
+	UseAgentEnrollment(ctx context.Context, tenantID, id uuid.UUID, keyHash string, at time.Time) error
+	RevokeAgentEnrollment(ctx context.Context, tenantID, id uuid.UUID, at time.Time) error
+	CreateAgentCertificate(ctx context.Context, c domain.AgentCertificate) error
+	// ReplaceAgentCertificate is renewal with a token (ADR-0027), which also recovers a revoked
+	// machine: it clears the revocation, and any previous fingerprint.
+	ReplaceAgentCertificate(ctx context.Context, c domain.AgentCertificate, expectedFingerprint string) error
+	// RenewAgentCertificate is a machine's own renewal (ADR-0028): it replaces the certificate only
+	// while its fingerprint is expectedFingerprint and it isn't revoked, in the same statement, so a
+	// revocation in between is never undone. Not found otherwise. It records the replaced
+	// fingerprint as PreviousFingerprint.
+	RenewAgentCertificate(ctx context.Context, c domain.AgentCertificate, expectedFingerprint string) error
+	AgentCertificate(ctx context.Context, tenantID, machineID uuid.UUID) (domain.AgentCertificate, error)
+	AgentCertificateByFingerprint(ctx context.Context, fingerprint string) (domain.AgentCertificate, error)
+	RevokeAgentCertificate(ctx context.Context, tenantID, machineID uuid.UUID, at time.Time) error
 	// Tenants and quotas
 	CreateTenant(ctx context.Context, t domain.Tenant) error
 	TenantBySlug(ctx context.Context, slug string) (domain.Tenant, error)

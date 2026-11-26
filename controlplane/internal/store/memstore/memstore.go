@@ -37,6 +37,8 @@ type outputKey struct {
 }
 
 type data struct {
+	enrollments  map[uuid.UUID]domain.AgentEnrollment
+	certificates map[uuid.UUID]domain.AgentCertificate
 	tenants      map[uuid.UUID]domain.Tenant
 	users        map[uuid.UUID]domain.User
 	sessions     map[string]domain.Session
@@ -57,16 +59,18 @@ type data struct {
 
 func New() *Store {
 	return &Store{d: data{
-		tenants:   map[uuid.UUID]domain.Tenant{},
-		users:     map[uuid.UUID]domain.User{},
-		sessions:  map[string]domain.Session{},
-		tokens:    map[uuid.UUID]domain.APIToken{},
-		machines:  map[uuid.UUID]domain.Machine{},
-		leases:    map[string]lease{},
-		tickets:   map[string]domain.AccessTicket{},
-		quotas:    map[quotaKey]domain.Quota{},
-		workloads: map[uuid.UUID]domain.Workload{},
-		usage:     map[usageKey]domain.UsageRecord{},
+		enrollments:  map[uuid.UUID]domain.AgentEnrollment{},
+		certificates: map[uuid.UUID]domain.AgentCertificate{},
+		tenants:      map[uuid.UUID]domain.Tenant{},
+		users:        map[uuid.UUID]domain.User{},
+		sessions:     map[string]domain.Session{},
+		tokens:       map[uuid.UUID]domain.APIToken{},
+		machines:     map[uuid.UUID]domain.Machine{},
+		leases:       map[string]lease{},
+		tickets:      map[string]domain.AccessTicket{},
+		quotas:       map[quotaKey]domain.Quota{},
+		workloads:    map[uuid.UUID]domain.Workload{},
+		usage:        map[usageKey]domain.UsageRecord{},
 
 		outputState: map[outputKey]domain.OutputState{},
 		outputSeq:   map[uuid.UUID]int64{},
@@ -89,6 +93,8 @@ func (s *Store) Close()                     {}
 
 func (d *data) clone() data {
 	c := *d
+	c.enrollments = maps.Clone(d.enrollments)
+	c.certificates = maps.Clone(d.certificates)
 	c.tenants = maps.Clone(d.tenants)
 	c.users = maps.Clone(d.users)
 	c.sessions = maps.Clone(d.sessions)

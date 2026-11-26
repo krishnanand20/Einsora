@@ -18,6 +18,7 @@ import (
 
 // Run executes the suite. newStore must return an empty store.
 func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
+	t.Run("AgentIdentity", func(t *testing.T) { testAgentIdentity(t, newStore(t)) })
 	t.Run("TenantScoping", func(t *testing.T) { testTenantScoping(t, newStore(t)) })
 	t.Run("StateUpdateIsCompareAndSwap", func(t *testing.T) { testCAS(t, newStore(t)) })
 	t.Run("QuotaAndCapacityAccounting", func(t *testing.T) { testAccounting(t, newStore(t)) })
@@ -130,8 +131,10 @@ func testLeases(t *testing.T, st store.Store) {
 // database with them (CheckSchema), so a migration written for only one database fails a test.
 var (
 	SchemaColumns = map[string][]string{
-		"tenants": {"created_at", "id", "name", "slug", "tier"},
-		"quotas":  {"gpu_class", "max_gpus", "tenant_id"},
+		"agent_enrollments":  {"id", "tenant_id", "machine_id", "name", "region", "token_hash", "created_at", "expires_at", "used_at", "revoked_at", "public_key_hash", "expected_fingerprint"},
+		"agent_certificates": {"machine_id", "tenant_id", "fingerprint", "certificate", "not_before", "not_after", "revoked_at", "previous_fingerprint"},
+		"tenants":            {"created_at", "id", "name", "slug", "tier"},
+		"quotas":             {"gpu_class", "max_gpus", "tenant_id"},
 		"machines": {
 			"accelerators", "arch", "cpus", "created_at", "id", "last_seen_at", "memory_mib", "name", "os", "region",
 			"sharing", "tenant_id",
@@ -155,6 +158,7 @@ var (
 		"api_tokens":     {"created_at", "expires_at", "id", "last_used_at", "name", "prefix", "revoked_at", "token_hash", "user_id"},
 	}
 	SchemaIndexes = []string{
+		"agent_enrollments_tenant_idx", "agent_certificates_tenant_idx",
 		"access_tickets_expires_idx", "api_tokens_active_name_idx", "idempotency_keys_created_idx", "machines_region_idx",
 		"sessions_expires_idx", "sessions_user_idx", "users_tenant_idx",
 		"usage_records_tenant_idx", "workload_events_at_idx", "workload_events_workload_idx",

@@ -13,7 +13,7 @@ The subcommand picks the role:
 | `einsora dev` | API, controller, and usage accounting in one process with seeded tenants | Nothing | Built |
 | `einsora setup -email you@example.com` | Creates the first account, the machine's owner, for `EINSORA_AUTH_MODE=local`, with a trusted tenant and a quota on every class. Asks for the password without echoing it (or `-password-stdin`). Refused once an account exists. With `-reset-password`, sets a new password for an existing account and signs it out everywhere: the way back in, since there's no email reset. | A store | Built |
 | `einsora up` | Solo: everything in one process, with SQLite and the embedded dashboard | Nothing | Planned |
-| `einsora agent` | Node agent on other machines (Linux, macOS), joining over the network | An enrolment token | Planned (Phase 2); the agent runs in-process today |
+| `einsora agent` | Node agent on other machines (Linux, macOS), joining over the network | HTTPS server URL, pinned CA fingerprint and a short-lived enrollment token | Built; see [Lab agents](../docs/runbooks/lab-agents.md) |
 
 The same binary is a **CLI client** for a running API ([logs and transparency](../docs/architecture/logs-and-transparency.md)):
 
@@ -83,8 +83,7 @@ A running notebook opens through the **access proxy** on `EINSORA_ACCESS_ADDR` (
 into a cookie for that host only and adds the notebook's own token to every request, so the token is never
 in a URL.
 The machine's ID is saved in `machine-id` next to the SQLite database (or in `EINSORA_AGENT_STATE_DIR`), so a new
-hostname is only a new label; with the in-memory store nothing is saved. The agent backend runs with SQLite until
-agents join over the network (Phase 2). Only one controller reconciles a region: another started for the same
+hostname is only a new label; with the in-memory store nothing is saved. The agent backend currently runs with SQLite for Solo and Lab; Postgres leader routing remains planned. Only one controller reconciles a region: another started for the same
 region stands by until the first stops (a lease in the store). To keep data between restarts without Postgres, use a SQLite
 file: `EINSORA_DATABASE_URL=sqlite:$PWD/einsora.db go run ./cmd/einsora dev`. It's created readable by you
 only and migrated when opened, and the path in use is logged at startup. The file and its `-wal` and `-shm`
@@ -99,8 +98,10 @@ your laptop, use `EINSORA_CLUSTER_BACKEND=kubernetes`. It reads `KUBECONFIG`. Ne
 |---|---|---|
 | GET | `/healthz`, `/readyz` | Liveness, and readiness (checks the store) |
 | GET | `/v1/catalog` | Regions, and the classes (with accelerator and regions) and images (with each runtime's accelerators and server) visible to the caller's tenant |
-| GET | `/v1/machines` | `{"items": [...]}`: your machines, with region, system, CPUs, memory, GPUs, sharing, `status` (online if seen in the last 3 minutes), `last_seen_at`, and how many of your workloads hold each. Read-only: machines register through their agent. |
+| GET | `/v1/machines` | `{"items": [...]}`: your machines, with region, system, CPUs, memory, GPUs, sharing, `status` (online if seen in the last 3 minutes with a valid, unrevoked remote credential), `last_seen_at`, and how many of your workloads hold each. Read-only: machines register through their agent. |
 | GET | `/v1/machines/{id}` | One of your machines; another tenant's is 404 |
+| POST, GET, DELETE | `/v1/agent-enrollments[/{id}]` | Mint (session + password), list and revoke tenant-scoped bootstrap credentials; local operator CLI: `einsora enroll-token` |
+| POST | `/v1/machines/{id}/revoke-agent` | Revoke its machine certificate and pending renewal tokens |
 | GET | `/v1/workloads` | `{"items": [...]}`. `?include_deleted=true` adds deleted workloads. |
 | POST | `/v1/workloads` | `{name, kind, image_id, gpu_class, gpu_count, region?, ssh_public_key?, model_uri?}` → 201. `region` defaults to the catalog's first. `kind` is `vm` (GPU VM, needs `ssh_public_key`), `notebook`, or `endpoint` (needs `model_uri`: `s3://` or `hf://`, with no credentials in it). |
 | GET | `/v1/workloads/{id}` | `?include_deleted=true` also finds a deleted workload. A workload shows where it runs once admitted: `region`, `placed_class`, and on agents `machine_id` and `driver`. |
@@ -171,3 +172,25 @@ It creates a tiny random model, fetches it from a local S3 fixture, and tests sa
 MLX Metal, chat completion, and SSE under the sandbox, without downloading model weights. After
 changing Python runtime sources, regenerate `runtime.zip` with `python3 ml/scripts/bundle_native.py`
 from the repository root; the native tests reject stale bundles.
+
+## Agent HTTPS transport
+
+`internal/agent/transport` is the Phase 2 transport component ([ADR-0026](../docs/adr/0026-agent-https-transport.md)).
+It provides `protocol.Conn` over mutually authenticated TLS and a bounded handler for remote
+`Hub.Sync` and `Hub.Output`. Callers must authorize certificate identity, registration, region, and
+revocation from trusted state; there is no default allow policy. Server/client constructors require
+verified TLS configuration and explicit trust roots, and the adapter rejects plain HTTP.
+
+Focused integration tests create ephemeral in-memory certificates and exercise actual HTTPS, the
+real hub, scoped desired state and output, revocation/expiry, strict decoding, and cancellation:
+
+```bash
+cd controlplane
+go test -race ./internal/agent/transport
+```
+
+[ADR-0027](../docs/adr/0027-agent-enrollment-and-credentials.md) adds the opt-in listener, private CA/key persistence,
+short-lived tokens, same-machine renewal and revocation, and `einsora agent`.
+`einsora enroll-token` manages enrollment on the control-plane host using its private database.
+Follow the [Lab agent runbook](../docs/runbooks/lab-agents.md); remote notebook/inference relaying is still planned.
+The Solo/dev entry points expose it only with explicit listener and URL settings.

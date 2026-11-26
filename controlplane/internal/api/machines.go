@@ -24,10 +24,17 @@ type machineView struct {
 	Sharing      domain.SharingLevel  `json:"sharing"`
 	// Status is online or offline, from when its agent was last seen (seen within the last
 	// domain.MachineSeenWithin); last_seen_at is absent until it's been seen at all.
-	Status     string     `json:"status"`
-	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
-	Workloads  int        `json:"workloads"` // your workloads holding it now: provisioning, running, stopping, or being deleted
-	CreatedAt  time.Time  `json:"created_at"`
+	Status           string                  `json:"status"`
+	LastSeenAt       *time.Time              `json:"last_seen_at,omitempty"`
+	Workloads        int                     `json:"workloads"` // your workloads holding it now: provisioning, running, stopping, or being deleted
+	CreatedAt        time.Time               `json:"created_at"`
+	AgentCertificate *machineCertificateView `json:"agent_certificate,omitempty"`
+}
+
+type machineCertificateView struct {
+	Status    string     `json:"status"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
 }
 
 func toMachineView(m service.MachineInfo) machineView {
@@ -44,6 +51,12 @@ func toMachineView(m service.MachineInfo) machineView {
 	if !m.LastSeenAt.IsZero() {
 		seen := m.LastSeenAt
 		v.LastSeenAt = &seen
+	}
+	if c := m.AgentCertificate; c != nil {
+		v.AgentCertificate = &machineCertificateView{Status: c.Status, ExpiresAt: c.ExpiresAt}
+		if !c.RevokedAt.IsZero() {
+			v.AgentCertificate.RevokedAt = &c.RevokedAt
+		}
 	}
 	return v
 }

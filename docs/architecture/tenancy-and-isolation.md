@@ -219,3 +219,26 @@ links. Local reclamation preserves absolute offsets, skips an incomplete first l
 credential-fragment leaks, and reports exact local gaps. Docker history loss has an explicit system
 note when its original byte count is unknown. Missing committed files or failed reads cannot count
 as EOF during deletion; asynchronous writers must stop first ([ADR-0025](../adr/0025-bounded-driver-output.md)).
+
+The network agent transport foundation binds every request to a verified client certificate with
+one machine URI SAN. A CA signature alone is insufficient: the caller must provide current
+registration, certificate-revocation, and regional authorization. Dates and authorization are
+rechecked on reused connections, after body decoding before dispatch, and before long-poll
+responses. The client rechecks server dates on connection reuse and response delivery. Global and
+per-machine admission limits bound concurrent requests, with separate Sync/Output room. No request header/body can override
+the certificate identity. Remote sockets remain unusable as local proxy targets; the existing hub
+checks output ownership and redacts it before storage. The adapter is not exposed by default;
+enrollment and persisted certificate policy are enforced by [ADR-0027](../adr/0027-agent-enrollment-and-credentials.md) when enabling it
+([ADR-0026](../adr/0026-agent-https-transport.md)).
+
+Network enrollment fixes the owner, machine ID and region in a fifteen-minute hashed token;
+CSR subjects and requested identities are ignored. Public token creation needs a local session
+and current password; an API token cannot extend its access by enrolling a machine. The local
+operator CLI requires the private database/CA. Bootstrap verifies a pinned CA and server hostname
+before sending a token. CA/agent keys stay in owner-only files and native sandboxes deny the CA
+path. Renewal preserves the registered identity, replaces its fingerprint, and invalidates old
+credentials; revocation also cancels pending renewal tokens and removes cached remote capacity.
+Automatic renewal (ADR-0028) needs the machine's current, unrevoked certificate in its region, and a
+new key; the certificate it replaced can only fetch that same answer again, for the same key.
+Local registration refuses to adopt a remote agent's identity or name. Restore the original CA
+with the database; replacing a missing authority for registered machines fails closed.

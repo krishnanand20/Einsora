@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/krishnanand20/einsora/controlplane/internal/agentidentity"
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 )
 
@@ -51,6 +52,10 @@ type Config struct {
 	// AgentStateDir keeps this machine's identity for the in-process agent (EINSORA_AGENT_STATE_DIR).
 	// Empty means the SQLite database's directory.
 	AgentStateDir string
+	// Network agents are opt-in. The advertised URL names this region's direct TLS listener.
+	AgentListenAddr string
+	AgentURL        string
+	AgentCADir      string
 	// AgentRunDir holds workloads' Unix sockets (EINSORA_AGENT_RUN_DIR, ADR-0017/0018).
 	// Keep it short. Empty: ~/.einsora/run for native macOS; docker-state/run for Linux Docker.
 	AgentRunDir           string
@@ -102,6 +107,9 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		ClusterBackend:        get("CLUSTER_BACKEND", "fake"),
 		MachineOwner:          get("MACHINE_OWNER", "home"),
 		AgentStateDir:         get("AGENT_STATE_DIR", ""),
+		AgentListenAddr:       get("AGENT_LISTEN_ADDR", ""),
+		AgentURL:              get("AGENT_URL", ""),
+		AgentCADir:            get("AGENT_CA_DIR", ""),
 		AgentRunDir:           get("AGENT_RUN_DIR", ""),
 		DockerSocket:          get("DOCKER_SOCKET", ""),
 		AccessAddr:            get("ACCESS_ADDR", "127.0.0.1:8090"),
@@ -156,6 +164,23 @@ func FromEnv(getenv func(string) string) (Config, error) {
 
 func (c Config) validate() error {
 	var errs []error
+	if c.AgentListenAddr != "" || c.AgentURL != "" || c.AgentCADir != "" {
+		if c.ClusterBackend != "agent" {
+			errs = append(errs, errors.New("network enrollment requires EINSORA_CLUSTER_BACKEND=agent"))
+		}
+		if host, port, err := net.SplitHostPort(c.AgentListenAddr); err != nil || host == "" || port == "" || port == "0" {
+			errs = append(errs, errors.New("EINSORA_AGENT_LISTEN_ADDR must be an explicit host:port"))
+		}
+		if _, err := agentidentity.Origin(c.AgentURL); err != nil {
+			errs = append(errs, fmt.Errorf("EINSORA_AGENT_URL: %w", err))
+		}
+		if db, err := c.Database(); err != nil || db.Driver != "sqlite" {
+			errs = append(errs, errors.New("network enrollment currently requires a persistent SQLite store"))
+		}
+		if c.AgentCADir != "" && !filepath.IsAbs(c.AgentCADir) {
+			errs = append(errs, errors.New("EINSORA_AGENT_CA_DIR must be an absolute path"))
+		}
+	}
 	switch c.Env {
 	case "dev", "staging", "production":
 	default:

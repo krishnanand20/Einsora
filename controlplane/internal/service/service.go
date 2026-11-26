@@ -15,11 +15,12 @@ import (
 )
 
 type Service struct {
-	store   store.Store
-	catalog *catalog.Catalog
-	now     func() time.Time
-	logins  *loginLimiter
-	dummy   dummyHash
+	enrollment *enrollmentConfig
+	store      store.Store
+	catalog    *catalog.Catalog
+	now        func() time.Time
+	logins     *loginLimiter
+	dummy      dummyHash
 	// hashSlots bounds concurrent password hashing: each argon2id call takes 64 MiB, so unbounded
 	// parallel sign-ins could exhaust memory (on a Mac, the memory the owner's GPU work shares).
 	hashSlots chan struct{}

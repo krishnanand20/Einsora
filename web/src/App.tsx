@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router";
 
 import { api, ApiError } from "./api/client";
+import { AgentEnrollmentsPage } from "./pages/AgentEnrollmentsPage";
 import { LaunchPage } from "./pages/LaunchPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MachinesPage } from "./pages/MachinesPage";
@@ -69,6 +70,7 @@ export function App() {
           <Route path="/launch" element={<LaunchPage />} />
           <Route path="/workloads/:id" element={<WorkloadDetailPage />} />
           <Route path="/machines" element={<MachinesPage />} />
+          <Route path="/machines/enroll" element={<AgentEnrollmentsPage key={location.search} />} />
           <Route path="/tokens" element={<TokensPage />} />
         </Routes>
       </main>

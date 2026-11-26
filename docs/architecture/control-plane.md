@@ -196,7 +196,7 @@ Every tenant also gets a namespace bundle: PSA baseline, a GPU `ResourceQuota`, 
 
 **Agents** (ADR-0013, ADR-0017, [ADR-0018](../adr/0018-linux-docker-driver.md), [ADR-0022](../adr/0022-llama-cpp-endpoints.md)). Built: `macos-native`
 notebooks (Apple GPU or explicit CPU), MLX endpoints, and llama.cpp endpoints (Apple GPU or CPU); Linux `docker` notebooks
-(CPU or NVIDIA), NVIDIA vLLM endpoints, and llama.cpp endpoints (NVIDIA or CPU). Linux/CUDA hardware validation is pending. VM drivers and networked agents are Phase 2. `sim` runs
+(CPU or NVIDIA), NVIDIA vLLM endpoints, and llama.cpp endpoints (NVIDIA or CPU). Linux/CUDA hardware validation is pending. Network enrollment is implemented ([ADR-0027](../adr/0027-agent-enrollment-and-credentials.md)); VM drivers remain Phase 2. `sim` runs
 nothing and is for development only.
 
 | Kind | Mac | Linux |
@@ -213,7 +213,10 @@ commands listed.
 | Method and path | Does | CLI |
 |---|---|---|
 | `GET /v1/catalog` | Regions (the first is the default), the GPU and CPU classes the tenant may use, and images with what runs them | `einsora catalog` |
-| `GET /v1/machines`, `GET /v1/machines/{id}` | The caller's machines (read-only: machines register through their agent) | `einsora machines` |
+| `GET /v1/machines`, `GET /v1/machines/{id}` | The caller's machines, including public agent certificate status/expiry for network machines | `einsora machines` |
+| `POST /v1/agent-enrollments` | Create a fifteen-minute token for a new `name`, or renew an existing `machine_id`, in this listener's `region`. Local browser session + current `password` required; API tokens cannot mint credentials. **201**, token shown once | `einsora enroll-token` (local operator, private database) |
+| `GET /v1/agent-enrollments`, `DELETE /v1/agent-enrollments/{id}` | List/revoke the tenant's enrollments; the list also says whether enrollment is enabled and its configured region; no token hashes or raw tokens in lists | `einsora enroll-token -list / -revoke` (local operator) |
+| `POST /v1/machines/{id}/revoke-agent` | Revoke its machine certificate and cancel pending renewal tokens | `einsora enroll-token -revoke-machine` (local operator) |
 | `GET /v1/workloads` | The caller's workloads; `include_deleted=true` adds deleted ones | `einsora workloads [-all]` |
 | `POST /v1/workloads` | Launch: `name`, `kind`, `image_id`, `gpu_class`, `gpu_count`, and optionally `region`, `model_uri` (endpoints), and `ssh_public_key` (VMs). **201**, pending. | `einsora launch` |
 | `GET /v1/workloads/{id}` | One workload; `include_deleted=true` finds a deleted one | (`einsora workloads`) |
@@ -281,10 +284,47 @@ CLI commands take a workload's name or ID: a name is looked up among the caller'
 
 ## Next resources
 
-- **Machines** (agents): the in-process agent registers this machine and reports its inventory (built). The `/v1/machines` API, `einsora machines`, and the dashboard's Machines page (built). Enrolment of other machines (Phase 2), and sharing levels (Phase 4).
+- **Machines** (agents): the in-process agent registers this machine and reports its inventory (built). The `/v1/machines` API, `einsora machines`, and the dashboard's Machines page (built). Network enrollment/renewal and revocation are built (ADR-0027); dashboard enrollment is built (0027); sharing levels (Phase 4) remain.
 - **Users, teams, invites**: local accounts and quotas (Phase 2)
 - **Models:** `einsora-ml ingest` validates, then caches per machine or region (Phases 2–3)
 - **Access:** on the control plane's machine, the access proxy opens notebooks and serves endpoints to API tokens (built, ADR-0017). A relay through the control plane to workloads on other machines, and VM SSH (Phase 2).
 - **Usage API:** `GET /v1/usage`, for reports and fairness, never money (Phase 2)
 - **Logs** ([ADR-0015](../adr/0015-logs-and-transparency.md)): workload output (native and Docker, [ADR-0024](../adr/0024-workload-output.md), with bounded local retention and explicit gaps in [ADR-0025](../adr/0025-bounded-driver-output.md)), and the per-tenant activity log (Phase 2)
 - **Operations:** `/metrics`, admission aging (Phase 3). Leader election is the region lease (built).
+
+## Network agent transport foundation
+
+`internal/agent/transport` implements the existing `protocol.Conn` over HTTPS and adapts
+`Hub.Sync`/`Hub.Output` ([ADR-0026](../adr/0026-agent-https-transport.md)). TLS 1.3 client certificates
+carry a single canonical machine URI, and a mandatory authorization policy checks registration,
+region, and revocation on each request and before returning a long poll. Certificate dates are
+checked again on established connections, after body decoding before dispatch, and at response
+delivery. The client checks the server's dates before connection reuse and after long polls too.
+Global and per-machine concurrency limits leave separate room for Sync and Output; overload gets
+429 with Retry-After. Request bodies cannot choose the machine identity.
+
+Strict JSON and wire/output limits protect the adapter; errors carry server-generated request IDs.
+The client requires explicit trust roots and verified hostname/certificate authentication, refuses
+redirects and ambient proxies, and preserves cancellation for the existing agent retry loop.
+The hub still computes intent from the store, scopes output to its placed machine/tenant/region,
+and never installs a remote worker's Unix socket as a local proxy target.
+
+This component has real TLS/hub integration tests. Enrollment, persisted CA/certificate policy,
+revocation commands, listener configuration, and `einsora agent` are implemented in
+[ADR-0027](../adr/0027-agent-enrollment-and-credentials.md). The listener remains disabled unless configured.
+
+The [Lab agent runbook](../runbooks/lab-agents.md) configures the regional listener and operator flow.
+`POST /agent/v1/enroll` uses server-authenticated TLS with an operator-pinned CA before sending a
+bootstrap token. Only that route permits an absent client certificate; Sync/Output retain verified
+mutual TLS. The store persists token hashes, current certificate fingerprints and revocation.
+The agent saves its pending key before enrollment and keeps the same machine ID during renewal.
+A running agent renews its own certificate two thirds through its life, with `POST /agent/v1/renew`
+over its mTLS connection ([ADR-0028](../adr/0028-automatic-agent-certificate-renewal.md)); manual
+renewal with a token is for expired or revoked certificates. Cached remote capacity and the Machines API also check certificate validity/revocation.
+The dashboard's Machines → Agent enrollment page provides password-confirmed join/renewal tokens,
+one-time in-memory secrets and history. Machine views expose only certificate status, expiry and
+revocation timestamps; local agents omit this metadata. Revocation requires confirmation. Passwords
+and tokens are excluded from query/mutation caches and storage, and navigation cancels pending
+creation. Generated commands bind `-machine-id` before a worker changes its identity, and renewal
+preserves its current key until a replacement succeeds. Interactive workload relaying remains
+planned.

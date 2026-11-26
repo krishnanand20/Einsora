@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:browser": "node scripts/enrollment-smoke.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.80.0",

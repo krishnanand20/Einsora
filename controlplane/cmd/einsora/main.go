@@ -64,8 +64,12 @@ Server commands:
               launchd agent on macOS, a systemd user service on Linux, for you only. It runs with
               this shell's PATH and data directory; -env copies another variable into it, such as
               HF_TOKEN, in a file only you can read
+  agent [-server https://host:port -ca-sha256 hash] [-state-dir path] [-machine-id id] [-reenroll]
+              join once with EINSORA_ENROLLMENT_TOKEN, then reconnect with the saved certificate
+  enroll-token -name machine | -machine id | -list | -revoke id | -revoke-machine id
+              manage enrollment on the control-plane host (private database and CA; -tenant home)
   api         serve the REST API
-  controller  reconcile workloads with the runtime (Kubernetes today; node agents planned)
+  controller  reconcile workloads with Kubernetes or node agents
   metering    usage accounting: turn workload events into hourly usage records (no money)
   migrate     apply database migrations to EINSORA_DATABASE_URL (Postgres or a SQLite file;
               a SQLite file is also migrated whenever it's opened)
@@ -127,6 +131,10 @@ func main() {
 	switch {
 	case isClientCommand(cmd):
 		err = runClient(ctx, cmd, args, cli{in: os.Stdin, out: os.Stdout, errOut: os.Stderr, interactive: isTerminal(os.Stdin)})
+	case cmd == "agent":
+		err = runRemoteAgent(ctx, args)
+	case cmd == "enroll-token":
+		err = runEnrollmentToken(ctx, args, os.Stdout)
 	case cmd == "setup":
 		err = runSetup(ctx, args, os.Stdin, os.Stdout)
 	case cmd == "up":
@@ -318,7 +326,15 @@ func newController(cfg config.Config, log *slog.Logger, st store.Store, cat *cat
 	var hub *agents.Hub
 	switch cfg.ClusterBackend {
 	case "agent":
-		hub = agents.New(st, cat, agents.Options{Region: cfg.Region, AllowSim: cfg.Env == "dev", OutputMaxBytes: int64(cfg.OutputMaxMiB) << 20},
+		opts := agents.Options{Region: cfg.Region, AllowSim: cfg.Env == "dev", OutputMaxBytes: int64(cfg.OutputMaxMiB) << 20}
+		if cfg.AgentListenAddr != "" {
+			svc, _, err := networkAgentService(cfg, st, cat)
+			if err != nil {
+				return nil, err
+			}
+			opts.AuthorizeRemote = svc.AgentMachineAllowed
+		}
+		hub = agents.New(st, cat, opts,
 			log.With("component", "agents"), nil)
 		backend = hub
 	case "kubernetes":
@@ -346,10 +362,17 @@ func newController(cfg config.Config, log *slog.Logger, st store.Store, cat *cat
 			return run(ctx)
 		}, nil
 	}
+	network, err := networkAgentServer(cfg, log, st, cat, hub)
+	if err != nil {
+		return nil, err
+	}
 	return func(ctx context.Context) error {
 		defer ctrl.Release(ctx) // only once this machine's agent and the access proxy have stopped too
-		return runAll(ctx, run, runLocalAgent(cfg, log, st, hub, ctrl.Leading()),
-			runAccessProxy(cfg, log, st, hub, cat, ctrl.Leading()))
+		fns := []func(context.Context) error{run, runLocalAgent(cfg, log, st, hub, ctrl.Leading()), runAccessProxy(cfg, log, st, hub, cat, ctrl.Leading())}
+		if network != nil {
+			fns = append(fns, runNetworkAgentServer(network, log, ctrl.Leading()))
+		}
+		return runAll(ctx, fns...)
 	}, nil
 }
 
@@ -395,6 +418,9 @@ func runLocalAgent(cfg config.Config, log *slog.Logger, st store.Store, hub *age
 		idFile, err := machineIDFile(cfg)
 		if err != nil {
 			return err
+		}
+		if _, err := os.Lstat(filepath.Join(filepath.Dir(idFile), "identity.json")); idFile != "" && err == nil {
+			return errors.New("agent state directory belongs to a network agent")
 		}
 		known, err := readMachineID(idFile)
 		if err != nil {
@@ -528,6 +554,13 @@ func privateFiles(cfg config.Config) ([]string, error) {
 		return nil, err
 	}
 	var out []string
+	if cfg.AgentListenAddr != "" {
+		dir, err := agentCADir(cfg)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, dir)
+	}
 	if db.Driver == "sqlite" {
 		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 			out = append(out, db.DSN+suffix)
@@ -646,7 +679,10 @@ func apiServer(cfg config.Config, svc *service.Service, authn auth.Authenticator
 // serveAPI serves the API, and the dashboard when this binary carries it, on l (nil: listen on
 // EINSORA_HTTP_ADDR).
 func serveAPI(ctx context.Context, cfg config.Config, log *slog.Logger, st store.Store, cat *catalog.Catalog, l net.Listener) error {
-	svc := service.New(st, cat, nil)
+	svc, _, err := networkAgentService(cfg, st, cat)
+	if err != nil {
+		return err
+	}
 	var authn auth.Authenticator
 	switch cfg.AuthMode {
 	case "oidc":

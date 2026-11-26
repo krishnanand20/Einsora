@@ -11,6 +11,7 @@ The dashboard is the same in every profile. For Solo, it will be embedded in the
 src/api/types.ts      mirrors controlplane/internal/api/json.go; change both together
 src/api/client.ts     fetch wrapper, ApiError (with requestId), auth headers, and file downloads
 src/workloads.ts      pure UI rules (which actions apply to which state); unit-tested
+src/enrollments.ts    enrollment labels, safe join commands and renewal paths; unit-tested
 src/machines.ts       how machine facts are shown (last seen, memory, GPUs, system); unit-tested
 src/output.ts         a workload's output as shown: merging pages, the most recent 1 MiB, terminal escapes removed; unit-tested
 src/pages/            one component per route
@@ -39,5 +40,6 @@ npm install
 npm run dev         # :5173, proxies /v1 to the API on :8080 (run `make dev` first)
 npm run typecheck
 npm test
+npm run test:browser # enrollment flows in an isolated local Chrome (CHROME_BIN overrides its path)
 npm run build
 ```

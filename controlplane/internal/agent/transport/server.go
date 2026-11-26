@@ -1,0 +1,334 @@
+package transport
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/krishnanand20/einsora/controlplane/internal/agent/protocol"
+	"github.com/krishnanand20/einsora/controlplane/internal/agentidentity"
+	"github.com/krishnanand20/einsora/controlplane/internal/domain"
+	"github.com/krishnanand20/einsora/controlplane/internal/redact"
+)
+
+// Backend is the remote hub interface. In particular, Sync must be Hub.Sync, not the in-process
+// Hub.Conn: remote socket paths and worker tokens must never become local proxy targets.
+type Backend interface {
+	Sync(context.Context, uuid.UUID, protocol.SyncRequest) (protocol.SyncResponse, error)
+	Output(context.Context, uuid.UUID, protocol.OutputRequest) (protocol.OutputResponse, error)
+}
+
+// Authorize checks registration, certificate revocation, and this server's region from trusted
+// state. A signed certificate alone is insufficient. The callback must be safe for concurrent use.
+type Authorize func(context.Context, uuid.UUID, *x509.Certificate) error
+
+// Renew issues a machine's next certificate (ADR-0028). It authorizes the request itself, from
+// trusted state: the replaced certificate may ask again for an answer that was lost.
+type Renew func(context.Context, uuid.UUID, *x509.Certificate, agentidentity.RenewalRequest) (agentidentity.EnrollmentResponse, error)
+
+const (
+	maxRequestBytes  = 2 << 20 // includes base64 expansion of a 1 MiB Output request
+	maxRenewalBytes  = 16 << 10
+	maxResponseBytes = 8 << 20
+	renewPath        = "/agent/v1/renew"
+)
+
+type handler struct {
+	backend   Backend
+	authorize Authorize
+	renew     Renew
+	log       *slog.Logger
+	now       func() time.Time
+	mu        sync.Mutex
+	active    map[uuid.UUID][2]int
+	total     int
+}
+
+type Options struct {
+	Authorize Authorize
+	Renew     Renew // nil: machines can't renew over this listener
+	Log       *slog.Logger
+	Now       func() time.Time
+}
+
+// NewHandler fails closed without an authorization policy. It refuses requests without a fully
+// verified TLS1.3 client certificate, even if accidentally mounted on a plain HTTP listener.
+func NewHandler(backend Backend, opts Options) (http.Handler, error) {
+	if backend == nil || opts.Authorize == nil {
+		return nil, errors.New("agent transport needs a backend and certificate authorization")
+	}
+	if opts.Log == nil {
+		opts.Log = slog.New(slog.DiscardHandler)
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	return &handler{backend: backend, authorize: opts.Authorize, renew: opts.Renew, log: opts.Log, now: opts.Now, active: map[uuid.UUID][2]int{}}, nil
+}
+
+// NewServer supplies bounded headers, body-read time, long-poll writes, and idle connections.
+// ServeTLS must be used; certificate material is already in the supplied TLS configuration.
+func NewServer(addr string, h http.Handler, config *tls.Config) (*http.Server, error) {
+	if h == nil || config == nil || config.MinVersion < tls.VersionTLS13 || config.MaxVersion != 0 && config.MaxVersion < config.MinVersion || config.ClientAuth != tls.RequireAndVerifyClientCert || config.ClientCAs == nil || len(config.Certificates) == 0 {
+		return nil, errors.New("agent server requires TLS1.3 and verified client certificates")
+	}
+	return &http.Server{Addr: addr, Handler: h, TLSConfig: config.Clone(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10}, nil
+}
+
+type failure struct {
+	Error struct {
+		Code      string `json:"code"`
+		Message   string `json:"message"`
+		RequestID string `json:"request_id"`
+	} `json:"error"`
+}
+
+func fail(w http.ResponseWriter, status int, code, id string) {
+	body := failure{}
+	body.Error.Code, body.Error.Message, body.Error.RequestID = code, "agent request could not be completed", id
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	requestID := uuid.NewString()
+	w.Header().Set("X-Request-ID", requestID)
+	w.Header().Set("Cache-Control", "no-store")
+	if r.TLS == nil || !r.TLS.HandshakeComplete || r.TLS.Version < tls.VersionTLS13 || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
+		fail(w, http.StatusUnauthorized, "unauthenticated", requestID)
+		return
+	}
+	leaf := r.TLS.VerifiedChains[0][0]
+	if !validNow(r.TLS.VerifiedChains, h.now()) {
+		fail(w, http.StatusUnauthorized, "unauthenticated", requestID)
+		return
+	}
+	id, err := MachineID(leaf)
+	if err != nil {
+		fail(w, http.StatusUnauthorized, "unauthenticated", requestID)
+		return
+	}
+	class := 1
+	if r.URL.Path == "/agent/v1/sync" {
+		class = 0
+	}
+	if !h.acquire(id, class) {
+		w.Header().Set("Retry-After", "1")
+		fail(w, http.StatusTooManyRequests, "agent_busy", requestID)
+		return
+	}
+	defer h.release(id, class)
+	// Renewal authorizes itself: the certificate it replaced may ask again for a lost answer.
+	renew := r.URL.Path == renewPath && h.renew != nil
+	if !renew {
+		if err := h.authorize(r.Context(), id, leaf); err != nil {
+			fail(w, http.StatusForbidden, "agent_not_authorized", requestID)
+			return
+		}
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		fail(w, http.StatusMethodNotAllowed, "method_not_allowed", requestID)
+		return
+	}
+	if r.URL.Path != "/agent/v1/sync" && r.URL.Path != "/agent/v1/output" && !renew {
+		fail(w, http.StatusNotFound, "not_found", requestID)
+		return
+	}
+	if r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.RawPath != "" || r.URL.Fragment != "" {
+		fail(w, http.StatusBadRequest, "invalid_request", requestID)
+		return
+	}
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || media != "application/json" {
+		fail(w, http.StatusUnsupportedMediaType, "invalid_request", requestID)
+		return
+	}
+	limit := int64(maxRequestBytes)
+	if renew {
+		limit = maxRenewalBytes
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	var response any
+	switch r.URL.Path {
+	case renewPath:
+		var req agentidentity.RenewalRequest
+		if err = decode(r.Body, &req); err == nil {
+			response, err = h.renew(r.Context(), id, leaf, req)
+		}
+	case "/agent/v1/sync":
+		var req protocol.SyncRequest
+		if err = decode(r.Body, &req); err == nil && req.Version != protocol.Version {
+			err = &inputError{errors.New("unsupported agent protocol")}
+		}
+		if err == nil {
+			if !h.authorizedNow(w, r, id, leaf, requestID) {
+				return
+			}
+			response, err = h.backend.Sync(r.Context(), id, req)
+		}
+	case "/agent/v1/output":
+		var req protocol.OutputRequest
+		if err = decode(r.Body, &req); err == nil && req.Version != protocol.Version {
+			err = &inputError{errors.New("unsupported agent protocol")}
+		}
+		if err == nil {
+			err = checkOutputSize(req)
+		}
+		if err == nil {
+			if !h.authorizedNow(w, r, id, leaf, requestID) {
+				return
+			}
+			response, err = h.backend.Output(r.Context(), id, req)
+		}
+	}
+	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		var tooLarge *http.MaxBytesError
+		var de *domain.Error
+		status, code := http.StatusServiceUnavailable, "temporarily_unavailable"
+		switch {
+		case errors.As(err, &tooLarge):
+			status, code = http.StatusRequestEntityTooLarge, "invalid_request"
+		case errors.As(err, &de):
+			switch {
+			case de.Code == domain.CodeInvalid:
+				status, code = http.StatusBadRequest, "invalid_request"
+			case renew && de.Code == domain.CodeUnauthenticated:
+				status, code = http.StatusForbidden, "agent_not_authorized"
+			case renew && de.Code == domain.CodeConflict:
+				status, code = http.StatusConflict, "not_due"
+			case domain.IsNotFound(err):
+				status, code = http.StatusNotFound, "not_found"
+			}
+		case response == nil: // Decode/version errors are identified separately below.
+			if isInputError(err) {
+				status, code = http.StatusBadRequest, "invalid_request"
+			}
+		}
+		h.log.Warn("agent request failed", "request_id", requestID, "machine", id, "err", redact.Secrets(err.Error()))
+		fail(w, status, code, requestID)
+		return
+	}
+	// A certificate revoked during a long poll cannot receive the resulting desired state. A
+	// renewal has just replaced the certificate that asked, inside its own authorization.
+	if !renew && !h.authorizedNow(w, r, id, leaf, requestID) {
+		return
+	}
+	data, err := json.Marshal(response)
+	if err != nil || len(data) > maxResponseBytes {
+		fail(w, http.StatusInternalServerError, "response_unavailable", requestID)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(append(data, '\n'))
+}
+
+func (h *handler) authorizedNow(w http.ResponseWriter, r *http.Request, id uuid.UUID, leaf *x509.Certificate, requestID string) bool {
+	if !validNow(r.TLS.VerifiedChains, h.now()) {
+		fail(w, http.StatusUnauthorized, "unauthenticated", requestID)
+		return false
+	}
+	if err := h.authorize(r.Context(), id, leaf); err != nil {
+		fail(w, http.StatusForbidden, "agent_not_authorized", requestID)
+		return false
+	}
+	return true
+}
+
+// Admission happens before authorization store reads or body decoding. A machine has separate
+// room for Sync and Output, so long polls cannot monopolize its output path or other machines.
+func (h *handler) acquire(id uuid.UUID, class int) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	counts := h.active[id]
+	if h.total >= 128 || counts[class] >= 2 {
+		return false
+	}
+	counts[class]++
+	h.active[id] = counts
+	h.total++
+	return true
+}
+func (h *handler) release(id uuid.UUID, class int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	counts := h.active[id]
+	counts[class]--
+	h.total--
+	if counts[0]+counts[1] == 0 {
+		delete(h.active, id)
+	} else {
+		h.active[id] = counts
+	}
+}
+
+// TLS validates dates at handshake time; active keep-alive/HTTP2 connections can outlive them.
+func validNow(chains [][]*x509.Certificate, now time.Time) bool {
+	for _, chain := range chains {
+		valid := len(chain) > 0
+		for _, cert := range chain {
+			if cert == nil || now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return true
+		}
+	}
+	return false
+}
+
+func checkOutputSize(req protocol.OutputRequest) error {
+	if len(req.Chunks) > protocol.MaxOutputChunks {
+		return &inputError{errors.New("too many output chunks")}
+	}
+	total := 0
+	for _, chunk := range req.Chunks {
+		if len(chunk.Data) > protocol.MaxOutputChunk {
+			return &inputError{errors.New("oversized output chunk")}
+		}
+		total += len(chunk.Data)
+	}
+	if total > protocol.MaxOutputRequest {
+		return &inputError{errors.New("oversized output request")}
+	}
+	return nil
+}
+
+type inputError struct{ cause error }
+
+func (e *inputError) Error() string { return "invalid agent JSON request" }
+func (e *inputError) Unwrap() error { return e.cause }
+func isInputError(err error) bool   { var input *inputError; return errors.As(err, &input) }
+func decode(r io.Reader, out any) error {
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(out); err != nil {
+		return &inputError{err}
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return &inputError{errors.New("trailing agent JSON")}
+	}
+	return nil
+}
+
+// bytes is used here rather than handing a decoder an unbounded response body in the client.
+func decodeResponse(data []byte, out any) error { return decode(bytes.NewReader(data), out) }

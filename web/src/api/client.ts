@@ -1,9 +1,12 @@
 import type {
   AccessGrant,
+  AgentEnrollmentList,
   ApiErrorBody,
   ApiToken,
   Catalog,
+  CreatedAgentEnrollment,
   CreatedApiToken,
+  CreateAgentEnrollmentInput,
   CreateWorkload,
   List,
   Machine,
@@ -67,13 +70,14 @@ export function safeNext(next: string | null): string {
   return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
 }
 
-async function send(method: string, path: string, body?: unknown): Promise<Response> {
+async function send(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   const headers: Record<string, string> = authHeaders();
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(path, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
   });
   if (!res.ok) {
     const text = await res.text();
@@ -82,8 +86,8 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
   return res;
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const text = await (await send(method, path, body)).text();
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const text = await (await send(method, path, body, signal)).text();
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
@@ -112,6 +116,13 @@ export const api = {
   listWorkloads: (includeDeleted = false) =>
     request<List<Workload>>("GET", includeDeleted ? "/v1/workloads?include_deleted=true" : "/v1/workloads"),
   listMachines: () => request<List<Machine>>("GET", "/v1/machines"),
+  listAgentEnrollments: () => request<AgentEnrollmentList>("GET", "/v1/agent-enrollments"),
+  createAgentEnrollment: (input: CreateAgentEnrollmentInput, signal?: AbortSignal) =>
+    request<CreatedAgentEnrollment>("POST", "/v1/agent-enrollments", input, signal),
+  revokeAgentEnrollment: (id: string) =>
+    request<unknown>("DELETE", `/v1/agent-enrollments/${encodeURIComponent(id)}`),
+  revokeAgentCertificate: (id: string) =>
+    request<unknown>("POST", `/v1/machines/${encodeURIComponent(id)}/revoke-agent`),
   getWorkload: (id: string, includeDeleted = false) =>
     request<Workload>("GET", workloadPath(id, includeDeleted ? "?include_deleted=true" : "")),
   workloadEvents: (id: string) => request<List<WorkloadEvent>>("GET", workloadPath(id, "/events")),

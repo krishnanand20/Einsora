@@ -13,6 +13,55 @@ import (
 	"github.com/krishnanand20/einsora/controlplane/internal/testutil"
 )
 
+func TestMachineCertificateLifecycleMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		before, after, revoked time.Time
+		status                 string
+		online                 bool
+	}{
+		{"active", testutil.T0.Add(-time.Minute), testutil.T0.Add(time.Hour), time.Time{}, "active", true},
+		{"expires at the deadline", testutil.T0.Add(-time.Hour), testutil.T0, time.Time{}, "expired", false},
+		{"not yet valid", testutil.T0.Add(time.Minute), testutil.T0.Add(time.Hour), time.Time{}, "not_yet_valid", false},
+		{"revoked", testutil.T0.Add(-time.Minute), testutil.T0.Add(time.Hour), testutil.T0, "revoked", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := testutil.SeededStore(t)
+			clock := testutil.NewClock(testutil.T0)
+			svc := service.New(st, testutil.Catalog(t), clock.Now)
+			id := uuid.New()
+			if err := st.InTx(ctx, func(q store.Queries) error {
+				tenant, err := q.TenantBySlug(ctx, "acme")
+				if err != nil {
+					return err
+				}
+				m := domain.Machine{ID: id, TenantID: tenant.ID, Name: "worker", Region: domain.RegionLocal, OS: "linux", Arch: "amd64", Sharing: domain.SharingPrivate, LastSeenAt: clock.Now(), CreatedAt: clock.Now()}
+				if err = q.CreateMachine(ctx, m); err != nil {
+					return err
+				}
+				return q.CreateAgentCertificate(ctx, domain.AgentCertificate{MachineID: id, TenantID: tenant.ID, Fingerprint: "public-fingerprint", Certificate: []byte("public certificate"), NotBefore: tc.before, NotAfter: tc.after, RevokedAt: tc.revoked})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			info, err := svc.GetMachine(ctx, testutil.Acme, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.AgentCertificate == nil || info.AgentCertificate.Status != tc.status || !info.AgentCertificate.ExpiresAt.Equal(tc.after) || info.Online != tc.online {
+				t.Fatalf("incorrect certificate metadata: %+v", info.AgentCertificate)
+			}
+			list, err := svc.ListMachines(ctx, testutil.Acme)
+			if err != nil || len(list) != 1 || list[0].AgentCertificate.Status != tc.status {
+				t.Fatal("list metadata differs from get")
+			}
+			if _, err = svc.GetMachine(ctx, testutil.Globex, id); !domain.IsNotFound(err) {
+				t.Fatal("certificate metadata leaked across tenants")
+			}
+		})
+	}
+}
+
 // A tenant sees only its own machines, with only its own workloads counted on them; another tenant's
 // machine is not found.
 func TestMachinesAreTheTenantsOwn(t *testing.T) {
