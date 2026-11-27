@@ -121,17 +121,21 @@ func TestStopKillsStubbornGroups(t *testing.T) {
 	}
 }
 
+// A process that exits at once still starts cleanly (its start time is read before it's reaped),
+// and isn't alive afterwards. Many of them, since the race this guards against was rare.
 func TestExitedProcessesAreNotAlive(t *testing.T) {
 	dir := t.TempDir()
-	p, err := Start(Spec{Path: "/bin/sh", Args: []string{"-c", "exit 3"}, Dir: dir,
-		Stdout: filepath.Join(dir, "out.log"), Stderr: filepath.Join(dir, "err.log")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline) && Alive(p); time.Sleep(20 * time.Millisecond) {
-	}
-	if Alive(p) {
-		t.Error("an exited process is still alive")
+	for range 50 {
+		p, err := Start(Spec{Path: "/bin/sh", Args: []string{"-c", "exit 3"}, Dir: dir,
+			Stdout: filepath.Join(dir, "out.log"), Stderr: filepath.Join(dir, "err.log")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline) && Alive(p); time.Sleep(5 * time.Millisecond) {
+		}
+		if Alive(p) {
+			t.Fatal("an exited process is still alive")
+		}
 	}
 }
 

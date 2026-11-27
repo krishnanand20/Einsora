@@ -30,8 +30,10 @@ func Start(spec Spec) (Proc, error) {
 	if err := cmd.Start(); err != nil {
 		return Proc{}, fmt.Errorf("start %s: %w", spec.Path, err)
 	}
-	go func() { _ = cmd.Wait() }() // reap it, so an exited child doesn't linger as a zombie
+	// Read its start time before reaping it: one that exits at once stays a zombie until it's
+	// waited for, so its start time is still there. Reaping first could remove it.
 	start, err := startTime(cmd.Process.Pid)
+	go func() { _ = cmd.Wait() }() // reap it, so an exited child doesn't linger as a zombie
 	if err != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		return Proc{}, err
