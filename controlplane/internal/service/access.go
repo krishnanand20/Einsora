@@ -32,6 +32,8 @@ func (s *Service) OpenWorkload(ctx context.Context, p domain.Principal, id uuid.
 		switch {
 		case err != nil:
 			return err
+		case !sees(p, w):
+			return hiddenWorkload()
 		case w.Kind != domain.KindNotebook && w.Kind != domain.KindEndpoint:
 			return domain.Errorf(domain.CodeInvalid, "only notebooks and endpoints have web access")
 		case w.State != domain.StateRunning:

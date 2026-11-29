@@ -142,6 +142,33 @@ einsora workloads -all   # deleted workloads too: their history stays available
 If something fails, the error shows a request ID. It points to the exact lines in the log
 (`EINSORA_LOG_LEVEL=debug` for more detail). See [logs and transparency](../architecture/logs-and-transparency.md).
 
+## Add people
+
+Everyone else gets an account from an invite link, made for one email address; Einsora sends no email,
+so you send the link ([ADR-0029](../adr/0029-teams-roles-and-invites.md)). On the dashboard, open
+**Team**, enter their email and role, and copy the link it shows once. From the CLI:
+
+```bash
+einsora invites create friend@example.com           # prints the link: it works once, for 7 days
+einsora invites                                     # open, accepted, revoked, or expired
+einsora members                                     # who's in your team
+einsora members set friend@example.com -role admin  # or -disable, which signs them out at once
+```
+
+The link opens your dashboard, so the person must be able to reach it: `einsora up` listens only on
+this machine (`EINSORA_HTTP_ADDR=127.0.0.1:8080`). For people on other computers, serve it on your
+network behind a reverse proxy with HTTPS (listed in `EINSORA_TRUSTED_PROXIES`), or over plain HTTP
+with `EINSORA_INSECURE_HTTP=true` on a network you trust; passwords cross the connection. The CLI
+builds the link from `EINSORA_API_URL`, so set that to the address they'll use.
+
+Who you invite into your own team becomes a **member**: they see only their own workloads, and an
+**admin** sees everyone's. Only you, the owner, invite into your own team, because it's trusted. Members of your own team run on your machines natively, beside your
+workloads and not isolated from them, so invite only people you trust. For anyone else, create a
+separate, invited team (**Teams**, or `einsora teams create class -name "My class"`, then
+`EINSORA_TEAM=class einsora invites create …`): its workloads get strong isolation. Until machine
+sharing and the VM drivers arrive (Phase 2), an invited team runs only on machines enrolled into it,
+not on yours.
+
 ## Keep it private
 
 `einsora up` listens only on localhost, and your machine is **private** until you choose otherwise.

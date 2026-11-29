@@ -28,6 +28,7 @@
 | **Inference gateway** | A proxy in front of endpoints: API keys, token counts, rate limits, and request failover (ADR-0010) |
 | **Intent** | What a user asked for, recorded in the store. The controller makes the runtime match it. |
 | **Inventory** | What a machine's agent reports: OS, CPUs, memory, GPUs, the drivers it has, and what Einsora may use (the rest stays the owner's). It never decides the machine's owner, region, or sharing. |
+| **Invite** | A one-time link (`/invite#<token>`) that makes an account in a team, for one email address and role, within 7 days. Admins make them; Einsora sends no email (ADR-0029). |
 | **IOMMU** | CPU feature (Intel VT-d, AMD-Vi) that isolates device DMA; required for passthrough |
 | **Isolation (strong or weak)** | How well a driver separates a workload from its host: strong (a VM, or a container in its own VM) or weak (a shared kernel, or the macOS sandbox). Weak isolation is only for the machine owner's own workloads (the trust matrix). |
 | **Isolation tier** | In code today: `trusted` (owners) or `untrusted` (invited and community users) |
@@ -54,13 +55,15 @@
 | **Redaction** | Replacing a secret (a password or token, for example inside a model URI) with `REDACTED` in an export. Every redaction is listed in the export, so nothing is removed silently. |
 | **Region** | One location (a home, an office, a datacenter) within a deployment. Every workload lives in exactly one, and Solo has one called `local` (ADR-0009). |
 | **Request ID** | An ID the server generates for every request, returned in `X-Request-ID` and in error bodies (`request_id`). The same ID is on every log line for that request, with the tenant and subject, so an operator can find exactly what happened and check whose request it was. |
+| **Role** | What an account may do in its team: **owner** (runs the instance; acts in every team), **admin** (sees every workload in the team; invites and manages members and machines), or **member** (sees their own workloads) (ADR-0029). Not runtime isolation. |
 | **Runtime** | How a catalog image runs on a kind of accelerator: for an endpoint, its server and the model format it loads, such as vLLM or MLX with safetensors, or llama.cpp with GGUF on Apple Silicon, NVIDIA, or CPU |
 | **safetensors** | A tensor file format that can't execute code when loaded, unlike pickle-based `.bin` and `.pt` files |
 | **Sharing level** | Per machine: **private** (default), **invite-only**, or **community** (ADR-0014) |
 | **Sigstore** | A public service for signing software without a long-lived key: a release's checksums are signed with the identity of the GitHub workflow that built it, and `cosign` checks that (ADR-0023). |
 | **Store** | Where business state lives: SQLite (Solo and small Labs) or Postgres |
 | **Sync** | The one call between an agent and the control plane: the agent reports what it has, and gets the machine's complete desired state back as soon as it changes (a long poll; ADR-0016) |
-| **Tenant** | A user or organization account. In a datacenter its objects live in namespace `t-<slug>`. |
+| **Team** | What the dashboard and CLI call a tenant: a group of accounts with its own workloads, machines, quotas, and trust tier, invited or trusted (ADR-0029) |
+| **Tenant** | The code's name for a team: the isolation boundary for workloads, machines, quotas, and logs. In a datacenter its objects live in namespace `t-<slug>`. |
 | **Time-slicing** | Several processes sharing one GPU with no memory isolation. Never used between different users. |
 | **Timeline** | A workload's complete list of state changes and notes, each with a time and a human-readable reason (`workload_events`). A **note** records a decision that leaves the state as it was, such as a retry. `einsora events <id>` (ADR-0015). |
 | **Trust level** | Owner, invited, or community. Decides which drivers may run a user's workloads (the trust matrix). |

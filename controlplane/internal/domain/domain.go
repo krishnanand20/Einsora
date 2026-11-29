@@ -72,6 +72,9 @@ type Workload struct {
 	GPUCount  int
 	Params    map[string]string // kind-specific inputs, keys below
 	CreatedBy string
+	// UserID is the account that created it (ADR-0029): uuid.Nil for dev and OIDC callers, and for
+	// workloads from before accounts had roles. Members see only their own workloads.
+	UserID    uuid.UUID
 	CreatedAt time.Time
 	UpdatedAt time.Time // also when the current state was entered
 
@@ -164,11 +167,23 @@ type Principal struct {
 	Email      string
 	TenantSlug string
 	UserID     uuid.UUID // the local account (local auth mode); uuid.Nil for dev and OIDC callers
+	// Role is what the caller may do in TenantSlug (ADR-0029). Dev and OIDC callers are admins.
+	Role Role
 	// Via says how the caller authenticated (AuthSession, AuthToken, …), and Credential names the
 	// credential, such as `API token "laptop" (tsk_ab12)`. Timelines record both, so after a leak
 	// the owner can tell which actions the leaked credential took.
 	Via        AuthMethod
 	Credential string
+}
+
+// SeesTeam reports whether p sees and acts on every workload in its team (ADR-0029). Only a member
+// is limited to their own; callers without a local account (dev, OIDC) are their team's admins.
+func (p Principal) SeesTeam() bool { return p.Role != RoleMember }
+
+// Sees reports whether p may see and act on w, a workload in p's team. Every path to a workload
+// checks it (the API, and the access proxy), and treats one p mayn't see as not found.
+func (p Principal) Sees(w Workload) bool {
+	return p.SeesTeam() || (p.UserID != uuid.Nil && w.UserID == p.UserID)
 }
 
 // AuthMethod is how a caller authenticated.

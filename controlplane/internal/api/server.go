@@ -71,6 +71,15 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET /v1/tokens", s.authed(s.listTokens))
 		mux.Handle("POST /v1/tokens", s.authed(s.createToken))
 		mux.Handle("DELETE /v1/tokens/{id}", s.authed(s.revokeToken))
+		mux.Handle("GET /v1/teams", s.authed(s.listTeams))
+		mux.Handle("POST /v1/teams", s.authed(s.createTeam))
+		mux.Handle("GET /v1/members", s.authed(s.listMembers))
+		mux.Handle("PATCH /v1/members/{id}", s.authed(s.changeMember))
+		mux.Handle("GET /v1/invites", s.authed(s.listInvites))
+		mux.Handle("POST /v1/invites", s.authed(s.createInvite))
+		mux.Handle("DELETE /v1/invites/{id}", s.authed(s.revokeInvite))
+		mux.HandleFunc("POST /v1/invites/preview", s.previewInvite)
+		mux.HandleFunc("POST /v1/invites/accept", s.acceptInvite)
 	}
 
 	return http.MaxBytesHandler(withRequestID(s.logRequests(mux)), maxBodyBytes)
@@ -81,6 +90,10 @@ type handlerFunc func(w http.ResponseWriter, r *http.Request, p domain.Principal
 func (s *Server) authed(h handlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, err := s.auth.Authenticate(r)
+		if err == nil {
+			// The team it acts in (ADR-0029): another one only for the owner, and only one that exists.
+			p, err = s.svc.InTeam(r.Context(), p, r.Header.Get(TeamHeader))
+		}
 		if err == nil {
 			info := requestInfoFrom(r.Context())
 			info.tenant, info.subject = p.TenantSlug, p.Subject

@@ -24,6 +24,8 @@ export interface Workload {
   gpu_count: number;
   created_at: string;
   updated_at: string;
+  /** Who launched it, so a team's admins can tell their members' workloads apart (ADR-0029). */
+  created_by?: string;
   /** Where it runs (ADR-0009). */
   region: string;
   /** What it was admitted on; absent until admitted, and different from gpu_class only after an opt-in fallback (ADR-0010). */
@@ -126,8 +128,67 @@ export interface OutputPage {
 export interface Me {
   subject: string;
   email?: string;
+  /** The team this request acts in: for the owner, the one picked with X-Einsora-Team. */
   tenant: string;
+  /** Dev and OIDC callers are admins (ADR-0029). */
+  role: Role;
   auth_mode: "local" | "oidc" | "dev";
+}
+
+// Teams, members, and invites (ADR-0029). Mirrors controlplane/internal/api/teams.go.
+
+/** owner: runs the instance and acts in every team; admin: runs their team; member: their own workloads. */
+export type Role = "owner" | "admin" | "member";
+
+export interface Team {
+  slug: string;
+  name: string;
+  /** trusted: the owner's own people; untrusted: invited (the trust matrix). */
+  tier: "trusted" | "untrusted";
+  created_at: string;
+}
+
+export interface CreateTeamInput {
+  slug: string;
+  name?: string;
+  trusted: boolean;
+  /** GPUs of each class the team may hold at once; 0 means the default. */
+  gpus?: number;
+}
+
+export interface Member {
+  id: string;
+  email: string;
+  role: Role;
+  created_at: string;
+  disabled_at?: string;
+}
+
+export interface MemberChange {
+  role?: Role;
+  disabled?: boolean;
+}
+
+export interface Invite {
+  id: string;
+  email: string;
+  role: Role;
+  created_at: string;
+  expires_at: string;
+  accepted_at?: string;
+  revoked_at?: string;
+}
+
+/** The only response with an invite's token. The link is /invite#<token>. */
+export interface CreatedInvite extends Invite {
+  token: string;
+}
+
+export interface InvitePreview {
+  team: Team;
+  email: string;
+  role: Role;
+  expires_at: string;
 }
 
 /** After a password change: other sessions are signed out, but API tokens keep working. */

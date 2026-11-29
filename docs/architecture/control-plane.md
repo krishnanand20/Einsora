@@ -207,17 +207,20 @@ nothing and is for development only.
 
 ## API
 
-Every path is the caller's tenant's own. The dashboard uses the same API, and the CLI reaches it with the
-commands listed.
+Every path is the caller's team's own (a team is a tenant). The dashboard uses the same API, and the CLI
+reaches it with the commands listed. Within a team, members see and act on only their own workloads;
+admins and the owner, on all of them ([ADR-0029](../adr/0029-teams-roles-and-invites.md)). The
+instance's owner acts in another team by naming it in `X-Einsora-Team` (`EINSORA_TEAM` for the CLI);
+anyone else naming another team gets a 404.
 
 | Method and path | Does | CLI |
 |---|---|---|
 | `GET /v1/catalog` | Regions (the first is the default), the GPU and CPU classes the tenant may use, and images with what runs them | `einsora catalog` |
 | `GET /v1/machines`, `GET /v1/machines/{id}` | The caller's machines, including public agent certificate status/expiry for network machines | `einsora machines` |
-| `POST /v1/agent-enrollments` | Create a fifteen-minute token for a new `name`, or renew an existing `machine_id`, in this listener's `region`. Local browser session + current `password` required; API tokens cannot mint credentials. **201**, token shown once | `einsora enroll-token` (local operator, private database) |
-| `GET /v1/agent-enrollments`, `DELETE /v1/agent-enrollments/{id}` | List/revoke the tenant's enrollments; the list also says whether enrollment is enabled and its configured region; no token hashes or raw tokens in lists | `einsora enroll-token -list / -revoke` (local operator) |
-| `POST /v1/machines/{id}/revoke-agent` | Revoke its machine certificate and cancel pending renewal tokens | `einsora enroll-token -revoke-machine` (local operator) |
-| `GET /v1/workloads` | The caller's workloads; `include_deleted=true` adds deleted ones | `einsora workloads [-all]` |
+| `POST /v1/agent-enrollments` | Admins: create a fifteen-minute token for a new `name`, or renew an existing `machine_id`, in this listener's `region`. Local browser session + current `password` required; API tokens cannot mint credentials. **201**, token shown once | `einsora enroll-token` (local operator, private database) |
+| `GET /v1/agent-enrollments`, `DELETE /v1/agent-enrollments/{id}` | Admins: list/revoke the team's enrollments; the list also says whether enrollment is enabled and its configured region; no token hashes or raw tokens in lists | `einsora enroll-token -list / -revoke` (local operator) |
+| `POST /v1/machines/{id}/revoke-agent` | Admins: revoke its machine certificate and cancel pending renewal tokens | `einsora enroll-token -revoke-machine` (local operator) |
+| `GET /v1/workloads` | The caller's workloads (a member's own; an admin's whole team); `include_deleted=true` adds deleted ones | `einsora workloads [-all]` |
 | `POST /v1/workloads` | Launch: `name`, `kind`, `image_id`, `gpu_class`, `gpu_count`, and optionally `region`, `model_uri` (endpoints), and `ssh_public_key` (VMs). **201**, pending. | `einsora launch` |
 | `GET /v1/workloads/{id}` | One workload; `include_deleted=true` finds a deleted one | (`einsora workloads`) |
 | `POST /v1/workloads/{id}/stop` | Release a provisioning or running workload's GPUs; a notebook or VM keeps its disk. **202** | `einsora stop` |
@@ -227,9 +230,13 @@ commands listed.
 | `GET /v1/workloads/{id}/logs` | Its output after the chunk `after`, with `notes`; `follow=true` waits up to 20 seconds for more ([ADR-0024](../adr/0024-workload-output.md)) | `einsora logs [-f]` |
 | `GET /v1/workloads/{id}/export` | Everything recorded about it, as one JSON file | `einsora export` |
 | `POST /v1/workloads/{id}/access` | A one-time link that opens a running notebook ([access proxy](#opening-workloads-the-access-proxy)) | (the dashboard's **Open**) |
-| `GET /v1/auth/me` | Who the caller is, and their tenant | |
+| `GET /v1/auth/me` | Who the caller is, the team the request acts in, and their `role` (owner, admin, or member) | |
 | `POST /v1/auth/login`, `POST /v1/auth/logout`, `POST /v1/auth/password` | Sign in, sign out, and change the password (local accounts) | (the dashboard) |
 | `GET /v1/tokens`, `POST /v1/tokens`, `DELETE /v1/tokens/{id}` | The caller's API tokens: list, create (shown once), and revoke (local accounts) | (the dashboard) |
+| `GET /v1/teams`, `POST /v1/teams` | Teams: the owner lists every team and creates them (`slug`, `name`, `trusted`, `gpus` of each class, default 2); anyone else lists their own. **201** | `einsora teams [create]` |
+| `GET /v1/members`, `PATCH /v1/members/{id}` | Admins: the team's accounts, and changing one's `role` or `disabled`. Disabling ends its sessions and API tokens at once; its workloads keep running | `einsora members [set]` |
+| `GET /v1/invites`, `POST /v1/invites`, `DELETE /v1/invites/{id}` | Admins (only the owner invites into a trusted team): the team's invites (never their tokens), inviting an `email` as `member` or `admin` (**201**, the token shown once; the link is `/invite#<token>`), and revoking one not yet used | `einsora invites [create, revoke]` |
+| `POST /v1/invites/preview`, `POST /v1/invites/accept` | Without an account: the team, email, and role a `token` is for; and accepting it with a `password`, which creates the account and signs in (**201**, session cookie). CSRF header required, and limited like sign-in | (the dashboard's `/invite` page) |
 | `GET /healthz`, `GET /readyz` | Alive, and ready (the store answers) | |
 
 CLI commands take a workload's name or ID: a name is looked up among the caller's workloads (`GET
@@ -246,7 +253,7 @@ CLI commands take a workload's name or ID: a name is looked up among the caller'
 - Async actions return **202** and the current state.
 - Another tenant's object is always **404**.
 - IDs are UUIDv7. Runtime object names derive from IDs, never from user input.
-- Workload responses include `region` and, once admitted, `placed_class`, and on agents `machine_id` and `driver`. `gpu_class` is the class requested; the two differ only after an opt-in fallback.
+- Workload responses include `created_by` (who launched it), `region` and, once admitted, `placed_class`, and on agents `machine_id` and `driver`. `gpu_class` is the class requested; the two differ only after an opt-in fallback.
 - Create takes an optional `region`, checked against the catalog's regions (the first is the default). The class must be offered there, and the image must have a runtime for the class's accelerator.
 - `GET /v1/catalog` lists regions, the classes the tenant may use, and images. Each image runtime shows its accelerators and, for an endpoint, its `server` and the `model_format` it loads (`safetensors` or `gguf`), never a runtime's internal refs. An endpoint's `model_uri` is `hf://org/model`, or `hf://org/model-GGUF:TAG` to name one GGUF quantization, or `s3://bucket/prefix`.
 - `GET /v1/machines` and `GET /v1/machines/{id}` list the caller's own machines: name, region, system, CPUs,

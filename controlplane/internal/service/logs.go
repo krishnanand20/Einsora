@@ -58,6 +58,9 @@ func (s *Service) WorkloadOutput(ctx context.Context, p domain.Principal, id uui
 		if err != nil {
 			return err
 		}
+		if !sees(p, w) {
+			return hiddenWorkload()
+		}
 		if out.Chunks, err = q.OutputForWorkload(ctx, t.ID, id, after, min(max(limit, 1), MaxOutputPage)); err != nil {
 			return err
 		}
@@ -114,10 +117,13 @@ func outputNotes(w domain.Workload, states []domain.OutputState) (bool, []string
 func (s *Service) WorkloadEvents(ctx context.Context, p domain.Principal, id uuid.UUID) ([]domain.Event, error) {
 	var events []domain.Event
 	err := s.withTenant(ctx, p, func(q store.Queries, t domain.Tenant) error {
-		if _, err := q.GetWorkloadHistory(ctx, t.ID, id); err != nil {
+		w, err := q.GetWorkloadHistory(ctx, t.ID, id)
+		if err != nil {
 			return err
 		}
-		var err error
+		if !sees(p, w) {
+			return hiddenWorkload()
+		}
 		events, err = q.EventsForWorkload(ctx, t.ID, id)
 		return err
 	})
@@ -131,6 +137,9 @@ func (s *Service) ExportWorkload(ctx context.Context, p domain.Principal, id uui
 		w, err := q.GetWorkloadHistory(ctx, t.ID, id)
 		if err != nil {
 			return err
+		}
+		if !sees(p, w) {
+			return hiddenWorkload()
 		}
 		if out.Events, err = q.EventsForWorkload(ctx, t.ID, id); err != nil {
 			return err

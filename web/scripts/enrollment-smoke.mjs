@@ -36,7 +36,8 @@ async function fixture(req, res, next) {
   const send = (status, body) => { res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(body)); };
   const fail = () => send(403, { error: { code: "forbidden", message: "Your current password is wrong", request_id: "enrollment-browser-request" } });
   try {
-    if (req.method === "GET" && req.url === "/v1/auth/me") return send(200, { subject: "owner", tenant: "home", auth_mode: authMode });
+    if (req.method === "GET" && req.url === "/v1/auth/me") return send(200, { subject: "owner", tenant: "home", role: "owner", auth_mode: authMode });
+    if (req.method === "GET" && req.url === "/v1/teams") return send(200, { items: [{ slug: "home", name: "home", tier: "trusted", created_at: "2026-11-01T00:00:00Z" }] });
     if (req.method === "GET" && req.url === "/v1/machines") return send(200, { items: machines });
     if (req.method === "GET" && req.url === "/v1/agent-enrollments") return send(200, { items: enrollments, enabled, ...(enabled ? { region: "local" } : {}) });
     assert.equal(req.headers["x-einsora-csrf"], "1", "mutation omitted CSRF header");

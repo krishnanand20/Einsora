@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import { api } from "../api/client";
 import { enrollmentPath } from "../enrollments";
 import { gpusShown, memoryShown, seenAgo, systemShown } from "../machines";
+import { seesTeam } from "../teams";
 
 /**
  * Your machines: what each has, whether it's online, and how many of your workloads it holds. A
@@ -27,6 +28,9 @@ export function MachinesPage() {
     queryKey: ["machines"],
     queryFn: api.listMachines,
   });
+  // Only a team's admins add, renew, or revoke its machines (ADR-0029); the API decides.
+  const me = useQuery({ queryKey: ["me"], queryFn: api.me });
+  const manages = seesTeam(me.data?.role);
 
   if (machines.isPending) return <p>Loading…</p>;
   if (machines.isError) return <p className="error">{machines.error.message}</p>;
@@ -40,12 +44,13 @@ export function MachinesPage() {
         <h1>Machines</h1>
         <div className="head-actions">
           <button disabled={machines.isFetching} onClick={() => void machines.refetch()}>{machines.isFetching ? "Refreshing…" : "Refresh"}</button>
-          <Link className="button" to={enrollmentPath()}>Agent enrollment</Link>
+          {manages && <Link className="button" to={enrollmentPath()}>Agent enrollment</Link>}
         </div>
       </div>
       <p className="muted">
         The machines your workloads run on. A machine is online when its agent was seen in the last 3 minutes. Every
-        machine is private to you; sharing with others comes later. Network agents also need a valid, unrevoked certificate.
+        machine is private to your team; sharing with other teams comes later. Whoever runs a machine can see what runs
+        on it. Your team's admins add and revoke machines. Network agents also need a valid, unrevoked certificate.
         Refresh to update machine health.
       </p>
       {revoking && (
@@ -113,7 +118,7 @@ export function MachinesPage() {
                     ) : <span className="muted">Local agent</span>}
                   </td>
                   <td className="actions">
-                    {m.agent_certificate && (
+                    {manages && m.agent_certificate && (
                       <>
                         <Link to={enrollmentPath(m.id)}>Renew {m.name}</Link>
                         {m.agent_certificate.status !== "revoked" && (

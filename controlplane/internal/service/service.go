@@ -79,7 +79,7 @@ func (s *Service) CreateWorkload(ctx context.Context, p domain.Principal, in Cre
 		w = domain.Workload{
 			ID: uuid.Must(uuid.NewV7()), TenantID: t.ID, Name: in.Name, Kind: in.Kind,
 			State: domain.StatePending, ImageID: in.ImageID, GPUClass: in.GPUClass,
-			GPUCount: in.GPUCount, Params: in.params(), CreatedBy: p.Subject,
+			GPUCount: in.GPUCount, Params: in.params(), CreatedBy: p.Subject, UserID: p.UserID,
 			CreatedAt: now, UpdatedAt: now, Region: region,
 		}
 		if err := q.CreateWorkload(ctx, w); err != nil {
@@ -90,8 +90,8 @@ func (s *Service) CreateWorkload(ctx context.Context, p domain.Principal, in Cre
 	return w, err
 }
 
-// ListWorkloads returns the caller's workloads. includeDeleted adds deleted ones, whose timeline
-// and export stay available (ADR-0015).
+// ListWorkloads returns the caller's workloads: their team's, or a member's own (ADR-0029).
+// includeDeleted adds deleted ones, whose timeline and export stay available (ADR-0015).
 func (s *Service) ListWorkloads(ctx context.Context, p domain.Principal, includeDeleted bool) ([]domain.Workload, error) {
 	var out []domain.Workload
 	err := s.withTenant(ctx, p, func(q store.Queries, t domain.Tenant) error {
@@ -101,6 +101,7 @@ func (s *Service) ListWorkloads(ctx context.Context, p domain.Principal, include
 		} else {
 			out, err = q.ListWorkloads(ctx, t.ID)
 		}
+		out = visible(p, out)
 		return err
 	})
 	return out, err
@@ -115,7 +116,9 @@ func (s *Service) GetWorkloadHistory(ctx context.Context, p domain.Principal, id
 	var w domain.Workload
 	err := s.withTenant(ctx, p, func(q store.Queries, t domain.Tenant) error {
 		var err error
-		w, err = q.GetWorkloadHistory(ctx, t.ID, id)
+		if w, err = q.GetWorkloadHistory(ctx, t.ID, id); err == nil && !sees(p, w) {
+			return hiddenWorkload()
+		}
 		return err
 	})
 	return w, err
@@ -163,7 +166,8 @@ func (s *Service) DeleteWorkload(ctx context.Context, p domain.Principal, id uui
 	})
 }
 
-// withWorkload loads the caller's workload id and runs fn on it in one transaction.
+// withWorkload loads the caller's workload id and runs fn on it in one transaction. A workload the
+// caller mayn't see is not found (ADR-0029).
 func (s *Service) withWorkload(ctx context.Context, p domain.Principal, id uuid.UUID,
 	fn func(store.Queries, domain.Tenant, *domain.Workload) error,
 ) (domain.Workload, error) {
@@ -172,6 +176,9 @@ func (s *Service) withWorkload(ctx context.Context, p domain.Principal, id uuid.
 		var err error
 		if w, err = q.GetWorkload(ctx, t.ID, id); err != nil {
 			return err
+		}
+		if !sees(p, w) {
+			return hiddenWorkload()
 		}
 		return fn(q, t, &w)
 	})
@@ -213,7 +220,7 @@ func checkQuota(ctx context.Context, q store.Queries, tenantID uuid.UUID, gpuCla
 	}
 	if used+want > limit {
 		return domain.Errorf(domain.CodeQuotaExceeded,
-			"%s quota: %d of %d GPUs in use, %d requested", gpuClass, used, limit, want)
+			"the team's %s quota: %d of %d GPUs in use by its people, %d requested", gpuClass, used, limit, want)
 	}
 	return nil
 }

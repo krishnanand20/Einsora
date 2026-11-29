@@ -88,6 +88,25 @@ type Queries interface {
 	// Postgres locks the row; SQLite and memstore run one transaction at a time. Not found if absent.
 	LockUser(ctx context.Context, id uuid.UUID) error
 	SetPasswordHash(ctx context.Context, userID uuid.UUID, hash string) error
+
+	// Teams and members (ADR-0029). ListTenants lists every team, for the instance's owner.
+	ListTenants(ctx context.Context) ([]domain.Tenant, error)
+	// ListUsers lists a team's accounts; SetUserRole and SetUserDisabled change one of them
+	// (a zero time re-enables it). Another team's account is not found (rule 8).
+	ListUsers(ctx context.Context, tenantID uuid.UUID) ([]domain.User, error)
+	SetUserRole(ctx context.Context, tenantID, userID uuid.UUID, role domain.Role) error
+	SetUserDisabled(ctx context.Context, tenantID, userID uuid.UUID, at time.Time) error
+	// CountActiveOwners counts owner accounts that aren't disabled, so the last is never disabled
+	// or demoted. Call LockUsers first, so two changes can't each leave the other to keep one.
+	CountActiveOwners(ctx context.Context) (int, error)
+	// Invites (ADR-0029), tenant-scoped, except InviteByHash: like sign-in, accepting one happens
+	// before any team is known, so it's looked up by its token's hash only.
+	CreateInvite(ctx context.Context, i domain.Invite) error
+	ListInvites(ctx context.Context, tenantID uuid.UUID) ([]domain.Invite, error)
+	InviteByHash(ctx context.Context, hash string) (domain.Invite, error)
+	RevokeInvite(ctx context.Context, tenantID, id uuid.UUID, at time.Time) error
+	// AcceptInvite marks invite id used at time at, if it's still usable then; not found otherwise.
+	AcceptInvite(ctx context.Context, id uuid.UUID, at time.Time) error
 	CreateSession(ctx context.Context, s domain.Session) error
 	SessionByTokenHash(ctx context.Context, hash string) (domain.Session, error)
 	DeleteSession(ctx context.Context, hash string) error
@@ -197,4 +216,12 @@ func StatesAsStrings(states []domain.State) []string {
 		out[i] = string(s)
 	}
 	return out
+}
+
+// RoleOrMember is the role an account is stored with: its own, or member, the least, when unset.
+func RoleOrMember(r domain.Role) domain.Role {
+	if r == "" {
+		return domain.RoleMember
+	}
+	return r
 }

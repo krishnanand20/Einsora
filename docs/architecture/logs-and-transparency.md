@@ -7,13 +7,19 @@ Nothing is hidden except secrets, and every redaction is reported ([ADR-0015](..
 
 | You are | You can see | CLI | Dashboard | API |
 |---|---|---|---|---|
-| **A user** | Your workloads, including deleted ones | `einsora workloads -all` | Workloads → **Show deleted** | `GET /v1/workloads?include_deleted=true` |
-| **A user** | Your workloads' full timeline: every state change and note, when, why, and by whom | `einsora events <workload>` (`-json` for raw) | Workload page → Timeline | `GET /v1/workloads/{id}/events` |
-| **A user** | A complete copy of everything recorded about a workload, including deleted ones | `einsora export <workload> [-o file] [-f]` | Workload page → **Download full log** | `GET /v1/workloads/{id}/export` |
-| **A user** | Your workloads' output: stdout and stderr, kept 14 days ([below](#workload-output)) | `einsora logs <workload> [-f]` | Workload page → Output | `GET /v1/workloads/{id}/logs` |
-| **A tenant admin** | The activity log: everything anyone in the tenant did | Planned | Planned | Planned |
+| **A member** | Your workloads, including deleted ones | `einsora workloads -all` | Workloads → **Show deleted** | `GET /v1/workloads?include_deleted=true` |
+| **A member** | Your workloads' full timeline: every state change and note, when, why, and by whom | `einsora events <workload>` (`-json` for raw) | Workload page → Timeline | `GET /v1/workloads/{id}/events` |
+| **A member** | A complete copy of everything recorded about one of your workloads, including deleted ones | `einsora export <workload> [-o file] [-f]` | Workload page → **Download full log** | `GET /v1/workloads/{id}/export` |
+| **A member** | Your workloads' output: stdout and stderr, kept 14 days ([below](#workload-output)) | `einsora logs <workload> [-f]` | Workload page → Output | `GET /v1/workloads/{id}/logs` |
+| **A team admin** | All of the above for every workload in the team, with who launched each | The same commands | The same pages, with a **By** column | The same calls |
+| **A team admin** | The activity log: everything anyone in the team did | Planned | Planned | Planned |
 | **An operator** | Every log line from the control plane and agents, at any detail level | `EINSORA_LOG_LEVEL=debug`, `EINSORA_LOG_FILE=/path` | — | — |
 | **Anyone with an error** | A request ID that finds the exact log lines | Printed with every CLI error | Shown in error messages | `X-Request-ID` header, `request_id` in error bodies |
+
+A member's view stops at their own workloads: another member's workload, like another team's, is not
+found ([ADR-0029](../adr/0029-teams-roles-and-invites.md)). The instance's owner sees any team's, by
+acting in it (`EINSORA_TEAM`, or the dashboard's team picker); what they do there is recorded as
+theirs in its timelines.
 
 ## Workload output
 

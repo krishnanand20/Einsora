@@ -30,6 +30,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("Leases", func(t *testing.T) { testLeases(t, newStore(t)) })
 	t.Run("AccessTickets", func(t *testing.T) { testAccessTickets(t, newStore(t)) })
 	t.Run("WorkloadOutput", func(t *testing.T) { testWorkloadOutput(t, newStore(t)) })
+	t.Run("TeamsMembersAndInvites", func(t *testing.T) { testTeams(t, newStore(t)) })
 }
 
 // A ticket opens its workload once, before it expires; a ticket for another tenant's workload is
@@ -141,7 +142,7 @@ var (
 		},
 		"workloads": {
 			"attempt", "created_at", "created_by", "driver", "fallback", "fallback_after_s", "gpu_class", "gpu_count", "id",
-			"image_id", "kind", "machine_id", "name", "params", "placed_class", "region", "state", "tenant_id", "updated_at",
+			"image_id", "kind", "machine_id", "name", "params", "placed_class", "region", "state", "tenant_id", "updated_at", "user_id",
 		},
 		"workload_events":     {"at", "from_state", "id", "reason", "to_state", "workload_id"},
 		"usage_records":       {"created_at", "gpu_class", "gpu_count", "machine_id", "period_start", "region", "seconds", "tenant_id", "workload_id"},
@@ -153,9 +154,12 @@ var (
 			"expired_bytes", "lost_bytes", "next_offset", "source", "stored_bytes", "stream", "trimmed_bytes", "workload_id",
 		},
 		"access_tickets": {"expires_at", "subject", "tenant_id", "ticket_hash", "used_at", "workload_id"},
-		"users":          {"created_at", "disabled_at", "email", "id", "password_hash", "tenant_id"},
-		"sessions":       {"created_at", "expires_at", "token_hash", "user_id"},
-		"api_tokens":     {"created_at", "expires_at", "id", "last_used_at", "name", "prefix", "revoked_at", "token_hash", "user_id"},
+		"users":          {"created_at", "disabled_at", "email", "id", "password_hash", "role", "tenant_id"},
+		"invites": {
+			"accepted_at", "created_at", "created_by", "email", "expires_at", "id", "revoked_at", "role", "tenant_id", "token_hash",
+		},
+		"sessions":   {"created_at", "expires_at", "token_hash", "user_id"},
+		"api_tokens": {"created_at", "expires_at", "id", "last_used_at", "name", "prefix", "revoked_at", "token_hash", "user_id"},
 	}
 	SchemaIndexes = []string{
 		"agent_enrollments_tenant_idx", "agent_certificates_tenant_idx",
@@ -164,6 +168,7 @@ var (
 		"usage_records_tenant_idx", "workload_events_at_idx", "workload_events_workload_idx",
 		"workload_output_at_idx", "workload_output_workload_idx",
 		"workloads_active_state_idx", "workloads_machine_idx", "workloads_region_state_idx", "workloads_tenant_idx",
+		"workloads_user_idx", "invites_tenant_idx",
 	}
 )
 

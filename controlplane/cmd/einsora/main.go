@@ -108,6 +108,18 @@ what the API returned):
                         save everything recorded about a workload as one JSON file, readable by
                         you only (default einsora-<name>-<id>.json; -o - writes to stdout;
                         -f replaces an existing file)
+  teams [-json]         list the teams you can act in (the instance's owner sees every team)
+  teams create <slug> [-name text] [-trusted] [-gpus n] [-json]
+                        make a team (owner only). Teams are for invited people unless -trusted;
+                        each may hold 2 GPUs of each class at once unless -gpus
+  members [-json]       list your team's accounts (admins)
+  members set <email-or-id> [-role member|admin|owner] [-disable | -enable] [-json]
+                        change an account's role, or stop it signing in; its workloads keep running
+  invites [-json]       list your team's invites: open, accepted, revoked, or expired
+  invites create <email> [-role member|admin] [-json]
+                        print a link that makes the account, once, within 7 days; send it yourself
+                        (Einsora sends no email)
+  invites revoke <id>   stop an open invite's link working
 
 Other commands:
   version     print this binary's release, commit, and platform
@@ -115,7 +127,7 @@ Other commands:
 Server configuration: EINSORA_* environment variables (see .env.example). Set EINSORA_LOG_LEVEL=debug
 for detailed logs and EINSORA_LOG_FILE=path to keep a complete copy on disk.
 Client configuration: EINSORA_API_URL (default http://127.0.0.1:8080), and EINSORA_TOKEN (bearer)
-or EINSORA_DEV_TENANT (dev mode). A token is never sent over plain http:// to another machine
+or EINSORA_DEV_TENANT (dev mode). EINSORA_TEAM acts in another team (the instance's owner only). A token is never sent over plain http:// to another machine
 unless EINSORA_INSECURE_HTTP=true.
 `
 

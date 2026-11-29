@@ -37,6 +37,7 @@ type outputKey struct {
 }
 
 type data struct {
+	invites      map[uuid.UUID]domain.Invite
 	enrollments  map[uuid.UUID]domain.AgentEnrollment
 	certificates map[uuid.UUID]domain.AgentCertificate
 	tenants      map[uuid.UUID]domain.Tenant
@@ -59,6 +60,7 @@ type data struct {
 
 func New() *Store {
 	return &Store{d: data{
+		invites:      map[uuid.UUID]domain.Invite{},
 		enrollments:  map[uuid.UUID]domain.AgentEnrollment{},
 		certificates: map[uuid.UUID]domain.AgentCertificate{},
 		tenants:      map[uuid.UUID]domain.Tenant{},
@@ -93,6 +95,7 @@ func (s *Store) Close()                     {}
 
 func (d *data) clone() data {
 	c := *d
+	c.invites = maps.Clone(d.invites)
 	c.enrollments = maps.Clone(d.enrollments)
 	c.certificates = maps.Clone(d.certificates)
 	c.tenants = maps.Clone(d.tenants)
@@ -268,6 +271,10 @@ func (q *queries) CreateUser(_ context.Context, u domain.User) error {
 		if id == u.ID || existing.Email == u.Email {
 			return domain.Errorf(domain.CodeConflict, "user already exists")
 		}
+	}
+	u.Role = store.RoleOrMember(u.Role)
+	if !u.Role.Valid() {
+		return domain.Errorf(domain.CodeInvalid, "invalid role %q", u.Role)
 	}
 	q.d.users[u.ID] = u
 	return nil
@@ -481,6 +488,9 @@ func (q *queries) CreateWorkload(_ context.Context, w domain.Workload) error {
 	}
 	if _, ok := q.d.machines[w.MachineID]; w.MachineID != uuid.Nil && !ok {
 		return store.NotFound("machine")
+	}
+	if _, ok := q.d.users[w.UserID]; w.UserID != uuid.Nil && !ok {
+		return store.NotFound("user")
 	}
 	q.d.workloads[w.ID] = cloneWorkload(w)
 	return nil

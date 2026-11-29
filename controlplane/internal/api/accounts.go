@@ -15,10 +15,15 @@ import (
 // server authenticates with auth.Local; GET /v1/auth/me works in every mode.
 
 type meView struct {
-	Subject  string `json:"subject"`
-	Email    string `json:"email,omitempty"`
-	Tenant   string `json:"tenant"`
-	AuthMode string `json:"auth_mode"` // local, oidc, or dev
+	Subject  string      `json:"subject"`
+	Email    string      `json:"email,omitempty"`
+	Tenant   string      `json:"tenant"`    // the team this request acts in (X-Einsora-Team, for the owner)
+	Role     domain.Role `json:"role"`      // owner, admin, or member (ADR-0029); dev and OIDC callers are admins
+	AuthMode string      `json:"auth_mode"` // local, oidc, or dev
+}
+
+func toMeView(p domain.Principal, mode string) meView {
+	return meView{Subject: p.Subject, Email: p.Email, Tenant: p.TenantSlug, Role: p.Role, AuthMode: mode}
 }
 
 type tokenView struct {
@@ -60,7 +65,7 @@ func (s *Server) authMode() string {
 }
 
 func (s *Server) me(w http.ResponseWriter, _ *http.Request, p domain.Principal) error {
-	writeJSON(w, http.StatusOK, meView{Subject: p.Subject, Email: p.Email, Tenant: p.TenantSlug, AuthMode: s.authMode()})
+	writeJSON(w, http.StatusOK, toMeView(p, s.authMode()))
 	return nil
 }
 
@@ -102,7 +107,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		info.tenant, info.subject = p.TenantSlug, p.Subject
 		s.log.InfoContext(r.Context(), "signed in", append(info.logAttrs(), "client", client)...)
 		http.SetCookie(w, s.sessionCookie(r, token, int(service.SessionTTL/time.Second)))
-		writeJSON(w, http.StatusOK, meView{Subject: p.Subject, Email: p.Email, Tenant: p.TenantSlug, AuthMode: "local"})
+		writeJSON(w, http.StatusOK, toMeView(p, "local"))
 		return nil
 	}()
 	if err != nil {

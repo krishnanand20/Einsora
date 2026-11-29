@@ -54,6 +54,11 @@ func (s *Service) AgentEnrollmentSettings() (enabled bool, region domain.Region)
 }
 
 func (s *Service) CreateAgentEnrollment(ctx context.Context, p domain.Principal, in CreateAgentEnrollmentInput, client string) (CreatedAgentEnrollment, error) {
+	// A machine in a team hosts its members' workloads, and whoever runs it can see them (ADR-0029):
+	// only the team's admins add or replace one.
+	if err := requireTeamAdmin(p); err != nil {
+		return CreatedAgentEnrollment{}, err
+	}
 	if p.Via != domain.AuthDev {
 		if _, err := s.checkPassword(ctx, p, in.Password, client); err != nil {
 			return CreatedAgentEnrollment{}, err
@@ -129,6 +134,9 @@ func (s *Service) createAgentEnrollment(ctx context.Context, p domain.Principal,
 }
 
 func (s *Service) ListAgentEnrollments(ctx context.Context, p domain.Principal) ([]domain.AgentEnrollment, error) {
+	if err := requireTeamAdmin(p); err != nil {
+		return nil, err
+	}
 	var out []domain.AgentEnrollment
 	err := s.withTenant(ctx, p, func(q store.Queries, t domain.Tenant) error {
 		var err error
@@ -139,12 +147,18 @@ func (s *Service) ListAgentEnrollments(ctx context.Context, p domain.Principal) 
 }
 
 func (s *Service) RevokeAgentEnrollment(ctx context.Context, p domain.Principal, id uuid.UUID) error {
+	if err := requireTeamAdmin(p); err != nil {
+		return err
+	}
 	return s.withTenant(ctx, p, func(q store.Queries, t domain.Tenant) error {
 		return q.RevokeAgentEnrollment(ctx, t.ID, id, s.now().UTC())
 	})
 }
 
 func (s *Service) RevokeAgentCertificate(ctx context.Context, p domain.Principal, id uuid.UUID) error {
+	if err := requireTeamAdmin(p); err != nil {
+		return err
+	}
 	return s.withTenant(ctx, p, func(q store.Queries, t domain.Tenant) error {
 		return q.RevokeAgentCertificate(ctx, t.ID, id, s.now().UTC())
 	})

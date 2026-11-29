@@ -45,7 +45,13 @@ func endpointFixture(t *testing.T) (fixture, *service.Service) {
 	return f, svc
 }
 
+// apiToken is an API token for a new admin of tenant, who sees every workload in it.
 func apiToken(t *testing.T, f fixture, tenant string) (string, uuid.UUID, uuid.UUID) {
+	t.Helper()
+	return apiTokenAs(t, f, tenant, domain.RoleAdmin)
+}
+
+func apiTokenAs(t *testing.T, f fixture, tenant string, role domain.Role) (string, uuid.UUID, uuid.UUID) {
 	t.Helper()
 	value, hash, err := credential.NewToken(service.TokenPrefix)
 	if err != nil {
@@ -58,7 +64,7 @@ func apiToken(t *testing.T, f fixture, tenant string) (string, uuid.UUID, uuid.U
 			return err
 		}
 		if err := q.CreateUser(context.Background(), domain.User{ID: user, TenantID: tenant.ID,
-			Email: user.String() + "@example.test", PasswordHash: "unused", CreatedAt: testutil.T0}); err != nil {
+			Email: user.String() + "@example.test", PasswordHash: "unused", Role: role, CreatedAt: testutil.T0}); err != nil {
 			return err
 		}
 		return q.CreateAPIToken(context.Background(), domain.APIToken{ID: token, UserID: user, Name: "test",
@@ -128,5 +134,38 @@ func TestEndpointRejectsCookiesWrongRoutesAndStoppedWorkloads(t *testing.T) {
 	}
 	if response := f.do("GET", f.host(f.workload), "/v1/models", nil, header); response.Code != http.StatusServiceUnavailable {
 		t.Errorf("stopped endpoint: %d; want 503", response.Code)
+	}
+}
+
+// A member's endpoint is theirs (ADR-0029): another member of the team gets the same 404 as for
+// another team's, and never reaches the model; its owner and the team's admins do.
+func TestEndpointIsHiddenFromOtherMembers(t *testing.T) {
+	f, _ := endpointFixture(t)
+	ctx := context.Background()
+	mine, alice, _ := apiTokenAs(t, f, "internal", domain.RoleMember)
+	theirs, _, _ := apiTokenAs(t, f, "internal", domain.RoleMember)
+	admin, _, _ := apiToken(t, f, "internal")
+	alices := uuid.New()
+	err := f.st.InTx(ctx, func(q store.Queries) error {
+		w, err := q.GetWorkload(ctx, f.tenant, f.workload)
+		if err != nil {
+			return err
+		}
+		w.ID, w.UserID, w.Name = alices, alice, "alices"
+		return q.CreateWorkload(ctx, w)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.targets[alices] = f.targets[f.workload]
+	for who, want := range map[string]int{mine: http.StatusOK, admin: http.StatusOK, theirs: http.StatusNotFound} {
+		response := f.do("GET", f.host(alices), "/v1/models", nil, map[string]string{"Authorization": "Bearer " + who})
+		if response.Code != want {
+			t.Errorf("%s: %d %s; want %d", who[:8], response.Code, response.Body, want)
+		}
+	}
+	// The fixture's endpoint records no creator, so it's for the team's admins only.
+	if response := f.do("GET", f.host(f.workload), "/v1/models", nil, map[string]string{"Authorization": "Bearer " + mine}); response.Code != http.StatusNotFound {
+		t.Errorf("a member reaching an endpoint without a creator: %d; want 404", response.Code)
 	}
 }

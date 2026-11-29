@@ -26,13 +26,16 @@ type Client struct {
 	BaseURL   string
 	Token     string // bearer token (OIDC or, later, API tokens)
 	DevTenant string // X-Dev-Tenant, for dev-mode servers only
+	// Team is the team to act in (X-Einsora-Team, ADR-0029); only the instance's owner may name
+	// another team than their own. Empty: the caller's own team.
+	Team string
 	// InsecureHTTP allows sending Token over plain http:// to another machine. Off by default,
 	// because anyone on the network path could read the token.
 	InsecureHTTP bool
 	HTTP         *http.Client
 }
 
-// FromEnv reads EINSORA_API_URL, EINSORA_TOKEN, EINSORA_DEV_TENANT, and EINSORA_INSECURE_HTTP.
+// FromEnv reads EINSORA_API_URL, EINSORA_TOKEN, EINSORA_DEV_TENANT, EINSORA_TEAM, and EINSORA_INSECURE_HTTP.
 func FromEnv(getenv func(string) string) *Client {
 	base := getenv("EINSORA_API_URL")
 	if base == "" {
@@ -43,6 +46,7 @@ func FromEnv(getenv func(string) string) *Client {
 		BaseURL:      strings.TrimRight(base, "/"),
 		Token:        getenv("EINSORA_TOKEN"),
 		DevTenant:    getenv("EINSORA_DEV_TENANT"),
+		Team:         getenv("EINSORA_TEAM"),
 		InsecureHTTP: insecure,
 		HTTP: &http.Client{
 			Timeout: 60 * time.Second,
@@ -111,6 +115,7 @@ type Workload struct {
 	GPUCount    int       `json:"gpu_count"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	CreatedBy   string    `json:"created_by"`
 	// JSON is the workload exactly as the server sent it, with every field, for -json output.
 	JSON json.RawMessage `json:"-"`
 }
@@ -160,6 +165,9 @@ func (c *Client) do(ctx context.Context, method, path string, in any) (*http.Res
 	}
 	if c.DevTenant != "" {
 		req.Header.Set("X-Dev-Tenant", c.DevTenant)
+	}
+	if c.Team != "" {
+		req.Header.Set(TeamHeader, c.Team)
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {

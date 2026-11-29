@@ -36,7 +36,7 @@ func (s *Service) ListMachines(ctx context.Context, p domain.Principal) ([]Machi
 		if err != nil {
 			return err
 		}
-		counts, err := workloadsByMachine(ctx, q, t.ID)
+		counts, err := workloadsByMachine(ctx, q, p, t.ID)
 		if err != nil {
 			return err
 		}
@@ -61,7 +61,7 @@ func (s *Service) GetMachine(ctx context.Context, p domain.Principal, id uuid.UU
 		if err != nil {
 			return err
 		}
-		counts, err := workloadsByMachine(ctx, q, t.ID)
+		counts, err := workloadsByMachine(ctx, q, p, t.ID)
 		if err != nil {
 			return err
 		}
@@ -94,14 +94,15 @@ func machineInfo(ctx context.Context, q store.Queries, m domain.Machine, workloa
 	return out, nil
 }
 
-// workloadsByMachine counts the tenant's workloads holding each machine.
-func workloadsByMachine(ctx context.Context, q store.Queries, tenantID uuid.UUID) (map[uuid.UUID]int, error) {
+// workloadsByMachine counts the workloads holding each machine that p may see: its team's, or a
+// member's own (ADR-0029), so counts don't show a member anyone else's work.
+func workloadsByMachine(ctx context.Context, q store.Queries, p domain.Principal, tenantID uuid.UUID) (map[uuid.UUID]int, error) {
 	ws, err := q.ListWorkloads(ctx, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	counts := map[uuid.UUID]int{}
-	for _, w := range ws {
+	for _, w := range visible(p, ws) {
 		if w.MachineID != uuid.Nil && w.State.HoldsCapacity() {
 			counts[w.MachineID]++
 		}

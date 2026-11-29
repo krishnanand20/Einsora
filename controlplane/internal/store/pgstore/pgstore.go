@@ -183,13 +183,14 @@ func optionalTime(t *time.Time) time.Time {
 	return *t
 }
 
-const userCols = `id, tenant_id, email, password_hash, created_at, disabled_at`
+const userCols = `id, tenant_id, email, password_hash, created_at, disabled_at, role`
 
 func scanUser(row pgx.Row) (domain.User, error) {
 	var u domain.User
 	var disabled *time.Time
-	err := row.Scan(&u.ID, &u.TenantID, &u.Email, &u.PasswordHash, &u.CreatedAt, &disabled)
-	u.DisabledAt = optionalTime(disabled)
+	var role string
+	err := row.Scan(&u.ID, &u.TenantID, &u.Email, &u.PasswordHash, &u.CreatedAt, &disabled, &role)
+	u.DisabledAt, u.Role = optionalTime(disabled), domain.Role(role)
 	return u, err
 }
 
@@ -211,8 +212,8 @@ func (q *queries) CountUsers(ctx context.Context) (int, error) {
 }
 
 func (q *queries) CreateUser(ctx context.Context, u domain.User) error {
-	_, err := q.db.Exec(ctx, `INSERT INTO users (`+userCols+`) VALUES ($1, $2, $3, $4, $5, $6)`,
-		u.ID, u.TenantID, u.Email, u.PasswordHash, u.CreatedAt, nullTime(u.DisabledAt))
+	_, err := q.db.Exec(ctx, `INSERT INTO users (`+userCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		u.ID, u.TenantID, u.Email, u.PasswordHash, u.CreatedAt, nullTime(u.DisabledAt), string(store.RoleOrMember(u.Role)))
 	return mapErr(err, "user")
 }
 
@@ -437,11 +438,13 @@ func (q *queries) ListMachines(ctx context.Context, tenantID uuid.UUID) ([]domai
 // ---- workloads
 
 const workloadCols = `id, tenant_id, name, kind, state, image_id, gpu_class, gpu_count, params, created_by, created_at, updated_at,
-	region, machine_id, placed_class, driver, attempt, fallback, fallback_after_s`
+	region, machine_id, placed_class, driver, attempt, fallback, fallback_after_s, user_id`
 
-// workloadSelect reads workloadCols, with NULL placement read back as "not placed".
+// workloadSelect reads workloadCols, with NULL placement read back as "not placed", and a NULL
+// creator as none.
 const workloadSelect = `id, tenant_id, name, kind, state, image_id, gpu_class, gpu_count, params, created_by, created_at, updated_at,
-	region, COALESCE(machine_id, ` + nilUUID + `), COALESCE(placed_class, ''), COALESCE(driver, ''), attempt, fallback, fallback_after_s`
+	region, COALESCE(machine_id, ` + nilUUID + `), COALESCE(placed_class, ''), COALESCE(driver, ''), attempt, fallback, fallback_after_s,
+	COALESCE(user_id, ` + nilUUID + `)`
 
 func scanWorkload(row pgx.Row) (domain.Workload, error) {
 	var w domain.Workload
@@ -449,7 +452,7 @@ func scanWorkload(row pgx.Row) (domain.Workload, error) {
 	var fallbackAfter int64
 	err := row.Scan(&w.ID, &w.TenantID, &w.Name, &kind, &state, &w.ImageID, &w.GPUClass,
 		&w.GPUCount, &w.Params, &w.CreatedBy, &w.CreatedAt, &w.UpdatedAt,
-		&region, &w.MachineID, &w.PlacedClass, &w.Driver, &w.Attempt, &w.Fallback, &fallbackAfter)
+		&region, &w.MachineID, &w.PlacedClass, &w.Driver, &w.Attempt, &w.Fallback, &fallbackAfter, &w.UserID)
 	w.Kind, w.State, w.Region = domain.WorkloadKind(kind), domain.State(state), domain.Region(region)
 	w.FallbackAfter = time.Duration(fallbackAfter) * time.Second
 	return w, err
@@ -475,10 +478,11 @@ func (q *queries) CreateWorkload(ctx context.Context, w domain.Workload) error {
 		fallback = []string{}
 	}
 	_, err := q.db.Exec(ctx, `INSERT INTO workloads (`+workloadCols+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''), NULLIF($16, ''), $17, $18, $19)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''), NULLIF($16, ''), $17, $18, $19, $20)`,
 		w.ID, w.TenantID, w.Name, string(w.Kind), string(w.State), w.ImageID, w.GPUClass,
 		w.GPUCount, params, w.CreatedBy, w.CreatedAt, w.UpdatedAt,
-		string(w.Region), nullID(w.MachineID), w.PlacedClass, w.Driver, w.Attempt, fallback, int64(w.FallbackAfter/time.Second))
+		string(w.Region), nullID(w.MachineID), w.PlacedClass, w.Driver, w.Attempt, fallback, int64(w.FallbackAfter/time.Second),
+		nullID(w.UserID))
 	return mapErr(err, "workload")
 }
 

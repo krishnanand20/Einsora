@@ -67,10 +67,14 @@ func TestWorkloadCRUDAndTenantIsolation(t *testing.T) {
 	if code != http.StatusCreated || created["state"] != "pending" {
 		t.Fatalf("create: %d %v", code, created)
 	}
-	for _, leaked := range []string{"params", "tenant_id", "created_by"} {
+	for _, leaked := range []string{"params", "tenant_id", "user_id"} {
 		if _, ok := created[leaked]; ok {
 			t.Errorf("response leaks %q", leaked)
 		}
+	}
+	// Who launched it, as the export says too: a team's admins tell their members' workloads apart.
+	if created["created_by"] != "dev@acme" {
+		t.Errorf("created_by = %v, want dev@acme", created["created_by"])
 	}
 	id := created["id"].(string)
 

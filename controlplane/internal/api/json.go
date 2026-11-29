@@ -26,6 +26,8 @@ type workloadView struct {
 	GPUCount  int                 `json:"gpu_count"`
 	CreatedAt time.Time           `json:"created_at"`
 	UpdatedAt time.Time           `json:"updated_at"`
+	// CreatedBy is who launched it, so a team's admins can tell their members' workloads apart (ADR-0029).
+	CreatedBy string `json:"created_by,omitempty"`
 	// Where it runs and on what (ADR-0009, ADR-0010, ADR-0016). placed_class is absent until it's
 	// admitted, and differs from gpu_class only after an opt-in fallback. On node agents,
 	// machine_id and driver say which machine runs it and how.
@@ -93,7 +95,7 @@ func toWorkloadView(w domain.Workload) workloadView {
 	}
 	return workloadView{
 		ID: w.ID, Name: w.Name, Kind: w.Kind, State: w.State, ImageID: w.ImageID,
-		GPUClass: w.GPUClass, GPUCount: w.GPUCount, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
+		GPUClass: w.GPUClass, GPUCount: w.GPUCount, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, CreatedBy: w.CreatedBy,
 		Region: w.Region, PlacedClass: w.PlacedClass, MachineID: idOrEmpty(w.MachineID), Driver: w.Driver,
 	}
 }

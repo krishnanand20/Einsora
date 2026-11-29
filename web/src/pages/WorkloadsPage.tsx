@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import { api } from "../api/client";
 import type { Workload } from "../api/types";
 import { machineName } from "../machines";
+import { seesTeam } from "../teams";
 import { type Action, availableActions, classShown, isSettling } from "../workloads";
 
 const run: Record<Action, (id: string) => Promise<Workload>> = {
@@ -23,6 +24,9 @@ export function WorkloadsPage() {
     refetchInterval: (q) => (q.state.data?.items.some((w) => isSettling(w.state)) ? 2000 : false),
   });
   const machines = useQuery({ queryKey: ["machines"], queryFn: api.listMachines });
+  // Admins see everyone's workloads in the team (ADR-0029), so they're told whose each is.
+  const me = useQuery({ queryKey: ["me"], queryFn: api.me });
+  const showOwner = seesTeam(me.data?.role);
   const action = useMutation({
     mutationFn: ({ id, act }: { id: string; act: Action }) => run[act](id),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["workloads"] }),
@@ -62,6 +66,7 @@ export function WorkloadsPage() {
                 <th>Runs on</th>
                 <th>Region</th>
                 <th>Created</th>
+                {showOwner && <th>By</th>}
                 <th />
               </tr>
             </thead>
@@ -83,6 +88,7 @@ export function WorkloadsPage() {
                   </td>
                   <td>{w.region}</td>
                   <td>{new Date(w.created_at).toLocaleString()}</td>
+                  {showOwner && <td>{w.created_by ?? "—"}</td>}
                   <td className="actions">
                     {availableActions(w.state).map((act) => (
                       <button

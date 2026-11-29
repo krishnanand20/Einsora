@@ -22,7 +22,8 @@ import (
 
 func isClientCommand(cmd string) bool {
 	switch cmd {
-	case "workloads", "machines", "catalog", "launch", "stop", "start", "delete", "events", "logs", "export":
+	case "workloads", "machines", "catalog", "launch", "stop", "start", "delete", "events", "logs", "export",
+		"teams", "members", "invites":
 		return true
 	}
 	return false
@@ -58,10 +59,10 @@ func runClient(ctx context.Context, cmd string, args []string, term cli) error {
 		}
 		tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 		// tabwriter buffers: write errors surface from Flush below.
-		_, _ = fmt.Fprintln(tw, "ID\tNAME\tKIND\tSTATE\tGPUS\tREGION\tUPDATED")
+		_, _ = fmt.Fprintln(tw, "ID\tNAME\tKIND\tSTATE\tGPUS\tREGION\tUPDATED\tBY")
 		for _, w := range ws {
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d × %s\t%s\t%s\n", printable(w.ID), printable(w.Name), printable(w.Kind),
-				printable(w.State), w.GPUCount, printable(classShown(w)), printable(w.Region), w.UpdatedAt.Format(time.RFC3339))
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d × %s\t%s\t%s\t%s\n", printable(w.ID), printable(w.Name), printable(w.Kind),
+				printable(w.State), w.GPUCount, printable(classShown(w)), printable(w.Region), w.UpdatedAt.Format(time.RFC3339), printable(w.CreatedBy))
 		}
 		return tw.Flush()
 
@@ -254,6 +255,13 @@ func runClient(ctx context.Context, cmd string, args []string, term cli) error {
 		}
 		_, err = fmt.Fprintf(stdout, "wrote %s (%d bytes)\n", path, len(body))
 		return err
+
+	case "teams":
+		return runTeams(ctx, c, args, term)
+	case "members":
+		return runMembers(ctx, c, args, term)
+	case "invites":
+		return runInvites(ctx, c, args, term)
 	}
 	return fmt.Errorf("unknown client command %q", cmd)
 }

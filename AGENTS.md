@@ -54,10 +54,11 @@ Run from the repo root (`make help` lists everything):
 - `make deploy-check` — render the Datacenter charts and validate with kubeconform (no cluster needed)
 
 With `EINSORA_AUTH_MODE=local`, create the owner account once with `einsora setup -email you@example.com`,
-then sign in on the dashboard and make API tokens there. The `einsora` binary is also a CLI client for a
+then sign in on the dashboard and make API tokens there. Everyone else joins by invite link, into a team, as
+a member or admin ([ADR-0029](docs/adr/0029-teams-roles-and-invites.md)). The `einsora` binary is also a CLI client for a
 running API (set `EINSORA_TOKEN`): `einsora catalog`, `einsora launch`, `stop`, `start`, `delete`,
-`einsora workloads [-all]`, `einsora machines`, `einsora events <workload>`, `einsora logs <workload> [-f]`, and `einsora export <workload>`
-(`-json` prints the API's JSON; [logs and transparency](docs/architecture/logs-and-transparency.md)). For full
+`einsora workloads [-all]`, `einsora machines`, `einsora events <workload>`, `einsora logs <workload> [-f]`, `einsora export <workload>`,
+and `einsora teams`, `members`, and `invites` (`EINSORA_TEAM` acts in another team, for the owner) (`-json` prints the API's JSON; [logs and transparency](docs/architecture/logs-and-transparency.md)). For full
 server logs, set `EINSORA_LOG_LEVEL=debug` and `EINSORA_LOG_FILE=<path>`.
 
 **Before saying a task is done:** run the lint and test targets for every component you

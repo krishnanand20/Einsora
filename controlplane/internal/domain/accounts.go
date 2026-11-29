@@ -15,8 +15,42 @@ type User struct {
 	TenantID     uuid.UUID
 	Email        string // normalized: trimmed and lowercase
 	PasswordHash string // argon2id, from package credential; never the password
+	Role         Role
 	CreatedAt    time.Time
 	DisabledAt   time.Time // zero while the account is active
+}
+
+// Role is what an account may do in its team (ADR-0029).
+type Role string
+
+const (
+	RoleOwner  Role = "owner"  // runs the instance, and acts in every team
+	RoleAdmin  Role = "admin"  // organizes a team: its members, its invites, and every workload in it
+	RoleMember Role = "member" // launches workloads, and sees their own
+)
+
+func (r Role) Valid() bool { return r == RoleOwner || r == RoleAdmin || r == RoleMember }
+
+// SeesTeam reports whether the role sees and acts on every workload in its team, not only its own.
+func (r Role) SeesTeam() bool { return r == RoleOwner || r == RoleAdmin }
+
+// Invite lets one email address join a team with a role (ADR-0029). Only its token's hash is stored;
+// the token is shown once, in the link that creates it.
+type Invite struct {
+	ID, TenantID uuid.UUID
+	Email        string
+	Role         Role // admin or member: owners aren't invited
+	TokenHash    string
+	CreatedBy    uuid.UUID
+	CreatedAt    time.Time
+	ExpiresAt    time.Time
+	AcceptedAt   time.Time // zero until it's used
+	RevokedAt    time.Time // zero unless it was revoked
+}
+
+// Usable reports whether the invite may still be accepted at time now.
+func (i Invite) Usable(now time.Time) bool {
+	return i.AcceptedAt.IsZero() && i.RevokedAt.IsZero() && now.Before(i.ExpiresAt)
 }
 
 // Session is a signed-in browser. Only the hash of its token is stored.

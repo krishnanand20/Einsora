@@ -17,7 +17,8 @@ import (
 	"github.com/krishnanand20/einsora/controlplane/internal/store"
 )
 
-// Local accounts (ADR-0012): one owner account today; invites and teams arrive in Phase 2.
+// Local accounts (ADR-0012): the owner from einsora setup, and the people they invite (teams.go,
+// ADR-0029).
 
 const (
 	// SessionTTL is how long a browser stays signed in.
@@ -63,7 +64,7 @@ func (s *Service) SetupOwner(ctx context.Context, in SetupInput) (domain.User, e
 		return domain.User{}, hashErr
 	}
 	now := s.now().UTC()
-	u := domain.User{ID: uuid.Must(uuid.NewV7()), Email: email, PasswordHash: hash, CreatedAt: now}
+	u := domain.User{ID: uuid.Must(uuid.NewV7()), Email: email, PasswordHash: hash, Role: domain.RoleOwner, CreatedAt: now}
 	err := s.store.InTx(ctx, func(q store.Queries) error {
 		if err := q.LockUsers(ctx); err != nil {
 			return err
@@ -334,7 +335,7 @@ func principalFor(ctx context.Context, q store.Queries, userID uuid.UUID) (domai
 	if err != nil {
 		return domain.Principal{}, err
 	}
-	return domain.Principal{Subject: u.Email, Email: u.Email, TenantSlug: t.Slug, UserID: u.ID}, nil
+	return domain.Principal{Subject: u.Email, Email: u.Email, TenantSlug: t.Slug, UserID: u.ID, Role: u.Role}, nil
 }
 
 func requireAccount(p domain.Principal) error {

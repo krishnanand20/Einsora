@@ -6,16 +6,25 @@ import type {
   Catalog,
   CreatedAgentEnrollment,
   CreatedApiToken,
+  CreatedInvite,
   CreateAgentEnrollmentInput,
+  CreateTeamInput,
   CreateWorkload,
+  Invite,
+  InvitePreview,
   List,
   Machine,
   Me,
+  Member,
+  MemberChange,
+  Role,
+  Team,
   OutputPage,
   PasswordChanged,
   Workload,
   WorkloadEvent,
 } from "./types";
+import { currentTeam } from "../teams";
 
 export class ApiError extends Error {
   constructor(
@@ -62,6 +71,9 @@ function authHeaders(): Record<string, string> {
   const headers: Record<string, string> = { "X-Einsora-CSRF": "1" };
   const tenant = import.meta.env.VITE_DEV_TENANT ?? (import.meta.env.DEV ? "acme" : undefined);
   if (tenant) headers["X-Dev-Tenant"] = tenant;
+  // The team the owner picked to act in (ADR-0029); the server refuses it for anyone else.
+  const team = currentTeam();
+  if (team) headers["X-Einsora-Team"] = team;
   return headers;
 }
 
@@ -113,6 +125,18 @@ export const api = {
   createToken: (name: string, expires_in_days: number, password: string) =>
     request<CreatedApiToken>("POST", "/v1/tokens", { name, expires_in_days, password }),
   revokeToken: (id: string) => request<unknown>("DELETE", `/v1/tokens/${encodeURIComponent(id)}`),
+  listTeams: () => request<List<Team>>("GET", "/v1/teams"),
+  createTeam: (input: CreateTeamInput) => request<Team>("POST", "/v1/teams", input),
+  listMembers: () => request<List<Member>>("GET", "/v1/members"),
+  changeMember: (id: string, change: MemberChange) =>
+    request<Member>("PATCH", `/v1/members/${encodeURIComponent(id)}`, change),
+  listInvites: () => request<List<Invite>>("GET", "/v1/invites"),
+  createInvite: (email: string, role: Role) => request<CreatedInvite>("POST", "/v1/invites", { email, role }),
+  revokeInvite: (id: string) => request<unknown>("DELETE", `/v1/invites/${encodeURIComponent(id)}`),
+  /** For someone without an account yet: the token goes in the body, never a URL. */
+  previewInvite: (token: string) => request<InvitePreview>("POST", "/v1/invites/preview", { token }),
+  acceptInvite: (token: string, password: string) =>
+    request<Me>("POST", "/v1/invites/accept", { token, password }),
   listWorkloads: (includeDeleted = false) =>
     request<List<Workload>>("GET", includeDeleted ? "/v1/workloads?include_deleted=true" : "/v1/workloads"),
   listMachines: () => request<List<Machine>>("GET", "/v1/machines"),

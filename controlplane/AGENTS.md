@@ -12,6 +12,7 @@ cmd/einsora/            main: wiring only. Server subcommands: up (Solo: everyth
                         metering | migrate | seed | dev | agent | enroll-token (planned: gateway | backup | restore). up.go: the
                         data directory per OS, Solo's defaults, and the first-run account
                         client.go: CLI client commands workloads | machines | catalog | launch | stop | start | delete | events | logs | export
+                        client_teams.go: teams | members | invites (ADR-0029)
 internal/domain/        types, the state machine, and error codes. Imports nothing internal.
 internal/config/        EINSORA_* env parsing and production guards
 internal/autostart/     the launchd agent and systemd user service that run `einsora up` in the background (einsora service; ADR-0023)
@@ -22,7 +23,9 @@ internal/store/         Store/Queries interfaces
   sqlitestore/          SQLite implementation for Solo and Lab (modernc.org/sqlite: pure Go, no CGO)
   storetest/            conformance suite every implementation must pass
 internal/service/       business operations, tenant-scoped; Transition() is the single path for state changes
-internal/api/           HTTP handlers (stdlib net/http); thin, and calls the service only
+                        teams.go: teams, roles, invites, members, and who sees which workload (ADR-0029)
+internal/api/           HTTP handlers (stdlib net/http); thin, and calls the service only. teams.go: X-Einsora-Team,
+                        teams, members, invites
 internal/webui/         the dashboard built into the binary (make web-embed copies web/dist), with its security headers
 internal/access/        the access proxy (ADR-0017): opens a running workload at w-<id>.localhost with a one-time ticket
 internal/auth/          authenticators: Local (API tokens and session cookies, with the CSRF check), OIDC (JWT), and Dev (header)
@@ -86,6 +89,7 @@ told); and `domain` imports nothing internal.
 - **Agents are not trusted with policy** (ADR-0016). A machine's owner and region come from its registration, never from its agent. A driver's isolation comes from `domain.LookupDriver`, never from the agent. Inventory is bounded and validated (`Machine.Validate`, `agents.checkInventory`) before it's stored. What an agent reports reaches a timeline only as a fixed reason (`protocol.Reason`), never as its own text. Desired state is computed from the store, never kept only in memory.
 - **Placement lives in `controller/placement.go`**, as pure functions with unit tests: region and sharing (`Machine.CanHost`), isolation per the trust matrix (`Machine.Permits`), and free devices, CPUs, and memory. Stores re-check `CheckPlacement` in `SetPlacement`, and agents re-check the driver, isolation, and free GPUs.
 - **No money** (rule 12): `metering` is usage accounting for quotas and fairness only.
+- **Roles** (ADR-0029): a member sees only their own workloads. Every service method that returns or acts on a workload checks `sees(p, w)` (`domain.Principal.Sees`, which the access proxy checks too) and answers `hiddenWorkload()` (a 404) otherwise, and lists go through `visible`. Managing a team (invites, members, machines and their enrollment) starts with `requireTeamAdmin`; creating teams with `requireOwner`. A principal's role comes from its account at every request, never from the client. The team a request acts in comes only from `InTeam`, which lets the owner alone name another team.
 
 ## Testing
 

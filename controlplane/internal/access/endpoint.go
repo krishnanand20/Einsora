@@ -61,7 +61,8 @@ func (s *Server) endpoint(w http.ResponseWriter, r *http.Request, id uuid.UUID) 
 		return err
 	})
 	switch {
-	case domain.IsNotFound(err), err == nil && (workload.Kind != domain.KindEndpoint || workload.MachineID == uuid.Nil):
+	// Another member's endpoint is not found too, exactly like another team's (ADR-0029).
+	case domain.IsNotFound(err), err == nil && (!p.Sees(workload) || workload.Kind != domain.KindEndpoint || workload.MachineID == uuid.Nil):
 		endpointError(w, http.StatusNotFound, "not_found", "endpoint not found", requestID)
 		return
 	case err != nil:
