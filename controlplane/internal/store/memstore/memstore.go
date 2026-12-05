@@ -37,25 +37,28 @@ type outputKey struct {
 }
 
 type data struct {
-	invites      map[uuid.UUID]domain.Invite
-	enrollments  map[uuid.UUID]domain.AgentEnrollment
-	certificates map[uuid.UUID]domain.AgentCertificate
-	tenants      map[uuid.UUID]domain.Tenant
-	users        map[uuid.UUID]domain.User
-	sessions     map[string]domain.Session
-	tokens       map[uuid.UUID]domain.APIToken
-	machines     map[uuid.UUID]domain.Machine
-	leases       map[string]lease
-	tickets      map[string]domain.AccessTicket
-	quotas       map[quotaKey]domain.Quota
-	workloads    map[uuid.UUID]domain.Workload
-	events       []domain.Event
-	usage        map[usageKey]domain.UsageRecord
-	nextEventID  int64
-	output       []domain.OutputChunk // in ID order
-	outputState  map[outputKey]domain.OutputState
-	outputSeq    map[uuid.UUID]int64 // each workload's last Seq: never goes back
-	nextOutputID int64
+	invites        map[uuid.UUID]domain.Invite
+	enrollments    map[uuid.UUID]domain.AgentEnrollment
+	certificates   map[uuid.UUID]domain.AgentCertificate
+	tenants        map[uuid.UUID]domain.Tenant
+	users          map[uuid.UUID]domain.User
+	sessions       map[string]domain.Session
+	tokens         map[uuid.UUID]domain.APIToken
+	machines       map[uuid.UUID]domain.Machine
+	leases         map[string]lease
+	tickets        map[string]domain.AccessTicket
+	quotas         map[quotaKey]domain.Quota
+	accountQuota   map[accountQuotaKey]domain.AccountQuota
+	workloads      map[uuid.UUID]domain.Workload
+	events         []domain.Event
+	activity       []domain.Activity // append-only, in ID order
+	nextActivityID int64
+	usage          map[usageKey]domain.UsageRecord
+	nextEventID    int64
+	output         []domain.OutputChunk // in ID order
+	outputState    map[outputKey]domain.OutputState
+	outputSeq      map[uuid.UUID]int64 // each workload's last Seq: never goes back
+	nextOutputID   int64
 }
 
 func New() *Store {
@@ -71,6 +74,7 @@ func New() *Store {
 		leases:       map[string]lease{},
 		tickets:      map[string]domain.AccessTicket{},
 		quotas:       map[quotaKey]domain.Quota{},
+		accountQuota: map[accountQuotaKey]domain.AccountQuota{},
 		workloads:    map[uuid.UUID]domain.Workload{},
 		usage:        map[usageKey]domain.UsageRecord{},
 
@@ -108,12 +112,14 @@ func (d *data) clone() data {
 	}
 	c.leases = maps.Clone(d.leases)
 	c.tickets = maps.Clone(d.tickets)
-	c.quotas = maps.Clone(d.quotas)
+	c.quotas = maps.Clone(d.quotas) // MaxPerPerson pointers are never written through: SetQuota copies
+	c.accountQuota = maps.Clone(d.accountQuota)
 	c.workloads = make(map[uuid.UUID]domain.Workload, len(d.workloads))
 	for id, w := range d.workloads {
 		c.workloads[id] = cloneWorkload(w)
 	}
 	c.events = slices.Clone(d.events)
+	c.activity = slices.Clone(d.activity)
 	c.usage = maps.Clone(d.usage)
 	c.output = slices.Clone(d.output)
 	c.outputState = maps.Clone(d.outputState)
@@ -221,6 +227,13 @@ func (q *queries) SetQuota(_ context.Context, quota domain.Quota) error {
 	if _, ok := q.d.tenants[quota.TenantID]; !ok {
 		return store.NotFound("tenant")
 	}
+	if quota.MaxGPUs < 0 || (quota.MaxPerPerson != nil && *quota.MaxPerPerson < 0) {
+		return domain.Errorf(domain.CodeInvalid, "a quota can't be negative")
+	}
+	if quota.MaxPerPerson != nil {
+		n := *quota.MaxPerPerson
+		quota.MaxPerPerson = &n
+	}
 	q.d.quotas[quotaKey{quota.TenantID, quota.GPUClass}] = quota
 	return nil
 }
@@ -236,8 +249,12 @@ func (q *queries) Quotas(_ context.Context, tenantID uuid.UUID) ([]domain.Quota,
 	return out, nil
 }
 
-func (q *queries) LockQuota(_ context.Context, tenantID uuid.UUID, gpuClass string) (int, error) {
-	return q.d.quotas[quotaKey{tenantID, gpuClass}].MaxGPUs, nil
+func (q *queries) LockQuota(_ context.Context, tenantID uuid.UUID, gpuClass string) (domain.Quota, error) {
+	x, ok := q.d.quotas[quotaKey{tenantID, gpuClass}]
+	if !ok {
+		return domain.Quota{TenantID: tenantID, GPUClass: gpuClass}, nil
+	}
+	return x, nil
 }
 
 func (q *queries) GPUsHeld(_ context.Context, tenantID uuid.UUID, gpuClass string) (int, error) {

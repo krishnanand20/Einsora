@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 
@@ -106,6 +107,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		info := requestInfoFrom(r.Context())
 		info.tenant, info.subject = p.TenantSlug, p.Subject
 		s.log.InfoContext(r.Context(), "signed in", append(info.logAttrs(), "client", client)...)
+		s.record(r, p, service.ActivityEntry{RequestID: info.id, Action: "session.sign_in", Status: http.StatusOK})
 		http.SetCookie(w, s.sessionCookie(r, token, int(service.SessionTTL/time.Second)))
 		writeJSON(w, http.StatusOK, toMeView(p, "local"))
 		return nil
@@ -192,6 +194,14 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, p domain.Pr
 	if in.ExpiresInDays < 0 || in.ExpiresInDays > 366 {
 		return domain.Errorf(domain.CodeInvalid, "expires_in_days must be between 0 (never) and 366")
 	}
+	expires := "never expires"
+	switch {
+	case in.ExpiresInDays == 1:
+		expires = "expires in 1 day"
+	case in.ExpiresInDays > 1:
+		expires = fmt.Sprintf("expires in %d days", in.ExpiresInDays)
+	}
+	noteActivity(r, in.Name, expires)
 	client, err := s.local.CheckPassword(r)
 	if err != nil {
 		return err

@@ -1,7 +1,9 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -92,10 +94,16 @@ func (s *Server) createTeam(w http.ResponseWriter, r *http.Request, p domain.Pri
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
+	noteActivity(r, in.Slug, fmt.Sprintf("trusted: %t, GPUs of each class: %d", in.Trusted, in.GPUs))
 	t, err := s.svc.CreateTeam(r.Context(), p, service.CreateTeamInput{Slug: in.Slug, Name: in.Name, Trusted: in.Trusted, GPUs: in.GPUs})
 	if err != nil {
 		return err
 	}
+	gpus := in.GPUs
+	if gpus == 0 {
+		gpus = service.DefaultTeamGPUs
+	}
+	noteActivity(r, "", fmt.Sprintf("%s, GPUs of each class: %d", t.Tier, gpus))
 	writeJSON(w, http.StatusCreated, toTeamView(t))
 	return nil
 }
@@ -125,10 +133,19 @@ func (s *Server) changeMember(w http.ResponseWriter, r *http.Request, p domain.P
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
+	change := ""
+	if in.Role != "" {
+		change = "role " + string(in.Role)
+	}
+	if in.Disabled != nil {
+		change += fmt.Sprintf(" disabled %t", *in.Disabled)
+	}
+	noteActivity(r, "", strings.TrimSpace(change))
 	u, err := s.svc.ChangeMember(r.Context(), p, id, service.MemberChange{Role: in.Role, Disabled: in.Disabled})
 	if err != nil {
 		return err
 	}
+	noteActivity(r, u.Email, "")
 	writeJSON(w, http.StatusOK, toMemberView(u))
 	return nil
 }
@@ -154,10 +171,16 @@ func (s *Server) createInvite(w http.ResponseWriter, r *http.Request, p domain.P
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
+	asked := in.Role
+	if asked == "" {
+		asked = domain.RoleMember
+	}
+	noteActivity(r, in.Email, "as "+string(asked))
 	created, err := s.svc.CreateInvite(r.Context(), p, in.Email, in.Role)
 	if err != nil {
 		return err
 	}
+	noteActivity(r, created.Invite.Email, "as "+string(created.Invite.Role))
 	writeJSON(w, http.StatusCreated, createdInviteView{inviteView: toInviteView(created.Invite), Token: created.Token})
 	return nil
 }
@@ -226,6 +249,8 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) {
 		info := requestInfoFrom(r.Context())
 		info.tenant, info.subject = p.TenantSlug, p.Subject
 		s.log.InfoContext(r.Context(), "joined a team by invite", append(info.logAttrs(), "client", client, "role", p.Role)...)
+		s.record(r, p, service.ActivityEntry{RequestID: info.id, Action: "invite.accept", Target: p.Email,
+			Detail: "as " + string(p.Role), Status: http.StatusCreated})
 		http.SetCookie(w, s.sessionCookie(r, session, int(service.SessionTTL/time.Second)))
 		writeJSON(w, http.StatusCreated, toMeView(p, "local"))
 		return nil

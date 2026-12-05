@@ -93,6 +93,19 @@ func TestSchemaConstraints(t *testing.T) {
 			t.Errorf("%s: workload_events must be append-only", mutate)
 		}
 	}
+	if err := exec(`INSERT INTO activity (tenant_id, at, request_id, actor, credential, action, target, detail, status, error_code)
+		VALUES ('id-acme', 'x', 'r', 'a', 'c', 'workload.create', 't', 'd', 201, '')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, mutate := range []string{
+		`UPDATE activity SET actor = 'someone else'`,
+		`DELETE FROM activity`,
+		`INSERT OR REPLACE INTO activity SELECT id, tenant_id, at, request_id, 'someone else', user_id, credential, action, target, detail, status, error_code FROM activity`,
+	} {
+		if err := exec(mutate); err == nil {
+			t.Errorf("%s: activity must be append-only", mutate)
+		}
+	}
 	orphan := domain.Workload{ID: uuid.New(), TenantID: uuid.New(), Name: "w", Kind: domain.KindVM, State: domain.StatePending,
 		ImageID: "i", GPUClass: "c", GPUCount: 1, CreatedBy: "s", Region: domain.RegionLocal}
 	err = st.InTx(ctx, func(q store.Queries) error { return q.CreateWorkload(ctx, orphan) })
@@ -146,7 +159,7 @@ func TestConcurrentCreatesNeverExceedQuota(t *testing.T) {
 					return err
 				}
 				held, err := q.GPUsHeld(ctx, tn.ID, "l40s-48gb")
-				if err != nil || held+1 > limit {
+				if err != nil || held+1 > limit.MaxGPUs {
 					return err
 				}
 				now := time.Now()

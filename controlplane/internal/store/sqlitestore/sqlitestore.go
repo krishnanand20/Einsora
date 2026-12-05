@@ -311,29 +311,37 @@ func (q *queries) TenantByID(ctx context.Context, id uuid.UUID) (domain.Tenant, 
 
 func (q *queries) SetQuota(ctx context.Context, quota domain.Quota) error {
 	_, err := q.db.ExecContext(ctx, `
-		INSERT INTO quotas (tenant_id, gpu_class, max_gpus) VALUES (?, ?, ?)
-		ON CONFLICT (tenant_id, gpu_class) DO UPDATE SET max_gpus = excluded.max_gpus`,
-		quota.TenantID, quota.GPUClass, quota.MaxGPUs)
+		INSERT INTO quotas (tenant_id, gpu_class, max_gpus, max_gpus_per_person) VALUES (?, ?, ?, ?)
+		ON CONFLICT (tenant_id, gpu_class) DO UPDATE SET max_gpus = excluded.max_gpus, max_gpus_per_person = excluded.max_gpus_per_person`,
+		quota.TenantID, quota.GPUClass, quota.MaxGPUs, quota.MaxPerPerson)
 	return mapErr(err, "tenant")
 }
 
+const quotaCols = `tenant_id, gpu_class, max_gpus, max_gpus_per_person`
+
+func scanQuota(r scanner) (domain.Quota, error) {
+	var x domain.Quota
+	var perPerson sql.NullInt64
+	err := r.Scan(&x.TenantID, &x.GPUClass, &x.MaxGPUs, &perPerson)
+	if perPerson.Valid {
+		n := int(perPerson.Int64)
+		x.MaxPerPerson = &n
+	}
+	return x, err
+}
+
 func (q *queries) Quotas(ctx context.Context, tenantID uuid.UUID) ([]domain.Quota, error) {
-	return collect(ctx, q, func(r scanner) (domain.Quota, error) {
-		var x domain.Quota
-		err := r.Scan(&x.TenantID, &x.GPUClass, &x.MaxGPUs)
-		return x, err
-	}, `SELECT tenant_id, gpu_class, max_gpus FROM quotas WHERE tenant_id = ? ORDER BY gpu_class`, tenantID)
+	return collect(ctx, q, scanQuota, `SELECT `+quotaCols+` FROM quotas WHERE tenant_id = ? ORDER BY gpu_class`, tenantID)
 }
 
 // LockQuota needs no row lock: transactions already run one at a time (see the package comment).
-func (q *queries) LockQuota(ctx context.Context, tenantID uuid.UUID, gpuClass string) (int, error) {
-	var limit int
-	err := q.db.QueryRowContext(ctx,
-		`SELECT max_gpus FROM quotas WHERE tenant_id = ? AND gpu_class = ?`, tenantID, gpuClass).Scan(&limit)
+func (q *queries) LockQuota(ctx context.Context, tenantID uuid.UUID, gpuClass string) (domain.Quota, error) {
+	x, err := scanQuota(q.db.QueryRowContext(ctx,
+		`SELECT `+quotaCols+` FROM quotas WHERE tenant_id = ? AND gpu_class = ?`, tenantID, gpuClass))
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
+		return domain.Quota{TenantID: tenantID, GPUClass: gpuClass}, nil
 	}
-	return limit, err
+	return x, err
 }
 
 func (q *queries) GPUsHeld(ctx context.Context, tenantID uuid.UUID, gpuClass string) (int, error) {
@@ -571,9 +579,9 @@ func (q *queries) TakeLease(ctx context.Context, name, holder string, now time.T
 }
 
 func (q *queries) CreateAccessTicket(ctx context.Context, t domain.AccessTicket) error {
-	res, err := q.db.ExecContext(ctx, `INSERT INTO access_tickets (ticket_hash, tenant_id, workload_id, subject, expires_at)
-		SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM workloads WHERE id = ? AND tenant_id = ?)`,
-		t.Hash, t.TenantID, t.WorkloadID, t.Subject, ts(t.ExpiresAt), t.WorkloadID, t.TenantID)
+	res, err := q.db.ExecContext(ctx, `INSERT INTO access_tickets (ticket_hash, tenant_id, workload_id, subject, expires_at, user_id)
+		SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM workloads WHERE id = ? AND tenant_id = ?)`,
+		t.Hash, t.TenantID, t.WorkloadID, t.Subject, ts(t.ExpiresAt), nullID(t.UserID), t.WorkloadID, t.TenantID)
 	if err != nil {
 		return mapErr(err, "access ticket")
 	}
@@ -590,7 +598,7 @@ func (q *queries) UseAccessTicket(ctx context.Context, hash string, now time.Tim
 	t := domain.AccessTicket{Hash: hash, UsedAt: now}
 	err := q.db.QueryRowContext(ctx, `UPDATE access_tickets SET used_at = ?
 		WHERE ticket_hash = ? AND used_at IS NULL AND expires_at > ?
-		RETURNING tenant_id, workload_id, subject, expires_at`, ts(now), hash, ts(now)).Scan(&t.TenantID, &t.WorkloadID, &t.Subject, timeCol{&t.ExpiresAt})
+		RETURNING tenant_id, workload_id, subject, expires_at, COALESCE(user_id, '')`, ts(now), hash, ts(now)).Scan(&t.TenantID, &t.WorkloadID, &t.Subject, timeCol{&t.ExpiresAt}, &t.UserID)
 	return t, mapErr(err, "access ticket")
 }
 

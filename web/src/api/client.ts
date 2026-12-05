@@ -1,5 +1,6 @@
 import type {
   AccessGrant,
+  ActivityPage,
   AgentEnrollmentList,
   ApiErrorBody,
   ApiToken,
@@ -17,8 +18,13 @@ import type {
   Me,
   Member,
   MemberChange,
+  QuotaChange,
+  Quotas,
   Role,
   Team,
+  TeamUsage,
+  UsageReport,
+  UsageRow,
   OutputPage,
   PasswordChanged,
   Workload,
@@ -112,6 +118,15 @@ async function exportWorkload(id: string): Promise<{ blob: Blob; filename: strin
   };
 }
 
+/** Downloads the team's activity log for a period, exactly as the server sent it. */
+async function exportActivity(from: string, to: string): Promise<{ blob: Blob; filename: string }> {
+  const res = await send("GET", `/v1/activity/export?${new URLSearchParams({ from, to })}`);
+  return {
+    blob: await res.blob(),
+    filename: filenameFromDisposition(res.headers.get("Content-Disposition"), "einsora-activity.json"),
+  };
+}
+
 export const api = {
   catalog: () => request<Catalog>("GET", "/v1/catalog"),
   /** includeDeleted adds deleted workloads, whose timeline and full log stay available (ADR-0015). */
@@ -137,6 +152,25 @@ export const api = {
   previewInvite: (token: string) => request<InvitePreview>("POST", "/v1/invites/preview", { token }),
   acceptInvite: (token: string, password: string) =>
     request<Me>("POST", "/v1/invites/accept", { token, password }),
+  quotas: () => request<Quotas>("GET", "/v1/quotas"),
+  changeQuota: (gpuClass: string, change: QuotaChange) =>
+    request<unknown>("PATCH", `/v1/quotas/${encodeURIComponent(gpuClass)}`, change),
+  /** null removes the account's own limit, so the cap per person applies again. */
+  setAccountLimit: (memberId: string, gpuClass: string, max: number | null) =>
+    request<unknown>(
+      max === null ? "DELETE" : "PUT",
+      `/v1/members/${encodeURIComponent(memberId)}/quotas/${encodeURIComponent(gpuClass)}`,
+      max === null ? undefined : { max_gpus: max },
+    ),
+  /** from and to are dates (YYYY-MM-DD, UTC, both included). */
+  usage: (from: string, to: string) =>
+    request<UsageReport<UsageRow>>("GET", `/v1/usage?${new URLSearchParams({ from, to })}`),
+  /** A page of the team's activity (a member's own), newest first; before asks for older entries. */
+  activity: (before?: number) =>
+    request<ActivityPage>("GET", before ? `/v1/activity?${new URLSearchParams({ before: String(before) })}` : "/v1/activity"),
+  exportActivity,
+  teamsUsage: (from: string, to: string) =>
+    request<UsageReport<TeamUsage>>("GET", `/v1/usage/teams?${new URLSearchParams({ from, to })}`),
   listWorkloads: (includeDeleted = false) =>
     request<List<Workload>>("GET", includeDeleted ? "/v1/workloads?include_deleted=true" : "/v1/workloads"),
   listMachines: () => request<List<Machine>>("GET", "/v1/machines"),

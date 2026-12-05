@@ -37,6 +37,11 @@ func (s *Server) createAgentEnrollment(w http.ResponseWriter, r *http.Request, p
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
+	if in.MachineID != uuid.Nil {
+		noteActivity(r, in.MachineID.String(), "renewal, region "+string(in.Region))
+	} else {
+		noteActivity(r, in.Name, "new machine, region "+string(in.Region))
+	}
 	client := ""
 	if s.local != nil {
 		var err error

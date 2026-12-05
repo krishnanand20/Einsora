@@ -288,3 +288,89 @@ export interface CreateAgentEnrollmentInput {
   region?: string;
   password?: string; // required for local sessions; development authentication has no password
 }
+
+// GPU limits and usage reports (ADR-0030). Mirrors controlplane/internal/api/quotas.go. Every limit
+// counts GPUs of one class held at once; reports are hours of what ran, never money.
+
+export interface Quota {
+  gpu_class: string;
+  /** The team's quota, set by the instance's owner; in_use is everyone's total, never whose. */
+  team: { max_gpus: number; in_use: number };
+  /** What one person may hold at once; null: no cap beyond the team's. */
+  per_person_max_gpus: number | null;
+  /** The caller's own limit (own: set for them) or the cap per person; absent without an account. */
+  you?: { max_gpus: number | null; own: boolean; in_use: number };
+}
+
+export interface AccountLimit {
+  user_id: string;
+  email: string;
+  gpu_class: string;
+  max_gpus: number;
+  in_use: number;
+}
+
+export interface Quotas {
+  items: Quota[];
+  /** For the team's admins only. */
+  accounts?: AccountLimit[];
+}
+
+/** A change to a team's limits on a class: max_gpus is the owner's; per_person_max_gpus null removes the cap. */
+export interface QuotaChange {
+  max_gpus?: number;
+  per_person_max_gpus?: number | null;
+}
+
+export interface UsageRow {
+  /** Absent: workloads made without a local account. */
+  user_id?: string;
+  email?: string;
+  /** The class that ran. */
+  gpu_class: string;
+  region: string;
+  workloads: number;
+  seconds: number;
+  gpu_seconds: number;
+}
+
+export interface TeamUsage {
+  team: Team;
+  gpu_class: string;
+  workloads: number;
+  seconds: number;
+  gpu_seconds: number;
+}
+
+/** Usage over [from, to): to isn't included, and an hour counts once it has ended. */
+export interface UsageReport<T> {
+  from: string;
+  to: string;
+  items: T[];
+}
+
+// The activity log (ADR-0031). Mirrors controlplane/internal/api/activity.go.
+
+export interface ActivityEntry {
+  id: number;
+  at: string;
+  /** Finds the operator's log lines for the request. */
+  request_id: string;
+  actor: string;
+  user_id?: string;
+  /** How they authenticated: "browser session", an API token's name and prefix, … */
+  credential: string;
+  /** From a fixed vocabulary: workload.create, member.change, … */
+  action: string;
+  target?: string;
+  detail?: string;
+  status: number;
+  /** Why it was refused; absent when it succeeded. */
+  error?: string;
+}
+
+export interface ActivityPage {
+  items: ActivityEntry[];
+  /** Ask for the older page with ?before=; absent on the last page. */
+  next_before?: number;
+}

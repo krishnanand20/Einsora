@@ -9,6 +9,7 @@ import (
 
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 	"github.com/krishnanand20/einsora/controlplane/internal/service"
+	"github.com/krishnanand20/einsora/controlplane/internal/store"
 	"github.com/krishnanand20/einsora/controlplane/internal/testutil"
 )
 
@@ -19,6 +20,7 @@ type teamFixture struct {
 	ctx   context.Context
 	svc   *service.Service
 	clock *testutil.Clock
+	st    store.Store
 	owner domain.Principal // the instance's owner, in the trusted team "internal"
 }
 
@@ -26,11 +28,12 @@ func newTeamFixture(t *testing.T) *teamFixture {
 	t.Helper()
 	ctx := context.Background()
 	clock := testutil.NewClock(testutil.T0)
-	svc := service.New(testutil.SeededStore(t), testutil.Catalog(t), clock.Now)
+	st := testutil.SeededStore(t)
+	svc := service.New(st, testutil.Catalog(t), clock.Now)
 	if _, err := svc.SetupOwner(ctx, service.SetupInput{Email: "owner@example.com", Password: goodPassword, TenantSlug: "internal"}); err != nil {
 		t.Fatal(err)
 	}
-	f := &teamFixture{t: t, ctx: ctx, svc: svc, clock: clock}
+	f := &teamFixture{t: t, ctx: ctx, svc: svc, clock: clock, st: st}
 	f.owner = f.signIn("owner@example.com")
 	return f
 }

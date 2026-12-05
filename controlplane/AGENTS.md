@@ -12,7 +12,8 @@ cmd/einsora/            main: wiring only. Server subcommands: up (Solo: everyth
                         metering | migrate | seed | dev | agent | enroll-token (planned: gateway | backup | restore). up.go: the
                         data directory per OS, Solo's defaults, and the first-run account
                         client.go: CLI client commands workloads | machines | catalog | launch | stop | start | delete | events | logs | export
-                        client_teams.go: teams | members | invites (ADR-0029)
+                        client_teams.go: teams | members | invites (ADR-0029); client_quotas.go: quotas | usage (ADR-0030);
+                        client_activity.go: activity (ADR-0031)
 internal/domain/        types, the state machine, and error codes. Imports nothing internal.
 internal/config/        EINSORA_* env parsing and production guards
 internal/autostart/     the launchd agent and systemd user service that run `einsora up` in the background (einsora service; ADR-0023)
@@ -24,10 +25,13 @@ internal/store/         Store/Queries interfaces
   storetest/            conformance suite every implementation must pass
 internal/service/       business operations, tenant-scoped; Transition() is the single path for state changes
                         teams.go: teams, roles, invites, members, and who sees which workload (ADR-0029)
+                        quotas.go, usage.go: GPU limits per team, person, and account, and usage reports (ADR-0030)
+                        activity.go: the activity log (ADR-0031)
 internal/api/           HTTP handlers (stdlib net/http); thin, and calls the service only. teams.go: X-Einsora-Team,
-                        teams, members, invites
+                        teams, members, invites; quotas.go: GPU limits and usage reports; activity.go: what authed records
 internal/webui/         the dashboard built into the binary (make web-embed copies web/dist), with its security headers
-internal/access/        the access proxy (ADR-0017): opens a running workload at w-<id>.localhost with a one-time ticket
+internal/access/        the access proxy (ADR-0017): opens a running workload at w-<id>.localhost with a one-time ticket;
+                        sessions.go: sessions end with their account, closing kernel connections (ADR-0030)
 internal/auth/          authenticators: Local (API tokens and session cookies, with the CSRF check), OIDC (JWT), and Dev (header)
 internal/agentidentity/ machine certificate identities, regional CA/CSR issuance and pinned enrollment (no runtime or store)
 internal/credential/    argon2id password hashing, and random tokens stored only as SHA-256 hashes
@@ -89,7 +93,8 @@ told); and `domain` imports nothing internal.
 - **Agents are not trusted with policy** (ADR-0016). A machine's owner and region come from its registration, never from its agent. A driver's isolation comes from `domain.LookupDriver`, never from the agent. Inventory is bounded and validated (`Machine.Validate`, `agents.checkInventory`) before it's stored. What an agent reports reaches a timeline only as a fixed reason (`protocol.Reason`), never as its own text. Desired state is computed from the store, never kept only in memory.
 - **Placement lives in `controller/placement.go`**, as pure functions with unit tests: region and sharing (`Machine.CanHost`), isolation per the trust matrix (`Machine.Permits`), and free devices, CPUs, and memory. Stores re-check `CheckPlacement` in `SetPlacement`, and agents re-check the driver, isolation, and free GPUs.
 - **No money** (rule 12): `metering` is usage accounting for quotas and fairness only.
-- **Roles** (ADR-0029): a member sees only their own workloads. Every service method that returns or acts on a workload checks `sees(p, w)` (`domain.Principal.Sees`, which the access proxy checks too) and answers `hiddenWorkload()` (a 404) otherwise, and lists go through `visible`. Managing a team (invites, members, machines and their enrollment) starts with `requireTeamAdmin`; creating teams with `requireOwner`. A principal's role comes from its account at every request, never from the client. The team a request acts in comes only from `InTeam`, which lets the owner alone name another team.
+- **Activity log** (ADR-0031): `authed` records every changing request, and the reads in `recordedReads`. A new changing route gets an action name in `api.activityActions`, and its handler calls `noteActivity` with its target and a short detail, built only from checked values: never a request body, a password, or a token. A route that isn't behind `authed` (sign-in, accepting an invite) records itself with `Server.record`.
+- **Roles** (ADR-0029): a member sees only their own workloads. Every service method that returns or acts on a workload checks `sees(p, w)` (`domain.Principal.Sees`, which the access proxy checks too) and answers `hiddenWorkload()` (a 404) otherwise, and lists go through `visible`. Managing a team (invites, members, limits, machines and their enrollment) starts with `requireTeamAdmin`; creating teams, and a team's quota, need the owner. Every launch and start goes through `checkQuota` with the workload's creator (ADR-0030). A principal's role comes from its account at every request, never from the client. The team a request acts in comes only from `InTeam`, which lets the owner alone name another team.
 
 ## Testing
 

@@ -4,7 +4,7 @@
 |---|---|
 | **Access proxy** | Opens a running workload's web UI in the browser at its own site, `w-<id>.localhost:<port>`, so its code can't act with the dashboard's session. It adds the workload's own token itself, so the token is never in a URL (ADR-0017). |
 | **Access ticket** | A one-time link from `POST /v1/workloads/{id}/access`, valid for 60 seconds, that the access proxy exchanges for a cookie for that workload's site only. Only its hash is stored. |
-| **Activity log** | (Planned) per tenant: every API action by every user, with its request ID. An audit log. Tenant admins can read and export it (ADR-0015). |
+| **Activity log** | Who did what in a team through the API (an audit log): every changing action, refused ones too, with its request ID; never passwords or tokens. Admins read and export the team's, members their own (ADR-0031). |
 | **Admission** | The controller's decision to place a pending or queued workload onto free capacity |
 | **Agent (node agent)** | Runs on each machine (Linux or macOS), reports its inventory, and runs workloads through drivers (ADR-0013). In Solo it runs inside the control plane's process; other machines will run `einsora agent` and dial out (Phase 2). It syncs with the control plane's agent backend (ADR-0016). |
 | **Allocation (usage accounting)** | Time a resource is reserved for a workload in a metered state, whatever its utilization. Used for quotas and fairness, never money (ADR-0011). |
@@ -51,6 +51,7 @@
 | **Profile** | One of three ways to deploy the same product: **Solo**, **Lab**, or **Datacenter** (ADR-0012) |
 | **PSA** | Pod Security Admission: per-namespace `privileged`, `baseline`, or `restricted` enforcement (Datacenter) |
 | **Quantization** | A model stored at lower precision to save memory, such as GGUF's `Q4_K_M` (about 4.8 bits per weight) or `Q8_0`. A GGUF source names one by its tag. |
+| **Quota (GPU limit)** | How many GPUs of a class may be held at once: by a team (set by the instance's owner), by each person in it, or by one account (set by the team's admins). The strictest applies (ADR-0030). Never a budget of money. |
 | **Reconcile** | One controller pass that makes the runtime match intent: admit, observe, park, remove |
 | **Redaction** | Replacing a secret (a password or token, for example inside a model URI) with `REDACTED` in an export. Every redaction is listed in the export, so nothing is removed silently. |
 | **Region** | One location (a home, an office, a datacenter) within a deployment. Every workload lives in exactly one, and Solo has one called `local` (ADR-0009). |
@@ -69,6 +70,7 @@
 | **Trust level** | Owner, invited, or community. Decides which drivers may run a user's workloads (the trust matrix). |
 | **Unified memory** | On Apple Silicon, RAM shared by the CPU and GPU. macOS caps the GPU's share by default. |
 | **Usage accounting** | Recording who used how much compute, for quotas, fair share, and reports. Never billing. |
+| **Usage report** | Hours and GPU-hours of what ran over a period, by person, class, and region: your own, your team's for its admins, every team's for the owner. `einsora usage`, or the dashboard's **Usage** (ADR-0030). |
 | **VFIO** | Linux framework that hands devices to VMs safely, using the IOMMU |
 | **vLLM** | High-throughput LLM inference server for NVIDIA GPUs, with an OpenAI-compatible API |
 | **Workload** | Something a user launches: `vm`, `notebook`, or `endpoint` |

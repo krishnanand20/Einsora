@@ -137,6 +137,7 @@ einsora events lab       # the timeline
 einsora logs lab -f      # its output, and new output as it comes (Ctrl+C stops)
 einsora export lab       # a complete copy, as JSON
 einsora workloads -all   # deleted workloads too: their history stays available
+einsora activity         # who did what in your team (your own actions, for a member)
 ```
 
 If something fails, the error shows a request ID. It points to the exact lines in the log
@@ -168,6 +169,18 @@ separate, invited team (**Teams**, or `einsora teams create class -name "My clas
 `EINSORA_TEAM=class einsora invites create …`): its workloads get strong isolation. Until machine
 sharing and the VM drivers arrive (Phase 2), an invited team runs only on machines enrolled into it,
 not on yours.
+
+Limits count GPUs of a class held at once ([ADR-0030](../adr/0030-gpu-limits-and-usage-reports.md)):
+you set each team's, and its admins can cap what each person holds, or give someone their own limit.
+Usage is hours of what ran, never money:
+
+```bash
+EINSORA_TEAM=class einsora quotas set l40s-48gb -team 8 -per-person 1   # 8 for the class, 1 each
+EINSORA_TEAM=class einsora quotas set l40s-48gb -member ta@example.com -max 2
+einsora quotas                                     # limits, and what's in use
+einsora usage                                      # hours this month: yours, or your team's
+einsora usage -teams -from 2026-11-01              # every team's (the owner)
+```
 
 ## Keep it private
 

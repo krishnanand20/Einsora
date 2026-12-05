@@ -245,6 +245,8 @@ type requestInfo struct {
 	clientID string // the caller's own X-Request-ID, if well formed; logged for correlation only
 	tenant   string
 	subject  string
+	// What the activity log says about the request (ADR-0031), set by its handler: checked values only.
+	target, detail string
 }
 
 // validClientRequestID bounds caller-supplied IDs so they're safe to log.

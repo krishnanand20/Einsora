@@ -59,6 +59,29 @@ type Quota struct {
 	TenantID uuid.UUID
 	GPUClass string
 	MaxGPUs  int
+	// MaxPerPerson caps what one account in the team may hold of the class at once (ADR-0030); nil
+	// means no cap beyond the team's. An account's own AccountQuota replaces it.
+	MaxPerPerson *int
+}
+
+// AccountQuota is one account's own cap on a class, set by its team's admins (ADR-0030). It replaces
+// the team's per-person cap for that account; the team's quota still applies.
+type AccountQuota struct {
+	TenantID uuid.UUID
+	UserID   uuid.UUID
+	GPUClass string
+	MaxGPUs  int
+}
+
+// UsageTotal is usage summed over a period for one account, class, and region (ADR-0030): what
+// reports are made of.
+type UsageTotal struct {
+	UserID     uuid.UUID // uuid.Nil: workloads made without a local account (dev, OIDC, or before accounts)
+	GPUClass   string    // the class that ran
+	Region     Region
+	Workloads  int
+	Seconds    int64
+	GPUSeconds int64
 }
 
 type Workload struct {

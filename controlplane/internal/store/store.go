@@ -50,12 +50,19 @@ type Queries interface {
 	TenantByID(ctx context.Context, id uuid.UUID) (domain.Tenant, error)
 	SetQuota(ctx context.Context, q domain.Quota) error
 	Quotas(ctx context.Context, tenantID uuid.UUID) ([]domain.Quota, error)
-	// LockQuota returns the tenant's limit for a GPU class (0 if unset). Concurrent creates must
-	// serialize: Postgres locks the quota row until the transaction ends, and SQLite and memstore
-	// run one transaction at a time.
-	LockQuota(ctx context.Context, tenantID uuid.UUID, gpuClass string) (int, error)
+	// LockQuota returns the tenant's quota for a GPU class (MaxGPUs 0 if unset). Concurrent creates
+	// must serialize on it (a row lock in Postgres; SQLite runs one transaction at a time), so two
+	// launches can't both pass the team's or one person's check.
+	LockQuota(ctx context.Context, tenantID uuid.UUID, gpuClass string) (domain.Quota, error)
 	// GPUsHeld sums gpu_count over the tenant's workloads whose state HoldsQuota.
 	GPUsHeld(ctx context.Context, tenantID uuid.UUID, gpuClass string) (int, error)
+	// GPUsHeldBy is GPUsHeld for the workloads one account made (ADR-0030).
+	GPUsHeldBy(ctx context.Context, tenantID, userID uuid.UUID, gpuClass string) (int, error)
+	// Account quotas (ADR-0030), tenant-scoped. SetAccountQuota creates or replaces one; the account
+	// must be in the tenant (not found otherwise). DeleteAccountQuota reports not found for none.
+	AccountQuotas(ctx context.Context, tenantID uuid.UUID) ([]domain.AccountQuota, error)
+	SetAccountQuota(ctx context.Context, a domain.AccountQuota) error
+	DeleteAccountQuota(ctx context.Context, tenantID, userID uuid.UUID, gpuClass string) error
 
 	// Machines, tenant-scoped: the owner's view (ADR-0013).
 	CreateMachine(ctx context.Context, m domain.Machine) error
@@ -173,8 +180,15 @@ type Queries interface {
 	// InsertUsageIfAbsent writes r unless a record for (workload, period) exists; reports whether it wrote.
 	InsertUsageIfAbsent(ctx context.Context, r domain.UsageRecord) (bool, error)
 	Usage(ctx context.Context, tenantID uuid.UUID, from, to time.Time) ([]domain.UsageRecord, error)
+	// UsageTotals sums the tenant's usage records with period_start in [from, to) by the account
+	// that made each workload, the class that ran, and the region (ADR-0030).
+	UsageTotals(ctx context.Context, tenantID uuid.UUID, from, to time.Time) ([]domain.UsageTotal, error)
 	// UsageForWorkload returns one workload's usage records, oldest first (tenant-scoped).
 	UsageForWorkload(ctx context.Context, tenantID, workloadID uuid.UUID) ([]domain.UsageRecord, error)
+
+	// Activity (ADR-0031): tenant-scoped and append-only. ListActivity returns newest first.
+	AppendActivity(ctx context.Context, a domain.Activity) error
+	ListActivity(ctx context.Context, tenantID uuid.UUID, f domain.ActivityFilter) ([]domain.Activity, error)
 
 	// Workload output (ADR-0024), system-wide: for the agent backend, which stores what agents
 	// ship, and the controller, which removes expired output. OutputState is where one of a

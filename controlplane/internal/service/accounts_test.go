@@ -46,7 +46,7 @@ func TestSetupOwnerRunsOnce(t *testing.T) {
 		if err != nil || tn.Tier != domain.TierTrusted || tn.Slug != "home" {
 			t.Errorf("owner's tenant = %+v, %v; want trusted home", tn, err)
 		}
-		if limit, _ := q.LockQuota(ctx, owner.TenantID, "l40s-48gb"); limit == 0 {
+		if limit, _ := q.LockQuota(ctx, owner.TenantID, "l40s-48gb"); limit.MaxGPUs == 0 {
 			t.Error("the owner needs a quota on every class")
 		}
 		return nil

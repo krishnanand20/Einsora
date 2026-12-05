@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -25,6 +26,7 @@ type Server struct {
 	log        *slog.Logger
 	ready      func(context.Context) error
 	accessPort int // the access proxy's port (ADR-0017); 0 when there's none
+	refusals   refusalBudget
 }
 
 func New(svc *service.Service, a auth.Authenticator, log *slog.Logger, ready func(context.Context) error) *Server {
@@ -64,6 +66,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /v1/workloads/{id}/logs", s.authed(s.workloadOutput))
 	mux.Handle("POST /v1/workloads/{id}/access", s.authed(s.openWorkload))
 	mux.Handle("GET /v1/auth/me", s.authed(s.me))
+	mux.Handle("GET /v1/quotas", s.authed(s.listQuotas))
+	mux.Handle("PATCH /v1/quotas/{class}", s.authed(s.changeQuota))
+	mux.Handle("GET /v1/usage", s.authed(s.usage))
+	mux.Handle("GET /v1/activity", s.authed(s.listActivity))
+	mux.Handle("GET /v1/activity/export", s.authed(s.exportActivity))
 	if s.local != nil {
 		mux.HandleFunc("POST /v1/auth/login", s.login)
 		mux.Handle("POST /v1/auth/logout", s.authed(s.logout))
@@ -80,6 +87,9 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("DELETE /v1/invites/{id}", s.authed(s.revokeInvite))
 		mux.HandleFunc("POST /v1/invites/preview", s.previewInvite)
 		mux.HandleFunc("POST /v1/invites/accept", s.acceptInvite)
+		mux.Handle("PUT /v1/members/{id}/quotas/{class}", s.authed(s.setAccountLimit))
+		mux.Handle("DELETE /v1/members/{id}/quotas/{class}", s.authed(s.removeAccountLimit))
+		mux.Handle("GET /v1/usage/teams", s.authed(s.teamsUsage))
 	}
 
 	return http.MaxBytesHandler(withRequestID(s.logRequests(mux)), maxBodyBytes)
@@ -90,18 +100,33 @@ type handlerFunc func(w http.ResponseWriter, r *http.Request, p domain.Principal
 func (s *Server) authed(h handlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, err := s.auth.Authenticate(r)
-		if err == nil {
-			// The team it acts in (ADR-0029): another one only for the owner, and only one that exists.
-			p, err = s.svc.InTeam(r.Context(), p, r.Header.Get(TeamHeader))
+		if err != nil {
+			s.writeError(w, r, err) // nobody to record it for: the operator's log has it
+			return
 		}
+		record := recorded(r)
+		var rec *statusRecorder
+		if record {
+			rec = &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			w = rec
+		}
+		// The team it acts in (ADR-0029): another one only for the owner, and only one that exists.
+		acting, err := s.svc.InTeam(r.Context(), p, r.Header.Get(TeamHeader))
 		if err == nil {
 			info := requestInfoFrom(r.Context())
-			info.tenant, info.subject = p.TenantSlug, p.Subject
+			info.tenant, info.subject = acting.TenantSlug, acting.Subject
 			s.log.DebugContext(r.Context(), "request authenticated", info.logAttrs()...)
-			err = h(w, r, p)
+			err = h(w, r, acting)
+		} else {
+			// Refused: recorded in the caller's own team, saying which team it named.
+			acting = p
+			noteActivity(r, "", "named the team "+strconv.Quote(r.Header.Get(TeamHeader)))
 		}
 		if err != nil {
 			s.writeError(w, r, err)
+		}
+		if record {
+			s.recordActivity(r, acting, rec.status, err)
 		}
 	})
 }
@@ -148,10 +173,13 @@ func (s *Server) createWorkload(w http.ResponseWriter, r *http.Request, p domain
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
+	what := fmt.Sprintf("%s %q: %d × %s", checked(string(in.Kind)), in.Name, in.GPUCount, checked(in.GPUClass))
+	noteActivity(r, "", what)
 	wl, err := s.svc.CreateWorkload(r.Context(), p, in)
 	if err != nil {
 		return err
 	}
+	noteActivity(r, wl.ID.String(), what+" in "+string(wl.Region))
 	writeJSON(w, http.StatusCreated, toWorkloadView(wl))
 	return nil
 }
@@ -202,6 +230,7 @@ func (s *Server) workloadAction(fn func(context.Context, domain.Principal, uuid.
 		if err != nil {
 			return err
 		}
+		noteActivity(r, "", strconv.Quote(wl.Name))
 		writeJSON(w, http.StatusAccepted, toWorkloadView(wl))
 		return nil
 	}
@@ -225,6 +254,9 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
 }
+
+// Unwrap lets http.ResponseController reach the writer's Flush and Hijack.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

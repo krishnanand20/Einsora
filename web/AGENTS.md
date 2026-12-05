@@ -15,6 +15,8 @@ src/enrollments.ts    enrollment labels, safe join commands and renewal paths; u
 src/machines.ts       how machine facts are shown (last seen, memory, GPUs, system); unit-tested
 src/teams.ts          roles and invites as shown: invite links and status, which roles to offer, the team picked; unit-tested
 src/switchTeam.ts     the owner's team switch, which resets every cached query first
+src/usage.ts          usage and limits as shown: hours, report periods (UTC), totals, typed limits; unit-tested
+src/activity.ts       the activity log as shown: action labels (the raw name stays visible) and results; unit-tested
 src/output.ts         a workload's output as shown: merging pages, the most recent 1 MiB, terminal escapes removed; unit-tested
 src/pages/            one component per route
 src/styles.css        plain CSS with light/dark tokens; no CSS framework

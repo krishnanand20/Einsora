@@ -7,9 +7,9 @@ much compute, where, and for how long**, and that's all. It's never converted in
 
 | Use | Example |
 |---|---|
-| **Quotas** | A student may hold at most 1 GPU at a time; a team gets 8 |
+| **Quotas** | A team gets 8 GPUs of a class at once, and each student 1 ([limits](#limits-and-reports)) |
 | **Fair share** | On a busy Lab or community pool, people who've used less get admitted first (planned) |
-| **Reports** | "This class used 340 GPU-hours this month"; per-user and per-team usage pages (planned) |
+| **Reports** | "This class used 340 GPU-hours this month": hours per person, per team, per class ([reports](#limits-and-reports)) |
 | **Recognizing hosts** | Owners who share machines see the hours they've contributed ([ADR-0014](../adr/0014-sharing-idle-compute.md)) |
 | **Capacity planning** | Which classes are always queued, and how often fallbacks kick in |
 
@@ -43,6 +43,29 @@ flowchart LR
 - **Lookback:** each pass re-examines the last 48 h. Older hours are final.
 - **Immutable inputs:** `workload_events` rejects `UPDATE` and `DELETE` with a trigger.
 - **Account for what ran** (ADR-0010, rule 9): each usage record holds the class the workload actually ran on (its `placed_class`, stored in `usage_records.gpu_class`), its region, and its machine, so a CPU fallback counts as CPU time. A workload can't reach `running` before it's placed. A workload without a recorded placement is never accounted with an empty class: metering skips it and retries once the controller records one. *Known gap (Phase 2):* metering reads the workload's current placement, so if a restart re-places it on another class or machine, hours not yet recorded are accounted there instead (which would also tell that machine's host about a guest that never ran on it). The fix is to take each interval's class and machine from its admission event.
+
+## Limits and reports
+
+Limits and reports come from [ADR-0030](../adr/0030-gpu-limits-and-usage-reports.md). Limits count
+**GPUs of a class held at once** by workloads in a quota-holding state (pending, queued,
+provisioning, running, stopping), not hours. The strictest of three applies:
+
+| Limit | Set by | Stored in |
+|---|---|---|
+| The team's quota | The instance's owner | `quotas.max_gpus` |
+| The cap per person (none by default) | The team's admins | `quotas.max_gpus_per_person` |
+| An account's own limit, instead of the cap | The team's admins (never their own) | `account_quotas` |
+
+A launch is checked under the team's quota lock (`LockQuota`), so concurrent launches can't both pass.
+Starting a stopped workload counts against the account that made it (`workloads.user_id`). Workloads
+without an account count only toward the team's quota.
+
+**Reports** sum `usage_records` over whole UTC days, by the account that made each workload, the class
+that ran, and the region: workloads, hours, and GPU-hours (`UsageTotals`). A member sees their own
+(`einsora usage`, the dashboard's **Usage**, `GET /v1/usage`); a team's admins see everyone's in the
+team; the instance's owner also sees every team's totals (`einsora usage -teams`, `GET
+/v1/usage/teams`). The current hour isn't in a report until it has ended and been recorded (a few
+minutes later). Reports never show money.
 
 ## Known gaps
 

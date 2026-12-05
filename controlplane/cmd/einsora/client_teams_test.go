@@ -29,7 +29,7 @@ func newLocalCLIHarness(t *testing.T) (*cliHarness, *service.Service) {
 	t.Cleanup(srv.Close)
 	t.Setenv("EINSORA_API_URL", srv.URL)
 	t.Setenv("EINSORA_TOKEN", apiToken(t, svc, "owner@example.com"))
-	return &cliHarness{t: t}, svc
+	return &cliHarness{t: t, st: st}, svc
 }
 
 func apiToken(t *testing.T, svc *service.Service, email string) string {

@@ -236,6 +236,10 @@ anyone else naming another team gets a 404.
 | `GET /v1/teams`, `POST /v1/teams` | Teams: the owner lists every team and creates them (`slug`, `name`, `trusted`, `gpus` of each class, default 2); anyone else lists their own. **201** | `einsora teams [create]` |
 | `GET /v1/members`, `PATCH /v1/members/{id}` | Admins: the team's accounts, and changing one's `role` or `disabled`. Disabling ends its sessions and API tokens at once; its workloads keep running | `einsora members [set]` |
 | `GET /v1/invites`, `POST /v1/invites`, `DELETE /v1/invites/{id}` | Admins (only the owner invites into a trusted team): the team's invites (never their tokens), inviting an `email` as `member` or `admin` (**201**, the token shown once; the link is `/invite#<token>`), and revoking one not yet used | `einsora invites [create, revoke]` |
+| `GET /v1/quotas`, `PATCH /v1/quotas/{class}` | The team's GPU limits per class: its quota and total in use, the cap per person, and the caller's own limit and use (admins also see accounts' own limits). Change `max_gpus` (the instance's owner) or `per_person_max_gpus` (admins; `null` removes it) ([ADR-0030](../adr/0030-gpu-limits-and-usage-reports.md)) | `einsora quotas [set]` |
+| `PUT /v1/members/{id}/quotas/{class}`, `DELETE /v1/members/{id}/quotas/{class}` | Admins: give an account its own limit on a class (`max_gpus`), or remove it (local accounts) | `einsora quotas set <class> -member … -max n\|none` |
+| `GET /v1/usage`, `GET /v1/usage/teams` | Hours of what ran over `from` to `to` (dates, UTC, both included; this month so far by default), by person, class, and region: a member's own, or the whole team's for admins. `/teams`: every team's totals, for the owner. Never money | `einsora usage [-teams]` |
+| `GET /v1/activity`, `GET /v1/activity/export` | The team's activity log, newest first (`limit`, `before`, and `user` for admins): every changing action, refused ones too, with its request ID. A member gets their own. The export is a period's whole log as one JSON file (`from`, `to`), and is recorded too ([ADR-0031](../adr/0031-activity-log.md)) | `einsora activity [export]` |
 | `POST /v1/invites/preview`, `POST /v1/invites/accept` | Without an account: the team, email, and role a `token` is for; and accepting it with a `password`, which creates the account and signs in (**201**, session cookie). CSRF header required, and limited like sign-in | (the dashboard's `/invite` page) |
 | `GET /healthz`, `GET /readyz` | Alive, and ready (the store answers) | |
 
@@ -292,11 +296,11 @@ CLI commands take a workload's name or ID: a name is looked up among the caller'
 ## Next resources
 
 - **Machines** (agents): the in-process agent registers this machine and reports its inventory (built). The `/v1/machines` API, `einsora machines`, and the dashboard's Machines page (built). Network enrollment/renewal and revocation are built (ADR-0027); dashboard enrollment is built (0027); sharing levels (Phase 4) remain.
-- **Users, teams, invites**: local accounts and quotas (Phase 2)
+- **Users, teams, invites**: local accounts, teams, roles, invites, limits per person, and the activity log (built, ADR-0029, ADR-0030, ADR-0031)
 - **Models:** `einsora-ml ingest` validates, then caches per machine or region (Phases 2–3)
 - **Access:** on the control plane's machine, the access proxy opens notebooks and serves endpoints to API tokens (built, ADR-0017). A relay through the control plane to workloads on other machines, and VM SSH (Phase 2).
-- **Usage API:** `GET /v1/usage`, for reports and fairness, never money (Phase 2)
-- **Logs** ([ADR-0015](../adr/0015-logs-and-transparency.md)): workload output (native and Docker, [ADR-0024](../adr/0024-workload-output.md), with bounded local retention and explicit gaps in [ADR-0025](../adr/0025-bounded-driver-output.md)), and the per-tenant activity log (Phase 2)
+- **Usage API:** `GET /v1/usage` and `/v1/usage/teams`, hours per person, team, and class, never money (built, ADR-0030); fair share on top (Phase 4)
+- **Logs** ([ADR-0015](../adr/0015-logs-and-transparency.md)): workload output (native and Docker, [ADR-0024](../adr/0024-workload-output.md), with bounded local retention and explicit gaps in [ADR-0025](../adr/0025-bounded-driver-output.md)), and the per-team activity log (built, [ADR-0031](../adr/0031-activity-log.md))
 - **Operations:** `/metrics`, admission aging (Phase 3). Leader election is the region lease (built).
 
 ## Network agent transport foundation

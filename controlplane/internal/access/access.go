@@ -51,21 +51,14 @@ type Server struct {
 	tokens  TokenResolver
 
 	mu       sync.Mutex
-	sessions map[string]session // by the SHA-256 of the cookie's value
-}
-
-type session struct {
-	workload uuid.UUID
-	server   string // the SHA-256 of the token of the server it opened: a new attempt has a new one
-	subject  string
-	expires  time.Time
+	sessions map[string]*session // by the SHA-256 of the cookie's value
 }
 
 func New(st store.Store, targets Targets, log *slog.Logger, now func() time.Time) *Server {
 	if now == nil {
 		now = time.Now
 	}
-	return &Server{store: st, targets: targets, log: log, now: now, sessions: map[string]session{}}
+	return &Server{store: st, targets: targets, log: log, now: now, sessions: map[string]*session{}}
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +85,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusForbidden, "This request came from another site.")
 		return
 	}
+	if !s.stillAllowed(r.Context(), key, sess) {
+		page(w, http.StatusUnauthorized, "Your access to this workload has ended. Open it from the Einsora dashboard, if you still may.")
+		return
+	}
 	socket, token, ok := s.targets.Target(id)
 	switch {
 	case !ok:
@@ -99,13 +96,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case sess.server != credential.HashToken(token):
 		// A session ends when its workload stops: the server that runs next is another one.
-		s.mu.Lock()
-		delete(s.sessions, key)
-		s.mu.Unlock()
+		s.end(key, "its workload restarted")
 		page(w, http.StatusUnauthorized, "This workload has restarted since it was opened. Open it again from the Einsora dashboard.")
 		return
 	}
-	s.proxy(socket, token).ServeHTTP(w, r)
+	s.proxy(socket, token).ServeHTTP(hijackTracker{ResponseWriter: w, track: func(c net.Conn) net.Conn { return s.track(key, c) }}, r)
 }
 
 // open takes a one-time ticket and starts a session for this workload's host. It answers with a
@@ -146,13 +141,19 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 		return
 	}
 	s.mu.Lock()
+	var full []string
 	if len(s.sessions) >= maxSessions {
 		for k, sess := range s.sessions {
 			if !now.Before(sess.expires) {
-				delete(s.sessions, k)
+				full = append(full, k)
 			}
 		}
 	}
+	s.mu.Unlock()
+	for _, k := range full {
+		s.end(k, "it expired")
+	}
+	s.mu.Lock()
 	for len(s.sessions) >= maxSessions { // still full: the oldest goes
 		var oldest string
 		for k, sess := range s.sessions {
@@ -160,9 +161,12 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 				oldest = k
 			}
 		}
-		delete(s.sessions, oldest)
+		s.mu.Unlock()
+		s.end(oldest, "too many sessions are open")
+		s.mu.Lock()
 	}
-	s.sessions[hash] = session{workload: id, server: credential.HashToken(token), subject: t.Subject, expires: now.Add(sessionTTL)}
+	s.sessions[hash] = &session{workload: id, tenant: t.TenantID, user: t.UserID, server: credential.HashToken(token),
+		subject: t.Subject, expires: now.Add(sessionTTL), checked: now, conns: map[net.Conn]struct{}{}}
 	s.mu.Unlock()
 	s.log.Info("workload opened", "workload", id, "tenant", t.TenantID, "subject", t.Subject)
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // HttpOnly and SameSite=Strict; plain HTTP on this machine only (*.localhost)
@@ -185,22 +189,6 @@ func fromElsewhere(r *http.Request) bool {
 	}
 	site := r.Header.Get("Sec-Fetch-Site")
 	return (site == "same-site" || site == "cross-site") && r.Header.Get("Sec-Fetch-Mode") != "navigate"
-}
-
-// session finds r's session for workload id, and its key.
-func (s *Server) session(r *http.Request, id uuid.UUID) (string, session, bool) {
-	c, err := r.Cookie(cookieName)
-	if err != nil {
-		return "", session{}, false
-	}
-	key := credential.HashToken(c.Value)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	sess, ok := s.sessions[key]
-	if !ok || sess.workload != id || !s.now().UTC().Before(sess.expires) {
-		return "", session{}, false
-	}
-	return key, sess, true
 }
 
 // proxy forwards to the workload's server on its Unix socket, as if from localhost (the host its

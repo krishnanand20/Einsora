@@ -17,6 +17,7 @@ import (
 	"github.com/krishnanand20/einsora/controlplane/internal/cluster/fake"
 	"github.com/krishnanand20/einsora/controlplane/internal/controller"
 	"github.com/krishnanand20/einsora/controlplane/internal/service"
+	"github.com/krishnanand20/einsora/controlplane/internal/store"
 	"github.com/krishnanand20/einsora/controlplane/internal/testutil"
 )
 
@@ -25,6 +26,7 @@ import (
 type cliHarness struct {
 	t    *testing.T
 	ctrl *controller.Controller
+	st   store.Store // set by newLocalCLIHarness
 }
 
 func newCLIHarness(t *testing.T) *cliHarness {

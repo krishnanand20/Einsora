@@ -120,6 +120,18 @@ what the API returned):
                         print a link that makes the account, once, within 7 days; send it yourself
                         (Einsora sends no email)
   invites revoke <id>   stop an open invite's link working
+  quotas [-json]        your team's GPU limits (GPUs of a class held at once), and what's in use
+  quotas set <class> [-team n] [-per-person n|none] [-member email-or-id -max n|none]
+                        change them: the team's (the instance's owner), the cap per person, or one
+                        account's own (the team's admins)
+  usage [-from YYYY-MM-DD] [-to YYYY-MM-DD] [-teams] [-json]
+                        hours of what ran: yours, or everyone's in your team for its admins (-teams:
+                        every team's, for the owner). This month so far by default; never money
+  activity [-limit n] [-before id] [-member email-or-id] [-json]
+                        what people did in your team, newest first, refused actions too, each with
+                        its request ID (a member sees their own)
+  activity export [-from YYYY-MM-DD] [-to YYYY-MM-DD] [-o file] [-f]
+                        save all of it for a period as one JSON file, readable by you only
 
 Other commands:
   version     print this binary's release, commit, and platform
@@ -399,7 +411,12 @@ func runAccessProxy(cfg config.Config, log *slog.Logger, st store.Store, hub *ag
 		}
 		log = log.With("component", "access")
 		svc := service.New(st, cat, nil)
-		srv := &http.Server{Addr: cfg.AccessAddr, Handler: access.New(st, hub, log, nil).WithAPITokens(svc), ReadHeaderTimeout: 10 * time.Second}
+		proxy := access.New(st, hub, log, nil).WithAPITokens(svc)
+		srv := &http.Server{Addr: cfg.AccessAddr, Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
+		// Sessions end with their account, and expired ones close their connections (ADR-0030).
+		watching, stopWatching := context.WithCancel(ctx)
+		defer stopWatching()
+		go func() { _ = proxy.Watch(watching) }()
 		errc := make(chan error, 1)
 		go func() { errc <- srv.ListenAndServe() }()
 		log.Info("access proxy listening", "addr", cfg.AccessAddr)

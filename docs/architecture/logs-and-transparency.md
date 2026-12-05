@@ -11,8 +11,10 @@ Nothing is hidden except secrets, and every redaction is reported ([ADR-0015](..
 | **A member** | Your workloads' full timeline: every state change and note, when, why, and by whom | `einsora events <workload>` (`-json` for raw) | Workload page → Timeline | `GET /v1/workloads/{id}/events` |
 | **A member** | A complete copy of everything recorded about one of your workloads, including deleted ones | `einsora export <workload> [-o file] [-f]` | Workload page → **Download full log** | `GET /v1/workloads/{id}/export` |
 | **A member** | Your workloads' output: stdout and stderr, kept 14 days ([below](#workload-output)) | `einsora logs <workload> [-f]` | Workload page → Output | `GET /v1/workloads/{id}/logs` |
+| **A member** | Your usage: hours and GPU-hours by class and region, and your GPU limits ([ADR-0030](../adr/0030-gpu-limits-and-usage-reports.md)) | `einsora usage`, `einsora quotas` | **Usage** | `GET /v1/usage`, `GET /v1/quotas` |
 | **A team admin** | All of the above for every workload in the team, with who launched each | The same commands | The same pages, with a **By** column | The same calls |
-| **A team admin** | The activity log: everything anyone in the team did | Planned | Planned | Planned |
+| **A member** | Your own actions: what you did through Einsora, refused ones too, with request IDs ([below](#the-activity-log)) | `einsora activity`, `einsora activity export` | **Activity** | `GET /v1/activity`, `GET /v1/activity/export` |
+| **A team admin** | The activity log: everything anyone in the team did ([below](#the-activity-log)) | `einsora activity [-member …]`, `einsora activity export` | **Activity**, **Download log** | `GET /v1/activity`, `GET /v1/activity/export` |
 | **An operator** | Every log line from the control plane and agents, at any detail level | `EINSORA_LOG_LEVEL=debug`, `EINSORA_LOG_FILE=/path` | — | — |
 | **Anyone with an error** | A request ID that finds the exact log lines | Printed with every CLI error | Shown in error messages | `X-Request-ID` header, `request_id` in error bodies |
 
@@ -20,6 +22,30 @@ A member's view stops at their own workloads: another member's workload, like an
 found ([ADR-0029](../adr/0029-teams-roles-and-invites.md)). The instance's owner sees any team's, by
 acting in it (`EINSORA_TEAM`, or the dashboard's team picker); what they do there is recorded as
 theirs in its timelines.
+
+## The activity log
+
+Who did what in a team, through the API ([ADR-0031](../adr/0031-activity-log.md)). Every request
+that changes something is recorded, whether it succeeded or was refused, and so are reads that copy a
+whole record out (a workload's export, an export of the log), sign-ins, and accepted invites. An
+entry says when, who (and with which credential: a browser session, or an API token's name and
+prefix), the action (`workload.create`, `member.change`, `quota.change`, …), its target, a short
+detail, the HTTP status and error code, and the **request ID**, which finds the operator's log lines
+for it.
+
+- **Never recorded:** request bodies, passwords, tokens, or invite links. Fields are cleaned like
+  timeline reasons. The caller's address isn't in it: the operator's log has it, under the same
+  request ID.
+- **Who reads it:** the team's admins, all of it; the instance's owner, any team's, by acting in it
+  (and their actions there are in that team's log); a member, their own.
+- **Refused requests are bounded:** at most 30 a minute per account in a team; past that, one
+  `activity.limited` entry says the rest of that minute's are in the server's log only. Successful
+  actions are always recorded. Long fields are cut between characters and marked "… [cut]".
+- **It can't be changed:** the table is append-only, like timelines. If recording fails, the
+  operator's log says "activity not recorded" with the request ID.
+- Failed sign-ins are only in the operator's log: recording them in a team would reveal which emails
+  have accounts.
+- It's kept until retention is configurable (Phase 3).
 
 ## Workload output
 

@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"runtime"
 	"time"
 
@@ -72,7 +73,7 @@ func (s *Service) CreateWorkload(ctx context.Context, p domain.Principal, in Cre
 		if err != nil {
 			return err
 		}
-		if err := checkQuota(ctx, q, t.ID, in.GPUClass, in.GPUCount); err != nil {
+		if err := checkQuota(ctx, q, t.ID, in.GPUClass, in.GPUCount, p.UserID, true); err != nil {
 			return err
 		}
 		now := s.now().UTC()
@@ -149,7 +150,8 @@ func (s *Service) StartWorkload(ctx context.Context, p domain.Principal, id uuid
 		if _, err := catalog.CheckLaunch(t.Tier, gpu, img, w.Kind, w.Region); err != nil {
 			return err
 		}
-		if err := checkQuota(ctx, q, t.ID, w.GPUClass, w.GPUCount); err != nil {
+		// It counts against the account that made it, whoever starts it (ADR-0030).
+		if err := checkQuota(ctx, q, t.ID, w.GPUClass, w.GPUCount, w.UserID, w.UserID == p.UserID); err != nil {
 			return err
 		}
 		return Transition(ctx, q, w, domain.StatePending, "start requested by "+p.Actor(), s.now())
@@ -209,8 +211,11 @@ func (s *Service) checkCatalog(t domain.Tenant, in CreateWorkloadInput) (domain.
 	return region, nil
 }
 
-func checkQuota(ctx context.Context, q store.Queries, tenantID uuid.UUID, gpuClass string, want int) error {
-	limit, err := q.LockQuota(ctx, tenantID, gpuClass)
+// checkQuota refuses want more GPUs of gpuClass if they'd take the team, or account (the workload's
+// creator; uuid.Nil for none), past a limit (ADR-0030). mine says whether account is the caller, for
+// the message. LockQuota serializes launches in the team, so both checks hold under concurrency.
+func checkQuota(ctx context.Context, q store.Queries, tenantID uuid.UUID, gpuClass string, want int, account uuid.UUID, mine bool) error {
+	quota, err := q.LockQuota(ctx, tenantID, gpuClass)
 	if err != nil {
 		return err
 	}
@@ -218,9 +223,32 @@ func checkQuota(ctx context.Context, q store.Queries, tenantID uuid.UUID, gpuCla
 	if err != nil {
 		return err
 	}
-	if used+want > limit {
+	if used+want > quota.MaxGPUs {
 		return domain.Errorf(domain.CodeQuotaExceeded,
-			"the team's %s quota: %d of %d GPUs in use by its people, %d requested", gpuClass, used, limit, want)
+			"the team's %s quota: %d of %d GPUs in use by its people, %d requested", gpuClass, used, quota.MaxGPUs, want)
+	}
+	if account == uuid.Nil {
+		return nil
+	}
+	limit, own, err := personLimit(ctx, q, tenantID, account, quota)
+	if err != nil || limit == nil {
+		return err
+	}
+	held, err := q.GPUsHeldBy(ctx, tenantID, account, gpuClass)
+	if err != nil {
+		return err
+	}
+	if held+want > *limit {
+		whose := "your"
+		if !mine {
+			whose = "its creator's"
+		}
+		which := fmt.Sprintf("the team's %s limit per person", gpuClass)
+		if own {
+			which = fmt.Sprintf("%s own %s limit", whose, gpuClass)
+		}
+		return domain.Errorf(domain.CodeQuotaExceeded, "%s: %d of %d GPUs in use by %s workloads, %d requested",
+			which, held, *limit, whose, want)
 	}
 	return nil
 }

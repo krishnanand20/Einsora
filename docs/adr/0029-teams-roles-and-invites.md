@@ -1,7 +1,8 @@
 # 0029. Teams, roles, and invites: who's in, and who sees what
 
 - **Status:** Proposed (roadmap Phase 2, step "users, invites, teams": part 2a, teams, roles, and
-  invites, is built; per-user quotas, team quotas, and usage reports are next, as 2b)
+  invites, is built; limits per person, usage reports, and access that ends with the account are
+  [ADR-0030](0030-gpu-limits-and-usage-reports.md))
 - **Date:** 2026-11-29
 - **Deciders:** Krishnanand
 - **Builds on:** ADR-0012 (local accounts), ADR-0014 (trust levels), ADR-0015 (nothing hidden from its
@@ -69,9 +70,8 @@ sign-in.
 roles between member and admin, and disable or re-enable accounts. A disabled account can't sign in,
 and its sessions and API tokens stop working at once; its workloads keep running until an admin
 stops them, and stay in the team's history. A notebook it already had open through the access proxy
-keeps working until that workload stops (at most 12 hours), because the proxy's session belongs to
-the workload; to end that at once, stop the workload too. Checking the account on every proxied
-request is future work. An admin can't disable or demote themselves, and the
+ends within about 10 seconds, kernel connections included
+([ADR-0030](0030-gpu-limits-and-usage-reports.md)). An admin can't disable or demote themselves, and the
 last owner can't be disabled.
 
 **Seeing isn't isolation.** Roles decide who sees and acts on which workloads through the API. They
@@ -97,9 +97,9 @@ other comes from the trust matrix: different teams, and strong isolation for inv
     else's.
 - A person in two classes needs one account per team, under different email addresses. Membership of
   several teams is future work (Phase 3, with SSO and RBAC).
-- Per-user quotas, team quotas the owner sets, and usage reports per user and team are the next part
-  (2b). Until then, a team's quota is shared by its members, and a launch it refuses says how many of
-  the team's GPUs are in use (never whose), so the refusal can be understood.
+- A team's quota is shared by its members unless its admins cap each person
+  ([ADR-0030](0030-gpu-limits-and-usage-reports.md)). A launch it refuses says how many of the team's
+  GPUs are in use (never whose), so the refusal can be understood.
 - The activity log (who invited whom, who disabled whom) is the next Phase 2 item; these actions are
   in the operator's request log meanwhile.
 

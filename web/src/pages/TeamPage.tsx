@@ -4,6 +4,7 @@ import { type FormEvent, useState } from "react";
 import { api } from "../api/client";
 import type { CreatedInvite, Member, MemberChange, Role } from "../api/types";
 import { assignableRoles, canInvite, inviteLink, inviteStatus } from "../teams";
+import { TeamLimits } from "./TeamLimits";
 
 function when(at?: string) {
   return at ? new Date(at).toLocaleString() : "—";
@@ -222,6 +223,7 @@ export function TeamPage() {
           </tbody>
         </table>
       </div>
+      {me.data && <TeamLimits role={me.data.role} members={members.data?.items ?? []} />}
     </section>
   );
 }

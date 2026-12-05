@@ -70,8 +70,8 @@ Packages come next. **In progress: this is Phase 1.**
 
 **2 to ~20 machines**, mixing Macs and Linux. One machine runs the control plane; the others run a
 node agent that connects outbound (it works behind NAT). Users, invites, quotas, VMs, and fallbacks.
-**In progress: Phase 2.** Machines join over the network, and people join teams by invite link; quotas
-per person, VMs, and fallbacks are next.
+**In progress: Phase 2.** Machines join over the network, people join teams by invite link, and admins
+cap what each person holds and see hours of use; VMs and fallbacks are next.
 
 </TabItem>
 <TabItem label="Datacenter">
@@ -245,7 +245,7 @@ commercially.
 |---|---|---|
 | **0. Foundations** | Architecture, core platform, ML validator, dashboard, logs and transparency | <span class="status-built">Done</span> |
 | **1. Solo** | One-command install on a Mac or Linux box; notebooks and model endpoints on the local GPU | <span class="status-next">In progress</span>: `einsora up`, the drivers, and the release pipeline done, and `v0.1.0-rc.1` out; `v0.1.0` next |
-| **2. Lab** | Mixed Mac and Linux machines; users, invites, quotas; VMs; fallbacks; a relay for remote access | <span class="status-next">In progress</span>: machines joining over the network, and teams, roles, and invites, built; per-person quotas, VMs, and fallbacks next |
+| **2. Lab** | Mixed Mac and Linux machines; users, invites, quotas; VMs; fallbacks; a relay for remote access | <span class="status-next">In progress</span>: machines joining over the network; teams, roles, and invites; GPU limits per person, usage reports, and an activity log, built. VMs and fallbacks next |
 | **3. Datacenter** | Kubernetes in production: KubeVirt, KServe, Ceph, Postgres HA, SSO, audit logs | <span class="status-later">Planned</span> |
 | **4. Sharing** | Invite-only and community pools: idle detection, preemption, managed inference, fair share | <span class="status-later">Planned</span> |
 | **5. Ecosystem** | Windows (WSL2), AMD ROCm, a serverless model API across pools, Terraform | <span class="status-later">Planned</span> |

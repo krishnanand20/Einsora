@@ -48,7 +48,8 @@ func (s *Service) OpenWorkload(ctx context.Context, p domain.Principal, id uuid.
 		if err := q.DeleteExpiredAccessTickets(ctx, now); err != nil {
 			return err
 		}
-		if err := q.CreateAccessTicket(ctx, domain.AccessTicket{Hash: hash, TenantID: t.ID, WorkloadID: id, Subject: p.Actor(), ExpiresAt: expires}); err != nil {
+		ticket := domain.AccessTicket{Hash: hash, TenantID: t.ID, WorkloadID: id, Subject: p.Actor(), UserID: p.UserID, ExpiresAt: expires}
+		if err := q.CreateAccessTicket(ctx, ticket); err != nil {
 			return err
 		}
 		return Note(ctx, q, w, "opening in the browser requested by "+p.Actor(), now)

@@ -31,6 +31,8 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("AccessTickets", func(t *testing.T) { testAccessTickets(t, newStore(t)) })
 	t.Run("WorkloadOutput", func(t *testing.T) { testWorkloadOutput(t, newStore(t)) })
 	t.Run("TeamsMembersAndInvites", func(t *testing.T) { testTeams(t, newStore(t)) })
+	t.Run("PersonQuotasAndUsageTotals", func(t *testing.T) { testPersonQuotas(t, newStore(t)) })
+	t.Run("ActivityLog", func(t *testing.T) { testActivity(t, newStore(t)) })
 }
 
 // A ticket opens its workload once, before it expires; a ticket for another tenant's workload is
@@ -39,7 +41,9 @@ func testAccessTickets(t *testing.T, st store.Store) {
 	ctx := context.Background()
 	a, b := tenant(t, st, "alpha"), tenant(t, st, "bravo")
 	w := workload(t, st, a, domain.StatePending, 1)
-	ticket := domain.AccessTicket{Hash: "h1", TenantID: a.ID, WorkloadID: w.ID, Subject: "alice", ExpiresAt: t0.Add(time.Minute)}
+	alice := domain.User{ID: uuid.New(), TenantID: a.ID, Email: "alice@example.com", PasswordHash: "hash", CreatedAt: t0}
+	tx(t, st, func(q store.Queries) error { return q.CreateUser(ctx, alice) })
+	ticket := domain.AccessTicket{Hash: "h1", TenantID: a.ID, WorkloadID: w.ID, Subject: "alice", UserID: alice.ID, ExpiresAt: t0.Add(time.Minute)}
 	tx(t, st, func(q store.Queries) error { return q.CreateAccessTicket(ctx, ticket) })
 	if code, _ := domain.CodeOf(st.InTx(ctx, func(q store.Queries) error {
 		other := ticket
@@ -58,7 +62,7 @@ func testAccessTickets(t *testing.T, st store.Store) {
 		return got, err
 	}
 	got, err := use("h1", t0.Add(30*time.Second))
-	if err != nil || got.WorkloadID != w.ID || got.TenantID != a.ID || got.Subject != "alice" {
+	if err != nil || got.WorkloadID != w.ID || got.TenantID != a.ID || got.Subject != "alice" || got.UserID != alice.ID {
 		t.Errorf("using the ticket = %+v, %v", got, err)
 	}
 	if _, err := use("h1", t0.Add(31*time.Second)); !domain.IsNotFound(err) {
@@ -69,6 +73,12 @@ func testAccessTickets(t *testing.T, st store.Store) {
 	tx(t, st, func(q store.Queries) error { return q.CreateAccessTicket(ctx, late) })
 	if _, err := use("h3", t0.Add(2*time.Minute)); !domain.IsNotFound(err) {
 		t.Errorf("an expired ticket: %v; want not found", err)
+	}
+	anon := ticket // opened by a caller without a local account (dev, OIDC)
+	anon.Hash, anon.UserID = "h4", uuid.Nil
+	tx(t, st, func(q store.Queries) error { return q.CreateAccessTicket(ctx, anon) })
+	if got, err := use("h4", t0.Add(30*time.Second)); err != nil || got.UserID != uuid.Nil {
+		t.Errorf("a ticket without an account = %+v, %v", got, err)
 	}
 	tx(t, st, func(q store.Queries) error { return q.DeleteExpiredAccessTickets(ctx, t0.Add(2*time.Minute)) })
 	if _, err := use("missing", t0); !domain.IsNotFound(err) {
@@ -135,7 +145,11 @@ var (
 		"agent_enrollments":  {"id", "tenant_id", "machine_id", "name", "region", "token_hash", "created_at", "expires_at", "used_at", "revoked_at", "public_key_hash", "expected_fingerprint"},
 		"agent_certificates": {"machine_id", "tenant_id", "fingerprint", "certificate", "not_before", "not_after", "revoked_at", "previous_fingerprint"},
 		"tenants":            {"created_at", "id", "name", "slug", "tier"},
-		"quotas":             {"gpu_class", "max_gpus", "tenant_id"},
+		"quotas":             {"gpu_class", "max_gpus", "max_gpus_per_person", "tenant_id"},
+		"account_quotas":     {"gpu_class", "max_gpus", "tenant_id", "user_id"},
+		"activity": {
+			"action", "actor", "at", "credential", "detail", "error_code", "id", "request_id", "status", "target", "tenant_id", "user_id",
+		},
 		"machines": {
 			"accelerators", "arch", "cpus", "created_at", "id", "last_seen_at", "memory_mib", "name", "os", "region",
 			"sharing", "tenant_id",
@@ -153,7 +167,7 @@ var (
 		"workload_output_state": {
 			"expired_bytes", "lost_bytes", "next_offset", "source", "stored_bytes", "stream", "trimmed_bytes", "workload_id",
 		},
-		"access_tickets": {"expires_at", "subject", "tenant_id", "ticket_hash", "used_at", "workload_id"},
+		"access_tickets": {"expires_at", "subject", "tenant_id", "ticket_hash", "used_at", "user_id", "workload_id"},
 		"users":          {"created_at", "disabled_at", "email", "id", "password_hash", "role", "tenant_id"},
 		"invites": {
 			"accepted_at", "created_at", "created_by", "email", "expires_at", "id", "revoked_at", "role", "tenant_id", "token_hash",
@@ -168,7 +182,7 @@ var (
 		"usage_records_tenant_idx", "workload_events_at_idx", "workload_events_workload_idx",
 		"workload_output_at_idx", "workload_output_workload_idx",
 		"workloads_active_state_idx", "workloads_machine_idx", "workloads_region_state_idx", "workloads_tenant_idx",
-		"workloads_user_idx", "invites_tenant_idx",
+		"workloads_user_idx", "invites_tenant_idx", "account_quotas_tenant_idx", "activity_tenant_idx",
 	}
 )
 
@@ -293,11 +307,11 @@ func testAccounting(t *testing.T, st store.Store) {
 
 	tx(t, st, func(q store.Queries) error {
 		limit, err := q.LockQuota(ctx, a.ID, "l40s-48gb")
-		if err != nil || limit != 4 {
-			t.Errorf("LockQuota = %d, %v", limit, err)
+		if err != nil || limit.MaxGPUs != 4 || limit.MaxPerPerson != nil {
+			t.Errorf("LockQuota = %+v, %v", limit, err)
 		}
-		if limit, _ := q.LockQuota(ctx, a.ID, "unset"); limit != 0 {
-			t.Errorf("unset quota = %d, want 0", limit)
+		if limit, _ := q.LockQuota(ctx, a.ID, "unset"); limit.MaxGPUs != 0 || limit.MaxPerPerson != nil || limit.GPUClass != "unset" {
+			t.Errorf("unset quota = %+v, want 0", limit)
 		}
 		if held, _ := q.GPUsHeld(ctx, a.ID, "l40s-48gb"); held != 3 {
 			t.Errorf("GPUsHeld = %d, want 3", held)
@@ -445,8 +459,8 @@ func testErrorsAndCrossTenant(t *testing.T, st store.Store) {
 		if qs, err := q.Quotas(ctx, b.ID); err != nil || len(qs) != 0 {
 			t.Errorf("tenant B quotas = %v, %v; want none", qs, err)
 		}
-		if limit, err := q.LockQuota(ctx, b.ID, "l40s-48gb"); err != nil || limit != 0 {
-			t.Errorf("tenant B LockQuota = %d, %v; want 0", limit, err)
+		if limit, err := q.LockQuota(ctx, b.ID, "l40s-48gb"); err != nil || limit.MaxGPUs != 0 {
+			t.Errorf("tenant B LockQuota = %+v, %v; want 0", limit, err)
 		}
 		if held, err := q.GPUsHeld(ctx, b.ID, "l40s-48gb"); err != nil || held != 0 {
 			t.Errorf("tenant B GPUsHeld = %d, %v; want 0", held, err)

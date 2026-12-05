@@ -22,9 +22,9 @@ const (
 	InviteTTL = 7 * 24 * time.Hour
 	// InvitePrefix marks invite tokens, so they're recognizable (and findable by secret scanners).
 	InvitePrefix = "tsi_"
-	// defaultTeamQuota is how many of each class a new team may hold at once, until its quotas are
+	// DefaultTeamGPUs is how many of each class a new team may hold at once, until its quotas are
 	// set one by one.
-	defaultTeamQuota = 2
+	DefaultTeamGPUs = 2
 )
 
 var errInvite = domain.Errorf(domain.CodeUnauthenticated, "this invite can't be used: it may have been used, revoked, or have expired; ask for a new one")
@@ -117,7 +117,7 @@ func (s *Service) CreateTeam(ctx context.Context, p domain.Principal, in CreateT
 	}
 	gpus := in.GPUs
 	if gpus == 0 {
-		gpus = defaultTeamQuota
+		gpus = DefaultTeamGPUs
 	}
 	if gpus < 1 || gpus > ownerQuota {
 		return domain.Tenant{}, invalid("a team's GPUs per class must be between 1 and %d", ownerQuota)

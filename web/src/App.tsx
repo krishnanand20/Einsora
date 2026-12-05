@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router";
 
 import { api, ApiError } from "./api/client";
+import { ActivityPage } from "./pages/ActivityPage";
 import { AgentEnrollmentsPage } from "./pages/AgentEnrollmentsPage";
 import { InvitePage } from "./pages/InvitePage";
 import { LaunchPage } from "./pages/LaunchPage";
@@ -11,6 +12,7 @@ import { MachinesPage } from "./pages/MachinesPage";
 import { TeamPage } from "./pages/TeamPage";
 import { TeamsPage } from "./pages/TeamsPage";
 import { TokensPage } from "./pages/TokensPage";
+import { UsagePage } from "./pages/UsagePage";
 import { WorkloadDetailPage } from "./pages/WorkloadDetailPage";
 import { WorkloadsPage } from "./pages/WorkloadsPage";
 import { useSwitchTeam } from "./switchTeam";
@@ -72,6 +74,8 @@ export function App() {
           </NavLink>
           <NavLink to="/launch">Launch</NavLink>
           <NavLink to="/machines">Machines</NavLink>
+          <NavLink to="/usage">Usage</NavLink>
+          <NavLink to="/activity">Activity</NavLink>
           {local && seesTeam(me.data?.role) && <NavLink to="/team">Team</NavLink>}
           {local && owner && <NavLink to="/teams">Teams</NavLink>}
           {local && <NavLink to="/tokens">API tokens</NavLink>}
@@ -112,6 +116,8 @@ export function App() {
           <Route path="/team" element={<TeamPage />} />
           <Route path="/teams" element={<TeamsPage />} />
           <Route path="/tokens" element={<TokensPage />} />
+          <Route path="/usage" element={<UsagePage />} />
+          <Route path="/activity" element={<ActivityPage />} />
         </Routes>
       </main>
     </div>

@@ -34,6 +34,19 @@ func (r Role) Valid() bool { return r == RoleOwner || r == RoleAdmin || r == Rol
 // SeesTeam reports whether the role sees and acts on every workload in its team, not only its own.
 func (r Role) SeesTeam() bool { return r == RoleOwner || r == RoleAdmin }
 
+// MaySee reports whether u, as it is now, may see and act on w (ADR-0029): u is active, and is the
+// instance's owner (who acts in every team), or is in w's team and an admin or w's creator. The
+// access proxy checks it again while a session is open (ADR-0030).
+func (u User) MaySee(w Workload) bool {
+	switch {
+	case !u.DisabledAt.IsZero():
+		return false
+	case u.Role == RoleOwner:
+		return true
+	}
+	return u.TenantID == w.TenantID && (u.Role.SeesTeam() || w.UserID == u.ID)
+}
+
 // Invite lets one email address join a team with a role (ADR-0029). Only its token's hash is stored;
 // the token is shown once, in the link that creates it.
 type Invite struct {
@@ -86,7 +99,8 @@ type AccessTicket struct {
 	Hash       string
 	TenantID   uuid.UUID
 	WorkloadID uuid.UUID
-	Subject    string // who opened it, for the operator's log
+	Subject    string    // who opened it, for the operator's log
+	UserID     uuid.UUID // the account that opened it (ADR-0030); uuid.Nil without one (dev, OIDC)
 	ExpiresAt  time.Time
 	UsedAt     time.Time // zero until used
 }
@@ -107,4 +121,30 @@ func NormalizeEmail(email string) (string, bool) {
 // ValidTokenName is a short, printable label for an API token.
 func ValidTokenName(name string) bool {
 	return name != "" && len(name) <= 64 && strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
+}
+
+// Activity is one action someone took in a team through the API (ADR-0031), whether it succeeded
+// or was refused. It holds only checked values: never a request body, a password, or a token.
+type Activity struct {
+	ID         int64
+	TenantID   uuid.UUID
+	At         time.Time
+	RequestID  string    // finds the operator's log lines for the request, including its address
+	Actor      string    // who: the account's email, or a dev or OIDC subject
+	UserID     uuid.UUID // the account; uuid.Nil without one
+	Credential string    // how: "browser session", `API token "laptop" (tsk_ab12)`, "dev header", …
+	Action     string    // what, from a fixed vocabulary: "workload.create", "member.change", …
+	Target     string    // which: a workload's ID, an email, a class, …
+	Detail     string    // more, from checked values only
+	Status     int       // the HTTP status it got
+	ErrorCode  string    // why it was refused (a domain.Code); empty when it succeeded
+}
+
+// ActivityFilter selects a team's activity: At in [From, To) when set, one account's when UserID is
+// set, older than Before (an ID) when set, and at most Limit entries (0: all), newest first.
+type ActivityFilter struct {
+	From, To time.Time
+	UserID   uuid.UUID
+	Before   int64
+	Limit    int
 }
