@@ -75,6 +75,8 @@ users, quotas, VMs, fallbacks, and endpoint API keys.
 - [ ] `macos-container` driver (a Linux container in its own lightweight VM) for strong-isolation CPU workloads on Macs
 - [ ] Fallback placement across machines and to CPU (ADR-0010), with its opt-in on the launch form; `Idempotency-Key` on POST; `Retry-After` on 503
 - [ ] Built-in inference gateway: endpoint API keys, token counts, failover to another replica or CPU
+  - [x] **Endpoint API keys** ([ADR-0032](adr/0032-endpoint-api-keys.md)): a key (`tek_…`) calls one endpoint's model API through the access proxy, and nothing else; made by whoever may see the endpoint, acting for them while they're active and may still see it; hashed, shown once, expiring (90 days by default), revocable at once, last use recorded, and in the activity log. `einsora keys`, and **API keys** on an endpoint's page. Tested in every store, the service, the API, the access proxy, and the CLI.
+  - [ ] Request and token counts per endpoint and key, rate limits, and failover to another replica or CPU
 - [ ] Access to workloads from outside the LAN through the control plane's relay (notebook UI, endpoint API, VM SSH)
 - [ ] Python SDK; Postgres option for larger Labs; `einsora backup` and `restore`, portable between SQLite and Postgres (moving up a profile)
 

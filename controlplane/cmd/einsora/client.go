@@ -23,7 +23,7 @@ import (
 func isClientCommand(cmd string) bool {
 	switch cmd {
 	case "workloads", "machines", "catalog", "launch", "stop", "start", "delete", "events", "logs", "export",
-		"teams", "members", "invites", "quotas", "usage", "activity":
+		"teams", "members", "invites", "quotas", "usage", "activity", "keys":
 		return true
 	}
 	return false
@@ -268,6 +268,8 @@ func runClient(ctx context.Context, cmd string, args []string, term cli) error {
 		return runUsage(ctx, c, args, term)
 	case "activity":
 		return runActivity(ctx, c, args, term)
+	case "keys":
+		return runKeys(ctx, c, args, term)
 	}
 	return fmt.Errorf("unknown client command %q", cmd)
 }

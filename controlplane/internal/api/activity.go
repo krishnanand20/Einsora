@@ -44,6 +44,8 @@ var activityActions = map[string]string{
 	"PUT /v1/members/{id}/quotas/{class}":    "limit.set",
 	"DELETE /v1/members/{id}/quotas/{class}": "limit.remove",
 	"GET /v1/activity/export":                "activity.export",
+	"POST /v1/workloads/{id}/keys":           "endpoint_key.create",
+	"DELETE /v1/workloads/{id}/keys/{key}":   "endpoint_key.revoke",
 }
 
 // recordedReads are the reads that hand out a whole record: they're in the log too.
@@ -57,8 +59,9 @@ func recorded(r *http.Request) bool {
 	return true
 }
 
-// noteActivity says what the request is about, for the activity log: never a password, a token, or
-// anything unchecked from the body.
+// noteActivity says what the request is about, for the activity log: values from the request, which
+// the log cleans (no control characters, credentials in text redacted) and caps at 512 bytes; never a
+// password, a token, or a key.
 func noteActivity(r *http.Request, target, detail string) {
 	info := requestInfoFrom(r.Context())
 	if target != "" {

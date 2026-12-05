@@ -186,6 +186,16 @@ type Queries interface {
 	// UsageForWorkload returns one workload's usage records, oldest first (tenant-scoped).
 	UsageForWorkload(ctx context.Context, tenantID, workloadID uuid.UUID) ([]domain.UsageRecord, error)
 
+	// Endpoint keys (ADR-0032). Creating, listing, and revoking are tenant-scoped, for one workload
+	// (CreateEndpointKey reports not found unless the workload is the tenant's; RevokeEndpointKey
+	// keeps the first revocation time). EndpointKeyByHash is system-wide, for the access proxy, which
+	// has only the key.
+	CreateEndpointKey(ctx context.Context, k domain.EndpointKey) error
+	EndpointKeyByHash(ctx context.Context, hash string) (domain.EndpointKey, error)
+	ListEndpointKeys(ctx context.Context, tenantID, workloadID uuid.UUID) ([]domain.EndpointKey, error)
+	RevokeEndpointKey(ctx context.Context, tenantID, workloadID, id uuid.UUID, at time.Time) error
+	TouchEndpointKey(ctx context.Context, id uuid.UUID, at time.Time) error
+
 	// Activity (ADR-0031): tenant-scoped and append-only. ListActivity returns newest first.
 	AppendActivity(ctx context.Context, a domain.Activity) error
 	ListActivity(ctx context.Context, tenantID uuid.UUID, f domain.ActivityFilter) ([]domain.Activity, error)

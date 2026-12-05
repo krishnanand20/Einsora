@@ -44,6 +44,7 @@ type data struct {
 	users          map[uuid.UUID]domain.User
 	sessions       map[string]domain.Session
 	tokens         map[uuid.UUID]domain.APIToken
+	endpointKeys   map[uuid.UUID]domain.EndpointKey
 	machines       map[uuid.UUID]domain.Machine
 	leases         map[string]lease
 	tickets        map[string]domain.AccessTicket
@@ -70,6 +71,7 @@ func New() *Store {
 		users:        map[uuid.UUID]domain.User{},
 		sessions:     map[string]domain.Session{},
 		tokens:       map[uuid.UUID]domain.APIToken{},
+		endpointKeys: map[uuid.UUID]domain.EndpointKey{},
 		machines:     map[uuid.UUID]domain.Machine{},
 		leases:       map[string]lease{},
 		tickets:      map[string]domain.AccessTicket{},
@@ -106,6 +108,7 @@ func (d *data) clone() data {
 	c.users = maps.Clone(d.users)
 	c.sessions = maps.Clone(d.sessions)
 	c.tokens = maps.Clone(d.tokens)
+	c.endpointKeys = maps.Clone(d.endpointKeys)
 	c.machines = make(map[uuid.UUID]domain.Machine, len(d.machines))
 	for id, m := range d.machines {
 		c.machines[id] = cloneMachine(m)

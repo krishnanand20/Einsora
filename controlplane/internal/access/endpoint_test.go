@@ -169,3 +169,41 @@ func TestEndpointIsHiddenFromOtherMembers(t *testing.T) {
 		t.Errorf("a member reaching an endpoint without a creator: %d; want 404", response.Code)
 	}
 }
+
+// An endpoint key (ADR-0032) opens the endpoint it was made for, and no other; revoked, it opens nothing.
+func TestEndpointKeysOpenOnlyTheirEndpoint(t *testing.T) {
+	f, svc := endpointFixture(t)
+	ctx := context.Background()
+	_, admin, _ := apiToken(t, f, "internal")
+	p := domain.Principal{Subject: "admin", Email: "admin@example.test", TenantSlug: "internal", UserID: admin, Role: domain.RoleAdmin}
+	made, err := svc.CreateEndpointKey(ctx, p, f.workload, "app", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := uuid.New()
+	err = f.st.InTx(ctx, func(q store.Queries) error {
+		w, err := q.GetWorkload(ctx, f.tenant, f.workload)
+		if err != nil {
+			return err
+		}
+		w.ID, w.Name = other, "other"
+		return q.CreateWorkload(ctx, w)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.targets[other] = f.targets[f.workload]
+	bearer := map[string]string{"Authorization": "Bearer " + made.Token}
+	if rec := f.do("GET", f.host(f.workload), "/v1/models", nil, bearer); rec.Code != http.StatusOK {
+		t.Errorf("the key on its endpoint: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("GET", f.host(other), "/v1/models", nil, bearer); rec.Code != http.StatusUnauthorized {
+		t.Errorf("the key on another endpoint: %d; want 401", rec.Code)
+	}
+	if err := svc.RevokeEndpointKey(ctx, p, f.workload, made.Key.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do("GET", f.host(f.workload), "/v1/models", nil, bearer); rec.Code != http.StatusUnauthorized {
+		t.Errorf("a revoked key: %d; want 401", rec.Code)
+	}
+}

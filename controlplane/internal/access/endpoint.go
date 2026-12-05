@@ -15,10 +15,12 @@ import (
 	"github.com/krishnanand20/einsora/controlplane/internal/store"
 )
 
-// TokenResolver is implemented by the service. Endpoint requests accept API tokens only, never
-// browser sessions, notebook tickets, or credentials in a URL. Tokens are rechecked every request.
+// TokenResolver is implemented by the service. Endpoint requests accept an endpoint key for that
+// endpoint (ADR-0032) or an API token, never browser sessions, notebook tickets, or credentials in a
+// URL. Either is checked again on every request.
 type TokenResolver interface {
 	PrincipalForToken(context.Context, string) (domain.Principal, error)
+	PrincipalForEndpointKey(ctx context.Context, key string, workload uuid.UUID) (domain.Principal, error)
 }
 
 func (s *Server) WithAPITokens(tokens TokenResolver) *Server {
@@ -39,12 +41,23 @@ func endpointError(w http.ResponseWriter, status int, code, message, requestID s
 func (s *Server) endpoint(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	requestID := uuid.NewString()
 	if s.tokens == nil || len(r.Header.Values("Authorization")) != 1 || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-		endpointError(w, http.StatusUnauthorized, "unauthenticated", "use an API token", requestID)
+		endpointError(w, http.StatusUnauthorized, "unauthenticated", "use an endpoint key or an API token", requestID)
 		return
 	}
-	p, err := s.tokens.PrincipalForToken(r.Context(), strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-	if err != nil || p.Via != domain.AuthToken {
-		endpointError(w, http.StatusUnauthorized, "unauthenticated", "invalid or expired API token", requestID)
+	bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	var p domain.Principal
+	var err error
+	if strings.HasPrefix(bearer, domain.EndpointKeyPrefix) {
+		// A key opens only the endpoint it was made for.
+		p, err = s.tokens.PrincipalForEndpointKey(r.Context(), bearer, id)
+	} else {
+		p, err = s.tokens.PrincipalForToken(r.Context(), bearer)
+		if err == nil && p.Via != domain.AuthToken {
+			err = domain.Errorf(domain.CodeUnauthenticated, "not an API token")
+		}
+	}
+	if err != nil {
+		endpointError(w, http.StatusUnauthorized, "unauthenticated", "invalid or expired endpoint key or API token", requestID)
 		return
 	}
 	if fromElsewhere(r) {

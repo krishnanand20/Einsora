@@ -148,3 +148,28 @@ type ActivityFilter struct {
 	Before   int64
 	Limit    int
 }
+
+// EndpointKeyPrefix starts every endpoint key, so a key is told apart from an API token at a glance.
+const EndpointKeyPrefix = "tek_"
+
+// EndpointKey lets a client call one model endpoint's API, and nothing else in Einsora (ADR-0032). It
+// acts for the account that made it, while that account is active and may see the endpoint. Only its
+// hash is stored; the key is shown once, when it's made.
+type EndpointKey struct {
+	ID         uuid.UUID
+	TenantID   uuid.UUID
+	WorkloadID uuid.UUID
+	CreatedBy  uuid.UUID
+	Name       string
+	Prefix     string // the first characters, so it can be recognized in a list
+	TokenHash  string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time // zero for a key that doesn't expire
+	LastUsedAt time.Time // zero until first used
+	RevokedAt  time.Time // zero while it's valid
+}
+
+// Usable reports whether the key may still be used at time now.
+func (k EndpointKey) Usable(now time.Time) bool {
+	return k.RevokedAt.IsZero() && (k.ExpiresAt.IsZero() || now.Before(k.ExpiresAt))
+}

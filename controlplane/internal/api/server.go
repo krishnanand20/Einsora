@@ -90,6 +90,9 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("PUT /v1/members/{id}/quotas/{class}", s.authed(s.setAccountLimit))
 		mux.Handle("DELETE /v1/members/{id}/quotas/{class}", s.authed(s.removeAccountLimit))
 		mux.Handle("GET /v1/usage/teams", s.authed(s.teamsUsage))
+		mux.Handle("GET /v1/workloads/{id}/keys", s.authed(s.listEndpointKeys))
+		mux.Handle("POST /v1/workloads/{id}/keys", s.authed(s.createEndpointKey))
+		mux.Handle("DELETE /v1/workloads/{id}/keys/{key}", s.authed(s.revokeEndpointKey))
 	}
 
 	return http.MaxBytesHandler(withRequestID(s.logRequests(mux)), maxBodyBytes)

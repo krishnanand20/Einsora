@@ -374,3 +374,24 @@ export interface ActivityPage {
   /** Ask for the older page with ?before=; absent on the last page. */
   next_before?: number;
 }
+
+// Endpoint keys (ADR-0032). Mirrors controlplane/internal/api/endpoint_keys.go. A key opens one model
+// endpoint's API, and nothing else.
+
+export interface EndpointKey {
+  id: string;
+  name: string;
+  /** The key's first characters, to recognize it. */
+  prefix: string;
+  /** The email of the account it acts for. */
+  created_by: string;
+  created_at: string;
+  expires_at?: string;
+  last_used_at?: string;
+  revoked_at?: string;
+}
+
+/** The only response that contains a key. */
+export interface CreatedEndpointKey extends EndpointKey {
+  key: string;
+}

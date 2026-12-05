@@ -217,6 +217,8 @@ const (
 	AuthToken   AuthMethod = "token"   // an API token (local accounts)
 	AuthOIDC    AuthMethod = "oidc"
 	AuthDev     AuthMethod = "dev"
+	// AuthEndpointKey is an endpoint key (ADR-0032): it calls one endpoint's model API, nothing else.
+	AuthEndpointKey AuthMethod = "endpoint_key"
 )
 
 // Actor is who did something, for timeline reasons: the subject, and the credential when known.

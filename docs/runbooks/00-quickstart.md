@@ -285,12 +285,15 @@ to the [GGUF endpoint](#run-a-gguf-model-with-llamacpp). The model's files must 
 memory allocation, and runtime overhead also needs room.
 
 Once it is running, **API connection** on the workload page shows the OpenAI-compatible base URL.
-Alternatively, request it with `POST /v1/workloads/<id>/access`. Create an API token on **API tokens**
-and keep it in `EINSORA_TOKEN`. Use the endpoint URL as `BASE_URL`:
+Alternatively, request it with `POST /v1/workloads/<id>/access`. For an app, make an **endpoint key**
+under **API keys** on the same page (or `einsora keys create <endpoint> -name my-app`): it calls only
+this model, never the rest of Einsora ([ADR-0032](../adr/0032-endpoint-api-keys.md)). An API token
+from **API tokens** works too, but acts as you everywhere. Use the endpoint URL as `BASE_URL` and
+the key as `KEY`:
 
 ```bash
-curl -s "$BASE_URL/models" -H "Authorization: Bearer $EINSORA_TOKEN"
-curl -s "$BASE_URL/chat/completions" -H "Authorization: Bearer $EINSORA_TOKEN" \
+curl -s "$BASE_URL/models" -H "Authorization: Bearer $KEY"
+curl -s "$BASE_URL/chat/completions" -H "Authorization: Bearer $KEY" \
   -H 'Content-Type: application/json' \
   -d '{"model":"hf://mlx-community/Qwen2.5-0.5B-Instruct-4bit","messages":[{"role":"user","content":"Hello"}],"max_tokens":64}'
 ```
@@ -300,17 +303,17 @@ Use the exact model ID returned by `/models`. `stream: true` enables SSE; `strea
 `temperature`, and `top_p`. The endpoint serves text requests for this single model; tools, images,
 alternate models, and adapters are refused. It serializes generation and returns 503 while busy.
 The API accepts up to 1 MiB per request, 8192 prompt-plus-output tokens, and 4096 output tokens.
-To measure it, run `einsora-ml bench` with the same URL and token, one request at a time
+To measure it, run `einsora-ml bench` with the same URL and key, one request at a time
 ([Benchmark an endpoint](../../ml/README.md#benchmark-an-endpoint)).
 
 For private model downloads, start `einsora` with `HF_TOKEN` or the standard explicit AWS credential
 environment variables (and `AWS_ENDPOINT_URL_S3` for another S3-compatible store). Credentials never
 go in `model_uri` or the endpoint URL. They are removed before the model-serving process starts,
 which loads the validated local snapshot offline. Snapshots stay private to each workload; stopping
-or deleting an endpoint removes its model data. Existing API-token expiry, revocation, and account
+or deleting an endpoint removes its model data. A key's or token's expiry, revocation, and its account's
 disablement apply to every inference request. Response headers identify region, actual compute class,
 and whether a fallback was used. This access path is local to the control plane's machine; remote
-relaying and endpoint-scoped keys are Phase 2.
+relaying is Phase 2.
 
 ### Run a GGUF model with llama.cpp
 

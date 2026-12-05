@@ -6,6 +6,8 @@ import type {
   ApiToken,
   Catalog,
   CreatedAgentEnrollment,
+  CreatedEndpointKey,
+  EndpointKey,
   CreatedApiToken,
   CreatedInvite,
   CreateAgentEnrollmentInput,
@@ -188,6 +190,13 @@ export const api = {
   workloadOutput: (id: string, after: number) =>
     request<OutputPage>("GET", workloadPath(id, `/logs?after=${encodeURIComponent(String(after))}`)),
   exportWorkload,
+  /** An endpoint's keys: each opens only that endpoint's API (ADR-0032). */
+  endpointKeys: (id: string) => request<List<EndpointKey>>("GET", workloadPath(id, "/keys")),
+  /** Shown once: the response is the only place the key appears. */
+  createEndpointKey: (id: string, name: string, expires_in_days: number) =>
+    request<CreatedEndpointKey>("POST", workloadPath(id, "/keys"), { name, expires_in_days }),
+  revokeEndpointKey: (id: string, keyId: string) =>
+    request<unknown>("DELETE", workloadPath(id, `/keys/${encodeURIComponent(keyId)}`)),
   /** A notebook's one-time link or an endpoint's API base URL (ADR-0017). */
   openWorkload: (id: string) => request<AccessGrant>("POST", workloadPath(id, "/access")),
   createWorkload: (input: CreateWorkload) => request<Workload>("POST", "/v1/workloads", input),

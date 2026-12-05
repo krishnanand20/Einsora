@@ -18,6 +18,7 @@
 | **DCGM** | NVIDIA Data Center GPU Manager. Its exporter publishes GPU metrics. |
 | **Desired state** | What a machine should be running, parking, or removing, worked out from the store on every sync, so a restart never loses it (ADR-0016) |
 | **Driver** | The part of the agent that runs one kind of workload on one OS, for example `macos-native`, `macos-vz`, `docker`, or `libvirt`; `sim` runs nothing, for development. Each driver's isolation (strong or weak) is set by the control plane, never by the agent. |
+| **Endpoint key** | A key (`tek_…`) that calls one model endpoint's API, and nothing else in Einsora: for an app, instead of an API token. Made on the endpoint's page or with `einsora keys create`; shown once, revocable (ADR-0032). |
 | **Export (workload export)** | One JSON file (`einsora.workload-export/v1`) with everything recorded about a workload: inputs, timeline, usage, and redactions. `einsora export <id>`, or **Download full log** in the dashboard (ADR-0015). |
 | **Fallback** | An opt-in substitute (another GPU class, CPU, machine, replica, model, or region) used when the requested one is unavailable (ADR-0010) |
 | **Gateway API** | The Kubernetes ingress API that succeeds Ingress (Datacenter) |

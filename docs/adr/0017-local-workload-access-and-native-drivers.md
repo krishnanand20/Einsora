@@ -123,7 +123,7 @@ inference request must use an existing local API token. The proxy rechecks its u
 revocation, tenant, and workload state on every request (404 across tenants), strips all browser
 cookies, and replaces the user's token with the worker's private token. Responses identify their
 region, actual compute class, and fallback status; errors carry a server-generated request ID.
-Endpoint-scoped keys and request failover remain Phase 2.
+Endpoint-scoped keys are built ([ADR-0032](0032-endpoint-api-keys.md)); request failover remains Phase 2.
 
 Environment preparation resumes from saved intent after a control-plane restart. Builds take a
 per-environment OS lock inherited by the `uv` child, so a child surviving a crash cannot race a

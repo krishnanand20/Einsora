@@ -132,6 +132,13 @@ what the API returned):
                         its request ID (a member sees their own)
   activity export [-from YYYY-MM-DD] [-to YYYY-MM-DD] [-o file] [-f]
                         save all of it for a period as one JSON file, readable by you only
+  keys <endpoint> [-json]
+                        list a model endpoint's keys: who made each, when it expires, when it was used
+  keys create <endpoint> -name text [-expires-days n] [-json]
+                        make a key that opens only this endpoint's API (90 days unless -expires-days;
+                        0: never), for an app, instead of an API token; it's shown once
+  keys revoke <endpoint> <key-id>
+                        stop a key working at once
 
 Other commands:
   version     print this binary's release, commit, and platform

@@ -6,6 +6,7 @@ import { api } from "../api/client";
 import { machineName } from "../machines";
 import { mergeOutput, type OutputView, outputText } from "../output";
 import { canOpen, classShown, describeChange, isSettling } from "../workloads";
+import { EndpointKeys } from "./EndpointKeys";
 
 /** How many pages of output one refresh reads at most; the next refresh reads on. */
 const OUTPUT_ROUNDS = 20;
@@ -17,6 +18,7 @@ const OUTPUT_PAGE = 500;
  */
 export function WorkloadDetailPage() {
   const { id = "" } = useParams();
+  const me = useQuery({ queryKey: ["me"], queryFn: api.me });
   const workload = useQuery({
     queryKey: ["workload", id],
     queryFn: () => api.getWorkload(id, true),
@@ -120,8 +122,9 @@ export function WorkloadDetailPage() {
         <div>
           <p>OpenAI-compatible base URL: <code>{connection.data.grant.url}</code></p>
           <p>
-            Send an API token from <Link to="/tokens">API tokens</Link> as{" "}
-            <code>Authorization: Bearer &lt;token&gt;</code>. Use <code>/models</code> to see the model name.
+            Send an endpoint key from <strong>API keys</strong> below (or an API token from{" "}
+            <Link to="/tokens">API tokens</Link>) as <code>Authorization: Bearer &lt;key&gt;</code>. Use{" "}
+            <code>/models</code> to see the model name.
           </p>
         </div>
       )}
@@ -138,6 +141,10 @@ export function WorkloadDetailPage() {
       </p>
       {w.state === "deleted" && (
         <p className="muted">This workload is deleted. Its timeline and full log stay available here.</p>
+      )}
+
+      {w.kind === "endpoint" && w.state !== "deleted" && w.state !== "deleting" && me.data?.auth_mode === "local" && (
+        <EndpointKeys workloadId={w.id} />
       )}
 
       <h2>Timeline</h2>

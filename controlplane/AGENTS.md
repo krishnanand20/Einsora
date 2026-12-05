@@ -13,7 +13,7 @@ cmd/einsora/            main: wiring only. Server subcommands: up (Solo: everyth
                         data directory per OS, Solo's defaults, and the first-run account
                         client.go: CLI client commands workloads | machines | catalog | launch | stop | start | delete | events | logs | export
                         client_teams.go: teams | members | invites (ADR-0029); client_quotas.go: quotas | usage (ADR-0030);
-                        client_activity.go: activity (ADR-0031)
+                        client_activity.go: activity (ADR-0031); client_keys.go: keys (ADR-0032)
 internal/domain/        types, the state machine, and error codes. Imports nothing internal.
 internal/config/        EINSORA_* env parsing and production guards
 internal/autostart/     the launchd agent and systemd user service that run `einsora up` in the background (einsora service; ADR-0023)
@@ -26,9 +26,10 @@ internal/store/         Store/Queries interfaces
 internal/service/       business operations, tenant-scoped; Transition() is the single path for state changes
                         teams.go: teams, roles, invites, members, and who sees which workload (ADR-0029)
                         quotas.go, usage.go: GPU limits per team, person, and account, and usage reports (ADR-0030)
-                        activity.go: the activity log (ADR-0031)
+                        activity.go: the activity log (ADR-0031); endpoint_keys.go: endpoint keys (ADR-0032)
 internal/api/           HTTP handlers (stdlib net/http); thin, and calls the service only. teams.go: X-Einsora-Team,
-                        teams, members, invites; quotas.go: GPU limits and usage reports; activity.go: what authed records
+                        teams, members, invites; quotas.go: GPU limits and usage reports; activity.go: what authed records;
+                        endpoint_keys.go: endpoint keys
 internal/webui/         the dashboard built into the binary (make web-embed copies web/dist), with its security headers
 internal/access/        the access proxy (ADR-0017): opens a running workload at w-<id>.localhost with a one-time ticket;
                         sessions.go: sessions end with their account, closing kernel connections (ADR-0030)

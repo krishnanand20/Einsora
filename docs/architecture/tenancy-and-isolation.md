@@ -137,8 +137,10 @@ checks each machine:
   `einsora_ml.validate` policy before loading weights. Accepted snapshots have a checksum manifest;
   reused files are revalidated. Serving re-execs offline without the download credentials and loads
   only that local model with remote code disabled. API requests cannot select another model, an
-  adapter, or a file. The access proxy accepts existing API tokens only, checks their active user,
-  revocation, expiry, tenant, and endpoint state on every request, and strips all browser cookies and
+  adapter, or a file. The access proxy accepts an endpoint key made for that endpoint
+  ([ADR-0032](../adr/0032-endpoint-api-keys.md)), or an API token, and checks its active user (for a
+  key, that its maker may still see the endpoint), revocation, expiry, tenant, and endpoint state on
+  every request, and strips all browser cookies and
   the user's credential before forwarding. Bounded bodies, context/output tokens, concurrent request
   threads, and socket timeouts limit resource use; only one generation runs at a time. Preparing
   environments is serialized with a child-inherited OS lock and is canceled before the agent releases

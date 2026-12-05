@@ -84,11 +84,12 @@ Native MLX endpoints use the same Unix-socket sandbox. Their worker fetches allo
 private workload storage, runs the shared ML validator, and records a checksum manifest before
 loading the local safetensors model. It then serves one fixed model in an offline process with
 download credentials removed. `/v1/models`, `/v1/completions`, and `/v1/chat/completions` (including
-SSE) are the only endpoint routes. Existing API tokens are checked on every request; browser cookies
-cannot authenticate inference. The proxy scopes lookup by the token's tenant, verifies the endpoint
+SSE) are the only endpoint routes. An endpoint key for that endpoint ([ADR-0032](../adr/0032-endpoint-api-keys.md))
+or an API token is checked on every request; browser cookies cannot authenticate inference. The proxy
+scopes lookup by the credential's tenant, verifies the endpoint
 is running locally, and adds the worker's own token. An endpoint's access grant contains its `/v1`
 base URL without a ticket or expiry. Responses include request ID, region, actual compute class,
-and fallback status. Endpoint-scoped keys and request failover are Phase 2.
+and fallback status. Request failover is Phase 2.
 
 ## Workload lifecycle
 
@@ -239,6 +240,7 @@ anyone else naming another team gets a 404.
 | `GET /v1/quotas`, `PATCH /v1/quotas/{class}` | The team's GPU limits per class: its quota and total in use, the cap per person, and the caller's own limit and use (admins also see accounts' own limits). Change `max_gpus` (the instance's owner) or `per_person_max_gpus` (admins; `null` removes it) ([ADR-0030](../adr/0030-gpu-limits-and-usage-reports.md)) | `einsora quotas [set]` |
 | `PUT /v1/members/{id}/quotas/{class}`, `DELETE /v1/members/{id}/quotas/{class}` | Admins: give an account its own limit on a class (`max_gpus`), or remove it (local accounts) | `einsora quotas set <class> -member … -max n\|none` |
 | `GET /v1/usage`, `GET /v1/usage/teams` | Hours of what ran over `from` to `to` (dates, UTC, both included; this month so far by default), by person, class, and region: a member's own, or the whole team's for admins. `/teams`: every team's totals, for the owner. Never money | `einsora usage [-teams]` |
+| `GET /v1/workloads/{id}/keys`, `POST /v1/workloads/{id}/keys`, `DELETE /v1/workloads/{id}/keys/{key}` | An endpoint's keys: list (never their values), make one (`name`, `expires_in_days`: 0 never, at most 366; **201**, the key shown once), and revoke one. Anyone who may see the endpoint. A key calls only that endpoint's model API, through the access proxy ([ADR-0032](../adr/0032-endpoint-api-keys.md)) | `einsora keys [create, revoke]` |
 | `GET /v1/activity`, `GET /v1/activity/export` | The team's activity log, newest first (`limit`, `before`, and `user` for admins): every changing action, refused ones too, with its request ID. A member gets their own. The export is a period's whole log as one JSON file (`from`, `to`), and is recorded too ([ADR-0031](../adr/0031-activity-log.md)) | `einsora activity [export]` |
 | `POST /v1/invites/preview`, `POST /v1/invites/accept` | Without an account: the team, email, and role a `token` is for; and accepting it with a `password`, which creates the account and signs in (**201**, session cookie). CSRF header required, and limited like sign-in | (the dashboard's `/invite` page) |
 | `GET /healthz`, `GET /readyz` | Alive, and ready (the store answers) | |
