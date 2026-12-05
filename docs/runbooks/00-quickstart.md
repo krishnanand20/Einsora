@@ -1,8 +1,8 @@
 # 00: Quickstart (Solo: one Mac or Linux machine)
 
 > **Status: `einsora up` works today, built from source** (below). The one-line install, packages, and
-> background service are built ([ADR-0023](../adr/0023-releases-and-packaging.md)). The first release
-> candidate, `v0.1.0-rc.1`, is out: the install script installs it with `EINSORA_VERSION=v0.1.0-rc.1` until
+> background service are built ([ADR-0023](../adr/0023-releases-and-packaging.md)). The latest release
+> candidate, `v0.1.0-rc.2`, is out: the install script installs it with `EINSORA_VERSION=v0.1.0-rc.2` until
 > `v0.1.0`, the first full release. The development stack is at the end of this page.
 
 ## Requirements
@@ -22,7 +22,7 @@ curl -fsSL https://einsora.com/install.sh | sh
 ```
 
 Until `v0.1.0`, the first full release, is out, install the release candidate:
-`curl -fsSL https://einsora.com/install.sh | EINSORA_VERSION=v0.1.0-rc.1 sh`.
+`curl -fsSL https://einsora.com/install.sh | EINSORA_VERSION=v0.1.0-rc.2 sh`.
 
 It downloads the release for this machine over HTTPS (it needs curl), checks its SHA-256 against
 the release's checksums and, if [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)

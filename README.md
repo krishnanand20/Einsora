@@ -27,7 +27,7 @@ the CLI or dashboard and download a complete copy. Only secrets are redacted, an
 
 | Profile | For | Install |
 |---|---|---|
-| **Solo** | One person, one machine | One binary: `einsora up`, installed with a script or a package (the first release candidate, `v0.1.0-rc.1`, is out), or built from source |
+| **Solo** | One person, one machine | One binary: `einsora up`, installed with a script or a package (the latest release candidate, `v0.1.0-rc.2`, is out), or built from source |
 | **Lab** | Classes, teams, home labs, small companies, with mixed Mac and Linux machines | `einsora up` on one machine and `einsora agent` on the rest ([Lab setup](docs/runbooks/lab-agents.md); relay and wider Lab features planned) |
 | **Datacenter** | Startups at scale, enterprises, big tech | Kubernetes with KubeVirt, KServe, and the GPU Operator ([deploy/](deploy/), [infra/](infra/)) |
 
@@ -69,7 +69,7 @@ docs/           Product spec, architecture, ADRs, roadmap, runbooks, playbooks, 
 From the first release, on a Mac (Apple Silicon) or Linux: `curl -fsSL https://einsora.com/install.sh | sh`,
 which checks what it downloads before installing it, or `brew install krishnanand20/tap/einsora`, then
 `einsora up`. Until `v0.1.0` is out, install the release candidate with
-`curl -fsSL https://einsora.com/install.sh | EINSORA_VERSION=v0.1.0-rc.1 sh`, or build it from source.
+`curl -fsSL https://einsora.com/install.sh | EINSORA_VERSION=v0.1.0-rc.2 sh`, or build it from source.
 Prerequisites: Go 1.27+, [uv](https://docs.astral.sh/uv/), and Node 22+. On a Mac: `brew install go uv node`.
 
 ```bash
@@ -126,7 +126,7 @@ hardware validation is pending.
 
 | | Built | Planned |
 |---|---|---|
-| Control plane | API, lifecycle, quotas, controller, usage accounting, SQLite, Postgres, and in-memory stores, Kubernetes backend, regions, machines, and placement in the data model, timeline and log export, workload output (`einsora logs`), CLI client, local accounts, `einsora up` (Solo, with the dashboard built in), in-process and network agents (enrollment, manual renewal and revocation), Mac native and Linux Docker drivers, endpoints with vLLM, MLX, and llama.cpp (GGUF, also on CPU), `einsora service` (launchd and systemd), and the release pipeline (install script, .deb and .rpm, a Homebrew formula, Sigstore-signed checksums) | the first full release, `v0.1.0` (`v0.1.0-rc.1` is out), mixed-machine verification, VM drivers, choosing a region, fallback placement, sharing, activity log |
+| Control plane | API, lifecycle, quotas, controller, usage accounting, SQLite, Postgres, and in-memory stores, Kubernetes backend, regions, machines, and placement in the data model, timeline and log export, workload output (`einsora logs`), CLI client, local accounts, `einsora up` (Solo, with the dashboard built in), in-process and network agents (enrollment, manual renewal and revocation), Mac native and Linux Docker drivers, endpoints with vLLM, MLX, and llama.cpp (GGUF, also on CPU), `einsora service` (launchd and systemd), and the release pipeline (install script, .deb and .rpm, a Homebrew formula, Sigstore-signed checksums) | the first full release, `v0.1.0` (`v0.1.0-rc.2` is out), mixed-machine verification, VM drivers, choosing a region, fallback placement, sharing, activity log |
 | ML layer | Model validator (safetensors and GGUF), ingestion and endpoint model fetching (one GGUF quantization per source), benchmarking, GPU burn-in (CUDA and Metal) | Live runs on Linux with CUDA |
 | Dashboard | Workload list, launch form, workload timeline and full-log download, Machines page with enrollment, certificate status, renewal and revocation controls, built into the binary | Sharing, usage reports |
 | Datacenter | Charts, add-ons, Ansible, runbooks (rendered and linted, not yet run on hardware) | Production validation |
