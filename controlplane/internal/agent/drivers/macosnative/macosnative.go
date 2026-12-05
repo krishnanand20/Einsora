@@ -877,6 +877,9 @@ func (d *Driver) healthy(ctx context.Context, socket, path string) bool {
 	if err != nil {
 		return false
 	}
+	// Read the reply to its end before hanging up: a server still writing its body would otherwise
+	// find the connection gone, and print an error into the workload's output on every check.
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
 	return resp.StatusCode == http.StatusOK
 }

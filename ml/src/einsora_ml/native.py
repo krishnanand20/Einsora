@@ -7,6 +7,7 @@ Heavy libraries are imported only after fetching and validating the local model.
 from __future__ import annotations
 
 import argparse
+import errno
 import hmac
 import json
 import math
@@ -137,6 +138,10 @@ class MLXEngine:
             )
 
 
+# The client went away: a broken pipe, a reset or aborted connection, or one no longer connected.
+_HUNG_UP = frozenset({errno.EPIPE, errno.ECONNRESET, errno.ECONNABORTED, errno.ENOTCONN})
+
+
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
     request_timeout = 30.0
@@ -147,6 +152,15 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         self.requests = threading.BoundedSemaphore(16)
         super().__init__(socket, Handler)
         os.chmod(socket, 0o600)
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # A client that hangs up before the reply is written (a readiness check that gave up, a chat
+        # client that closed mid-stream) isn't the server's error: printing a traceback for it would
+        # only bury the workload's real output. Real errors are still printed in full.
+        error = sys.exc_info()[1]
+        if isinstance(error, OSError) and error.errno in _HUNG_UP:
+            return
+        super().handle_error(request, client_address)
 
     def process_request(
         self, request: socket.socket | tuple[bytes, socket.socket], client_address: Any

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import socket
 import sys
@@ -212,3 +213,27 @@ def test_serving_reexec_starts_offline_without_fetch_credentials(
     with pytest.raises(SystemExit) as exited:
         native.main()
     assert exited.value.code == 0
+
+
+def test_a_client_that_hangs_up_first_is_not_an_error(capsys: pytest.CaptureFixture[str]) -> None:
+    # A readiness check that gave up, or a chat client that closed mid-stream: no traceback for it,
+    # so the workload's output isn't buried. A real error is still printed in full.
+    with (
+        tempfile.TemporaryDirectory(dir="/tmp", prefix="te") as tmp,
+        Server(str(Path(tmp) / "m.sock"), "hf://org/model", "worker-token", FakeEngine()) as server,
+    ):
+        for gone in (
+            BrokenPipeError(errno.EPIPE, "Broken pipe"),
+            ConnectionResetError(errno.ECONNRESET, "reset"),
+            OSError(errno.ENOTCONN, "Socket is not connected"),
+        ):
+            try:
+                raise gone
+            except OSError:
+                server.handle_error(None, None)
+        assert capsys.readouterr().err == ""
+        try:
+            raise ValueError("a real failure")
+        except ValueError:
+            server.handle_error(None, None)
+        assert "a real failure" in capsys.readouterr().err
