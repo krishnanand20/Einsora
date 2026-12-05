@@ -219,3 +219,72 @@ func TestRelayRouteRefusesAnythingElse(t *testing.T) {
 		}
 	}
 }
+
+// Setting up a relay has its own room per machine (ADR-0035): two at once, and a third is told to
+// wait, without taking the room the machine's syncs and output need.
+func TestRelaySetupHasItsOwnRoomPerMachine(t *testing.T) {
+	a := newAuthority(t)
+	machine := uuid.New()
+	var hold atomic.Bool
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	h, err := NewHandler(&stubBackend{}, Options{
+		Authorize: func(ctx context.Context, _ uuid.UUID, _ *x509.Certificate) error {
+			if hold.Load() {
+				entered <- struct{}{}
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return nil
+		},
+		Relay: func(_ uuid.UUID, r protocol.Relay) { _ = r.Close() },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := NewConn(a.serve(t, h).URL, a.client(t, machine))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(conn.Close)
+	ctx := context.Background()
+
+	hold.Store(true)
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			c, err := conn.dialRelay(ctx)
+			if err == nil {
+				_ = c.Close()
+			}
+			results <- err
+		}()
+	}
+	for range 2 {
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("two relay set-ups didn't both start")
+		}
+	}
+	hold.Store(false)
+	var e *Error
+	if _, err := conn.dialRelay(ctx); !errors.As(err, &e) || e.Status != http.StatusTooManyRequests {
+		t.Errorf("a third relay set-up at once: %v; want 429", err)
+	}
+	if _, err := conn.Sync(ctx, protocol.SyncRequest{Version: protocol.Version}); err != nil {
+		t.Errorf("relay set-ups took the room for syncs: %v", err)
+	}
+	if _, err := conn.Output(ctx, protocol.OutputRequest{Version: protocol.Version}); err != nil {
+		t.Errorf("relay set-ups took the room for output: %v", err)
+	}
+	close(release)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Errorf("a relay set-up, once let through: %v", err)
+		}
+	}
+}

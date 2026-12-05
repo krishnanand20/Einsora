@@ -61,7 +61,8 @@ through the access proxy, which runs beside the agent backend in the controller'
    stores the ticket.
 2. The proxy takes the ticket once, at that workload's host only, and sets a cookie for that host
    (`einsora_access`, HttpOnly, SameSite=Strict), backed by a session in memory. A session lasts 12 hours, or
-   until the workload stops: it's bound to the server it opened, and the next run has a new token.
+   until the workload stops: it's bound to the server it opened, and the next run has a new token. It's also bound to
+   the machine the workload ran on, and ends at its next check once the store places it elsewhere (ADR-0035).
 3. Each request is forwarded to the workload on the machine the store placed it on, with the token its agent last
    reported for it ready (`Hub.Target`): to its socket on the control plane's machine, or through its machine's
    relay on another ([ADR-0035](../adr/0035-relay-to-other-machines.md)), with `Authorization: token …` added, `Host` and `Origin` rewritten to `localhost`, and the

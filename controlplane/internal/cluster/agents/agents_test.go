@@ -620,3 +620,65 @@ func TestTargets(t *testing.T) {
 		t.Error("reachable through an ended relay")
 	}
 }
+
+// A machine's relays replacing one another while the access proxy uses them (ADR-0035): each new
+// one closes the one it replaced, so one stays open, and that one stays the machine's while the
+// ones it replaced end.
+func TestRelaysReplacedWhileInUse(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	w := f.place(t, f.owner, domain.KindNotebook, "cpu-2c-8g", domain.StateRunning)
+	ready := protocol.Status{ID: w.ID, Attempt: 1, State: protocol.StateReady, Access: &protocol.Access{Token: "t0ken"}}
+	if _, err := f.hub.Sync(ctx, f.machine.ID, protocol.SyncRequest{Version: protocol.Version, Inventory: mac(), Statuses: []protocol.Status{ready}}); err != nil {
+		t.Fatal(err)
+	}
+	relays := make([]*fakeRelay, 50)
+	for i := range relays {
+		relays[i] = newFakeRelay()
+	}
+	var wg sync.WaitGroup
+	for _, r := range relays {
+		wg.Go(func() { f.hub.Relay(f.machine.ID, r) })
+	}
+	for range 4 {
+		wg.Go(func() {
+			for range 50 {
+				if _, dial, ok := f.hub.Target(f.machine.ID, w.ID); ok {
+					if c, err := dial(ctx); err == nil {
+						_ = c.Close()
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
+	var open []*fakeRelay
+	for _, r := range relays {
+		select {
+		case <-r.Done():
+		default:
+			open = append(open, r)
+		}
+	}
+	if len(open) != 1 {
+		t.Fatalf("%d relays open after they replaced one another; want 1", len(open))
+	}
+	last := open[0]
+	dialed := func() int { last.mu.Lock(); defer last.mu.Unlock(); return len(last.dialed) }
+	for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		before := dialed()
+		_, dial, ok := f.hub.Target(f.machine.ID, w.ID)
+		if !ok {
+			t.Fatal("the machine's relay was forgotten when the ones it replaced ended")
+		}
+		if c, err := dial(ctx); err != nil || dialed() != before+1 {
+			t.Fatalf("dialing went elsewhere than the open relay: %v", err)
+		} else {
+			_ = c.Close()
+		}
+	}
+	_ = last.Close()
+	if _, _, ok := f.hub.Target(f.machine.ID, w.ID); ok {
+		t.Error("reachable once the last relay ended")
+	}
+}

@@ -43,7 +43,9 @@ connections to that machine's workloads through it.**
   - its agent reports it ready;
   - that machine's relay is connected.
 
-  Another machine's agent claiming the same workload is ignored. Everything else the proxy does
+  Another machine's agent claiming the same workload is ignored. A notebook's session is for the
+  machine it opened on: once the store places the workload elsewhere, the session ends at its next
+  check, within 10 seconds. Everything else the proxy does
   (tickets, sessions, API tokens, endpoint keys, rate limits, request counts) works as it does for a
   workload on its own machine.
 - **The workload's token comes from its agent.** The agent reports the token its workload's server
@@ -73,8 +75,12 @@ connections to that machine's workloads through it.**
   the store.
 - The token crosses only the agent's mutual TLS connection and lives only in the control plane's
   memory. After a restart, it's back with the agent's next sync.
-- A remote workload stops answering at once when its relay drops, and within about 10 seconds of its
-  machine being revoked. An open notebook page reconnects when the relay is back.
+- A remote workload stops answering at once when its relay drops, and within 10 seconds of its
+  machine being revoked (20 if the database is slow to answer the check). An open notebook page
+  reconnects when the relay is back.
+- Still to build: a note in the workload's timeline when its machine's relay drops and when it's back
+  (today the owner sees only that it isn't ready on its machine), and a minimum interval between a
+  machine's relay reconnects.
 - A Kubernetes region (the Datacenter profile) has no agents. Its workloads will enter through its own
   Gateway (ADR-0007), and opening them is still refused.
 - The same streams can carry VM SSH later: a stream is a plain byte stream, not HTTP to the workload.

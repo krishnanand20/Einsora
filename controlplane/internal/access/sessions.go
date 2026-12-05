@@ -17,8 +17,9 @@ import (
 
 // Sessions end with their account (ADR-0030): a session remembers the account that opened it, and
 // is checked again at least every recheckEvery, on requests and by Watch. When that account is
-// disabled, or may no longer see the workload, or the session expires, the session ends and its
-// upgraded connections (a notebook's kernel WebSockets) are closed.
+// disabled, or may no longer see the workload, or the store places the workload on another machine
+// than the one it opened on (ADR-0035), or the session expires, the session ends and its upgraded
+// connections (a notebook's kernel WebSockets) are closed.
 
 // recheckEvery is how long a session's account is trusted before it's checked again.
 const recheckEvery = 10 * time.Second
@@ -27,12 +28,15 @@ type session struct {
 	workload uuid.UUID
 	machine  uuid.UUID // where it ran when opened; another machine's server is another server
 	tenant   uuid.UUID
-	user     uuid.UUID // the account that opened it; uuid.Nil without one (dev, OIDC): nothing to recheck
-	server   string    // the SHA-256 of the token of the server it opened: a new attempt has a new one
-	subject  string
-	expires  time.Time
-	checked  time.Time             // when its account was last found allowed; guarded by Server.mu
-	conns    map[net.Conn]struct{} // upgraded connections; guarded by Server.mu
+	// user is the account that opened it, or uuid.Nil without one (dev, OIDC): nothing to recheck, so
+	// a move to another machine doesn't end it either, but it reaches only the machine it opened on,
+	// and only while that machine's agent is told to run the workload.
+	user    uuid.UUID
+	server  string // the SHA-256 of the token of the server it opened: a new attempt has a new one
+	subject string
+	expires time.Time
+	checked time.Time             // when its account was last found allowed; guarded by Server.mu
+	conns   map[net.Conn]struct{} // upgraded connections; guarded by Server.mu
 }
 
 // session finds r's session for workload id, and its key.
@@ -74,12 +78,16 @@ func (s *Server) end(key, why string) {
 }
 
 // check is what a session's account check depends on: many sessions can share one.
-type check struct{ user, tenant, workload uuid.UUID }
+type check struct{ user, tenant, workload, machine uuid.UUID }
 
-func (sess *session) check() check { return check{sess.user, sess.tenant, sess.workload} }
+func (sess *session) check() check { return check{sess.user, sess.tenant, sess.workload, sess.machine} }
 
-// allowedAll sets, for each check, whether its account may still see its workload, in one
-// transaction. On an error, no answer is usable.
+// endedWhy is why a check ends a session.
+const endedWhy = "its account was disabled or may no longer see this workload, or it moved to another machine"
+
+// allowedAll sets, for each check, whether its account may still see its workload, and the store
+// still places the workload on the machine the session opened on, in one transaction. On an error,
+// no answer is usable.
 func (s *Server) allowedAll(ctx context.Context, checks map[check]bool) error {
 	return s.store.InTx(ctx, func(q store.Queries) error {
 		users := map[uuid.UUID]*domain.User{} // nil: no such account
@@ -107,7 +115,7 @@ func (s *Server) allowedAll(ctx context.Context, checks map[check]bool) error {
 			case err != nil:
 				return err
 			default:
-				checks[c] = u.MaySee(w)
+				checks[c] = u.MaySee(w) && w.MachineID == c.machine
 			}
 		}
 		return nil
@@ -123,7 +131,7 @@ func (s *Server) warnUnchecked(ctx context.Context, sess *session, err error) {
 }
 
 // stillAllowed checks sess's account if it's due, and ends the session if the account may no longer
-// see its workload. The request that finds it due claims the check, so concurrent ones don't repeat
+// see its workload, or the workload moved to another machine. The request that finds it due claims the check, so concurrent ones don't repeat
 // it. A store error lets this request through, and gives the check back to the next one.
 func (s *Server) stillAllowed(ctx context.Context, key string, sess *session) bool {
 	now := s.now().UTC()
@@ -146,14 +154,14 @@ func (s *Server) stillAllowed(ctx context.Context, key string, sess *session) bo
 		return true
 	}
 	if !checks[sess.check()] {
-		s.end(key, "its account was disabled, or may no longer see this workload")
+		s.end(key, endedWhy)
 		return false
 	}
 	return true
 }
 
 // Recheck checks every session at once: it ends expired ones, and those whose account may no longer
-// see their workload, closing their connections. Sessions that share an account and a workload are
+// see their workload or whose workload moved to another machine, closing their connections. Sessions that share an account and a workload are
 // checked once, all in one transaction.
 func (s *Server) Recheck(ctx context.Context) {
 	now := s.now().UTC()
@@ -187,7 +195,7 @@ func (s *Server) Recheck(ctx context.Context) {
 			continue
 		}
 		if !checks[sess.check()] {
-			s.end(key, "its account was disabled, or may no longer see this workload")
+			s.end(key, endedWhy)
 			continue
 		}
 		s.mu.Lock()

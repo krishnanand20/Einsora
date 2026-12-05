@@ -128,6 +128,36 @@ func TestRecheckEndsEverySessionOfTheAccount(t *testing.T) {
 	}
 }
 
+// A session is for the machine its workload ran on when it opened (ADR-0035): once the store places
+// the workload on another machine, the session ends at its next check, even if the server there
+// takes the same token. A session opened after the move is for the new machine, and stays open.
+func TestSessionsEndWhenTheWorkloadMovesMachine(t *testing.T) {
+	ctx := context.Background()
+	f := newSessionFixture(t)
+	before := f.open(t, f.ta.ID)
+	if code := f.get(before); code != http.StatusOK {
+		t.Fatalf("an open session: %d", code)
+	}
+	other := domain.Machine{ID: uuid.New(), TenantID: f.tenant, Name: "elsewhere", Region: domain.RegionLocal, OS: "darwin",
+		Arch: "arm64", CPUs: 8, MemoryMiB: 16384, Sharing: domain.SharingPrivate, CreatedAt: testutil.T0}
+	f.change(t, func(q store.Queries) error {
+		if err := q.CreateMachine(ctx, other); err != nil {
+			return err
+		}
+		return q.SetPlacement(ctx, f.workload, "cpu-2c-8g", other.ID, domain.DriverSim)
+	})
+	f.clock.Advance(11 * time.Second)
+	rec := f.do("GET", f.host(f.workload), "/lab", before, nil)
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "access to this workload has ended") {
+		t.Errorf("a session from before the move, after its check: %d %s; want ended", rec.Code, rec.Body)
+	}
+	after := f.open(t, f.ta.ID)
+	f.srv.Recheck(ctx)
+	if code := f.get(after); code != http.StatusOK {
+		t.Errorf("a session opened on the new machine, after Recheck: %d; want still open", code)
+	}
+}
+
 // Recheck closes a kernel's WebSocket when its session's account is disabled.
 func TestRecheckClosesOpenConnections(t *testing.T) {
 	f := newSessionFixture(t)
