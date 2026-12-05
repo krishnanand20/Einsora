@@ -124,9 +124,10 @@ what the API returned):
   quotas set <class> [-team n] [-per-person n|none] [-member email-or-id -max n|none]
                         change them: the team's (the instance's owner), the cap per person, or one
                         account's own (the team's admins)
-  usage [-from YYYY-MM-DD] [-to YYYY-MM-DD] [-teams] [-json]
+  usage [-from YYYY-MM-DD] [-to YYYY-MM-DD] [-teams | -requests] [-json]
                         hours of what ran: yours, or everyone's in your team for its admins (-teams:
-                        every team's, for the owner). This month so far by default; never money
+                        every team's, for the owner; -requests: model requests and tokens per
+                        endpoint and key). This month so far by default; never money
   activity [-limit n] [-before id] [-member email-or-id] [-json]
                         what people did in your team, newest first, refused actions too, each with
                         its request ID (a member sees their own)
@@ -433,7 +434,9 @@ func runAccessProxy(cfg config.Config, log *slog.Logger, st store.Store, hub *ag
 		case <-ctx.Done():
 			shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			return srv.Shutdown(shutdown)
+			err := srv.Shutdown(shutdown)
+			proxy.WaitForCounts() // the requests already answered are counted before exiting (ADR-0033)
+			return err
 		}
 	}
 }

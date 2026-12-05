@@ -69,6 +69,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /v1/quotas", s.authed(s.listQuotas))
 	mux.Handle("PATCH /v1/quotas/{class}", s.authed(s.changeQuota))
 	mux.Handle("GET /v1/usage", s.authed(s.usage))
+	mux.Handle("GET /v1/usage/requests", s.authed(s.inferenceUsage))
 	mux.Handle("GET /v1/activity", s.authed(s.listActivity))
 	mux.Handle("GET /v1/activity/export", s.authed(s.exportActivity))
 	if s.local != nil {

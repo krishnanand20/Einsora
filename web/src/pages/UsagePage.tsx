@@ -27,6 +27,10 @@ export function UsagePage() {
     queryFn: () => api.teamsUsage(p.from, p.to),
     enabled: owner,
   });
+  const requests = useQuery({
+    queryKey: ["usage-requests", p.from, p.to],
+    queryFn: () => api.inferenceUsage(p.from, p.to),
+  });
   const team = seesTeam(me.data?.role);
   const rows = usage.data?.items ?? [];
   const sum = totals(rows);
@@ -133,6 +137,56 @@ export function UsagePage() {
                   <strong>{hours(sum.gpu_seconds)}</strong>
                 </td>
               </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <h2>Model requests</h2>
+      <p className="muted">
+        Requests to {team ? "your team's" : "your"} model endpoints in the same period, by key or API token. Tokens are
+        as the model server reported them; a stream reports them only when the client asks (
+        <code>stream_options.include_usage</code>), and is otherwise counted as unreported, never guessed.
+      </p>
+      {requests.isError && <p className="error">{requests.error.message}</p>}
+      {requests.isSuccess && requests.data.items.length === 0 ? (
+        <p className="muted">No model requests in this period.</p>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Endpoint</th>
+                <th>Credential</th>
+                {team && <th>Account</th>}
+                <th>Requests</th>
+                <th>Errors</th>
+                <th>Prompt tokens</th>
+                <th>Completion tokens</th>
+                <th>Unreported</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(requests.data?.items ?? []).map((r) => (
+                <tr key={`${r.workload_id}/${r.via}/${r.key_id ?? r.account}`}>
+                  <td>{r.workload}</td>
+                  <td>
+                    {r.via === "endpoint_key" ? (
+                      <>
+                        key {r.key_name} <code>{r.key_prefix}…</code>
+                      </>
+                    ) : (
+                      "API token"
+                    )}
+                  </td>
+                  {team && <td>{r.account}</td>}
+                  <td>{r.requests}</td>
+                  <td>{r.errors}</td>
+                  <td>{r.prompt_tokens}</td>
+                  <td>{r.completion_tokens}</td>
+                  <td>{r.unreported}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>

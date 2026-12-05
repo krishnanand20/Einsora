@@ -8,6 +8,7 @@ import type {
   CreatedAgentEnrollment,
   CreatedEndpointKey,
   EndpointKey,
+  InferenceRow,
   CreatedApiToken,
   CreatedInvite,
   CreateAgentEnrollmentInput,
@@ -171,6 +172,9 @@ export const api = {
   activity: (before?: number) =>
     request<ActivityPage>("GET", before ? `/v1/activity?${new URLSearchParams({ before: String(before) })}` : "/v1/activity"),
   exportActivity,
+  /** Model requests and tokens per endpoint and credential (ADR-0033). */
+  inferenceUsage: (from: string, to: string) =>
+    request<UsageReport<InferenceRow>>("GET", `/v1/usage/requests?${new URLSearchParams({ from, to })}`),
   teamsUsage: (from: string, to: string) =>
     request<UsageReport<TeamUsage>>("GET", `/v1/usage/teams?${new URLSearchParams({ from, to })}`),
   listWorkloads: (includeDeleted = false) =>

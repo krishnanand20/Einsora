@@ -395,3 +395,24 @@ export interface EndpointKey {
 export interface CreatedEndpointKey extends EndpointKey {
   key: string;
 }
+
+// Model requests (ADR-0033). Mirrors controlplane/internal/api/inference.go.
+
+export interface InferenceRow {
+  workload_id: string;
+  workload: string;
+  via: "endpoint_key" | "token";
+  key_id?: string;
+  key_name?: string;
+  key_prefix?: string;
+  /** Whom the requests acted for. */
+  account: string;
+  requests: number;
+  /** Answered 4xx or 5xx (such as busy), or not answered. */
+  errors: number;
+  /** Tokens as the model server reported them. */
+  prompt_tokens: number;
+  completion_tokens: number;
+  /** Succeeded without reporting tokens: a stream that didn't ask for usage. */
+  unreported: number;
+}

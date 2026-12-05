@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -205,5 +206,56 @@ func TestEndpointKeysOpenOnlyTheirEndpoint(t *testing.T) {
 	}
 	if rec := f.do("GET", f.host(f.workload), "/v1/models", nil, bearer); rec.Code != http.StatusUnauthorized {
 		t.Errorf("a revoked key: %d; want 401", rec.Code)
+	}
+}
+
+// The gateway counts each model request per endpoint and credential (ADR-0033): tokens as the model
+// server reported them, errors, and successful requests that reported none.
+func TestEndpointRequestsAreCounted(t *testing.T) {
+	f, svc := endpointFixture(t)
+	ctx := context.Background()
+	token, admin, _ := apiToken(t, f, "internal")
+	p := domain.Principal{Subject: "admin", Email: "admin@example.test", TenantSlug: "internal", UserID: admin, Role: domain.RoleAdmin}
+	made, err := svc.CreateEndpointKey(ctx, p, f.workload, "app", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func(bearer, reply string) int {
+		t.Helper()
+		req := httptest.NewRequest("POST", "http://"+f.host(f.workload)+"/v1/chat/completions", strings.NewReader(`{"messages":[]}`))
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		req.Header.Set("X-Test-Reply", reply)
+		rec := httptest.NewRecorder()
+		f.proxy.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for _, reply := range []string{"json", "stream", "stream-without-usage", "busy"} {
+		ask(made.Token, reply)
+	}
+	if code := ask(token, "json"); code != http.StatusOK {
+		t.Fatalf("with an API token: %d", code)
+	}
+	f.proxy.(*access.Server).WaitForCounts() // counts are written in the background
+	var got []domain.InferenceUsage
+	err = f.st.InTx(ctx, func(q store.Queries) error {
+		var err error
+		got, err = q.InferenceUsage(ctx, f.tenant, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+		return err
+	})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("InferenceUsage = %+v, %v; want a row for the key and one for the token", got, err)
+	}
+	for _, u := range got {
+		switch u.Via {
+		case domain.AuthEndpointKey:
+			if u.CredentialID != made.Key.ID || u.UserID != admin || u.Requests != 4 || u.Errors != 1 || u.Unreported != 1 ||
+				u.PromptTokens != 12+7 || u.CompletionTokens != 5+3 {
+				t.Errorf("the key's count = %+v", u)
+			}
+		case domain.AuthToken:
+			if u.CredentialID != admin || u.Requests != 1 || u.PromptTokens != 12 || u.CompletionTokens != 5 {
+				t.Errorf("the token's count = %+v", u)
+			}
+		}
 	}
 }

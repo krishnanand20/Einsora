@@ -165,7 +165,7 @@ func (s *Service) PrincipalForEndpointKey(ctx context.Context, token string, wor
 			}
 		}
 		p = domain.Principal{Subject: u.Email, Email: u.Email, TenantSlug: t.Slug, UserID: u.ID, Role: u.Role,
-			Via: domain.AuthEndpointKey, Credential: fmt.Sprintf("endpoint key %q (%s…)", k.Name, k.Prefix)}
+			Via: domain.AuthEndpointKey, Credential: fmt.Sprintf("endpoint key %q (%s…)", k.Name, k.Prefix), KeyID: k.ID}
 		return nil
 	})
 	return p, err

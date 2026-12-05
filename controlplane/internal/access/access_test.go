@@ -71,6 +71,25 @@ func newFixture(t *testing.T) fixture {
 			_, _ = io.Copy(conn, rw)
 			return
 		}
+		if r.URL.Path == "/v1/chat/completions" { // a model server's answers, for counting (ADR-0033)
+			switch r.Header.Get("X-Test-Reply") {
+			case "stream", "stream-without-usage":
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n")
+				if r.Header.Get("X-Test-Reply") == "stream" {
+					_, _ = io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}\n\n")
+				}
+				_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			case "busy":
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"error":{"message":"busy"}}`)
+			default:
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"Hi"}}],"usage":{"prompt_tokens":12,"completion_tokens":5}}`)
+			}
+			return
+		}
 		http.SetCookie(w, &http.Cookie{Name: "einsora_access", Value: "planted"})
 		w.Header().Add("Set-Cookie", "einsora_access =planted-with-a-space; Path=/") // a browser trims the name
 		w.Header().Add("Set-Cookie", "everywhere=1; Domain=localhost; Path=/")       // for every workload's host

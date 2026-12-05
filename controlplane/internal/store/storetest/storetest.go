@@ -34,6 +34,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("PersonQuotasAndUsageTotals", func(t *testing.T) { testPersonQuotas(t, newStore(t)) })
 	t.Run("ActivityLog", func(t *testing.T) { testActivity(t, newStore(t)) })
 	t.Run("EndpointKeys", func(t *testing.T) { testEndpointKeys(t, newStore(t)) })
+	t.Run("InferenceUsage", func(t *testing.T) { testInferenceUsage(t, newStore(t)) })
 }
 
 // A ticket opens its workload once, before it expires; a ticket for another tenant's workload is
@@ -151,6 +152,9 @@ var (
 		"endpoint_keys": {
 			"created_at", "created_by", "expires_at", "id", "last_used_at", "name", "prefix", "revoked_at", "tenant_id", "token_hash", "workload_id",
 		},
+		"inference_usage": {
+			"completion_tokens", "credential_id", "errors", "period_start", "prompt_tokens", "requests", "tenant_id", "unreported", "user_id", "via", "workload_id",
+		},
 		"activity": {
 			"action", "actor", "at", "credential", "detail", "error_code", "id", "request_id", "status", "target", "tenant_id", "user_id",
 		},
@@ -186,7 +190,7 @@ var (
 		"usage_records_tenant_idx", "workload_events_at_idx", "workload_events_workload_idx",
 		"workload_output_at_idx", "workload_output_workload_idx",
 		"workloads_active_state_idx", "workloads_machine_idx", "workloads_region_state_idx", "workloads_tenant_idx",
-		"workloads_user_idx", "invites_tenant_idx", "account_quotas_tenant_idx", "activity_tenant_idx", "endpoint_keys_workload_idx",
+		"workloads_user_idx", "invites_tenant_idx", "account_quotas_tenant_idx", "activity_tenant_idx", "endpoint_keys_workload_idx", "inference_usage_tenant_idx",
 	}
 )
 

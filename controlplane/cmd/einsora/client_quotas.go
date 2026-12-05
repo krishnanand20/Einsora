@@ -17,7 +17,7 @@ import (
 
 const (
 	quotasUsage = "einsora quotas [-json] | einsora quotas set <class> [-team n] [-per-person n|none] [-member email-or-id -max n|none]"
-	usageUsage  = "einsora usage [-from YYYY-MM-DD] [-to YYYY-MM-DD] [-teams] [-json]"
+	usageUsage  = "einsora usage [-from YYYY-MM-DD] [-to YYYY-MM-DD] [-teams | -requests] [-json]"
 )
 
 // limitFlag is a limit given on the command line: a number, or "none".
@@ -148,6 +148,7 @@ func runUsage(ctx context.Context, c *client.Client, args []string, term cli) er
 	from := fs.String("from", "", "first day (YYYY-MM-DD, UTC); default: the 1st of this month")
 	to := fs.String("to", "", "last day, included (YYYY-MM-DD, UTC); default: today")
 	teams := fs.Bool("teams", false, "every team's totals (the instance's owner only)")
+	requests := fs.Bool("requests", false, "model requests and tokens per endpoint and key, instead of hours")
 	asJSON := fs.Bool("json", false, "print what the API returned")
 	if _, err := parseArgs(fs, args, 0, usageUsage); err != nil {
 		return err
@@ -156,7 +157,35 @@ func runUsage(ctx context.Context, c *client.Client, args []string, term cli) er
 		_, _ = fmt.Fprintf(term.errOut, "Hours of what ran, %s to %s, UTC (an hour counts once it has ended):\n",
 			from.Format(time.DateOnly), to.Add(-24*time.Hour).Format(time.DateOnly))
 	}
+	if *teams && *requests {
+		return errors.New("-teams and -requests can't both be given\nusage: " + usageUsage)
+	}
 	tw := tabwriter.NewWriter(term.out, 0, 0, 2, ' ', 0)
+	if *requests {
+		r, err := c.InferenceUsage(ctx, *from, *to)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return printJSON(term.out, r.JSON)
+		}
+		_, _ = fmt.Fprintf(term.errOut, "Model requests, %s to %s, UTC (tokens as the model server reported them):\n",
+			r.From.Format(time.DateOnly), r.To.Add(-24*time.Hour).Format(time.DateOnly))
+		_, _ = fmt.Fprintln(tw, "ENDPOINT\tCREDENTIAL\tACCOUNT\tREQUESTS\tERRORS\tPROMPT TOKENS\tCOMPLETION TOKENS\tUNREPORTED")
+		var sum client.InferenceRow
+		for _, u := range r.Items {
+			credential := "API token"
+			if u.Via == "endpoint_key" {
+				credential = fmt.Sprintf("key %q (%s…)", u.KeyName, u.KeyPrefix)
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\n", printable(u.Workload), printable(credential), printable(u.Account),
+				u.Requests, u.Errors, u.PromptTokens, u.CompletionTokens, u.Unreported)
+			sum.Requests, sum.Errors, sum.Unreported = sum.Requests+u.Requests, sum.Errors+u.Errors, sum.Unreported+u.Unreported
+			sum.PromptTokens, sum.CompletionTokens = sum.PromptTokens+u.PromptTokens, sum.CompletionTokens+u.CompletionTokens
+		}
+		_, _ = fmt.Fprintf(tw, "TOTAL\t\t\t%d\t%d\t%d\t%d\t%d\n", sum.Requests, sum.Errors, sum.PromptTokens, sum.CompletionTokens, sum.Unreported)
+		return tw.Flush()
+	}
 	var total, totalGPU int64
 	if *teams {
 		r, err := c.TeamsUsage(ctx, *from, *to)

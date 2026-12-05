@@ -52,6 +52,7 @@ type Server struct {
 
 	mu       sync.Mutex
 	sessions map[string]*session // by the SHA-256 of the cookie's value
+	counting sync.WaitGroup      // model requests being counted (meter.go)
 }
 
 func New(st store.Store, targets Targets, log *slog.Logger, now func() time.Time) *Server {

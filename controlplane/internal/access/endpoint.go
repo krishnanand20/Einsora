@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httputil"
 	"strconv"
@@ -116,12 +117,21 @@ func (s *Server) endpoint(w http.ResponseWriter, r *http.Request, id uuid.UUID) 
 		resp.Header.Set("X-Einsora-Compute-Class", workload.PlacedClass)
 		resp.Header.Set("X-Einsora-Fallback", strconv.FormatBool(workload.PlacedClass != workload.GPUClass))
 		resp.Header.Del("Set-Cookie")
+		// Counted once the response ends, with the tokens it reported (ADR-0033).
+		status := resp.StatusCode
+		meter(resp, func(usage *tokenUsage, how ending) { s.recordInference(p, workload, status, usage, how, requestID) })
 		return nil
 	}
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		s.log.Warn("couldn't reach an endpoint", "request_id", requestID, "tenant", p.TenantSlug, "subject", p.Subject,
 			"workload", id, "err", redact.Secrets(err.Error()))
 		endpointError(w, http.StatusBadGateway, "unavailable", "endpoint isn't answering", requestID)
+		if errors.Is(err, context.Canceled) {
+			// The client went away before an answer: not the model server's error, and not unreported
+			// work; its request ID is in the operator's log.
+			return
+		}
+		s.recordInference(p, workload, http.StatusBadGateway, nil, endedBroken, requestID)
 	}
 	s.log.Info("endpoint request", "request_id", requestID, "tenant", p.TenantSlug, "subject", p.Actor(), "workload", id)
 	proxy.ServeHTTP(w, r)

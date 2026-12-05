@@ -178,3 +178,23 @@ func decodeKeeping(resp *http.Response, dst any, raw *json.RawMessage) error {
 	*raw = b
 	return nil
 }
+
+// InferenceRow is one endpoint's model requests by one credential (ADR-0033).
+type InferenceRow struct {
+	WorkloadID       string `json:"workload_id"`
+	Workload         string `json:"workload"`
+	Via              string `json:"via"` // endpoint_key or token
+	KeyName          string `json:"key_name"`
+	KeyPrefix        string `json:"key_prefix"`
+	Account          string `json:"account"`
+	Requests         int64  `json:"requests"`
+	Errors           int64  `json:"errors"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens int64  `json:"completion_tokens"`
+	Unreported       int64  `json:"unreported"`
+}
+
+// InferenceUsage is the model requests to the caller's endpoints (the team's, for its admins).
+func (c *Client) InferenceUsage(ctx context.Context, from, to string) (UsageReport[InferenceRow], error) {
+	return usageReport[InferenceRow](ctx, c, usagePath("/v1/usage/requests", from, to))
+}

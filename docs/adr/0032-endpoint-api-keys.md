@@ -1,7 +1,8 @@
 # 0032. Endpoint API keys
 
 - **Status:** Proposed (roadmap Phase 2, "built-in inference gateway": endpoint API keys built;
-  request and token counts, rate limits, and request failover next)
+  request and token counts built in [ADR-0033](0033-request-and-token-counts.md); rate limits and
+  request failover next)
 - **Date:** 2026-12-05
 - **Deciders:** Krishnanand
 - **Builds on:** ADR-0010 (the inference gateway), ADR-0017 (the access proxy and endpoints), ADR-0029
@@ -46,8 +47,8 @@ the access proxy, only for the endpoint it was made for, and only on that endpoi
 - A key belongs to an endpoint's workload, so it survives stopping and starting the endpoint, and
   stops working when the endpoint is deleted (the proxy serves only running endpoints, and a deleted
   workload's ID is never reused).
-- Still to build for the gateway: request and token counts per key, rate limits, and failover to
-  another replica or CPU (ADR-0010). Endpoints are still reachable only on the control plane's machine
+- Still to build for the gateway: rate limits, and failover to another replica or CPU (ADR-0010).
+  Request and token counts per key are [ADR-0033](0033-request-and-token-counts.md). Endpoints are still reachable only on the control plane's machine
   until the relay (Phase 2).
 
 ## Alternatives considered

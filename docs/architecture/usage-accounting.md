@@ -29,7 +29,7 @@ flowchart LR
   T[service.Transition] -->|append| E[(workload_events<br/>append-only)]
   E --> M[einsora metering<br/>every 5 min]
   M -->|insert if absent| U[(usage_records<br/>workload × UTC hour<br/>placed class · region · machine)]
-  G[inference gateway<br/>per request · planned] -->|token counts| TU[(token usage)]
+  G[inference gateway<br/>per request] -->|requests, tokens| TU[(inference_usage<br/>endpoint × credential × UTC hour)]
   U --> R[quotas · fair share · reports]
   TU --> R
 ```
@@ -66,6 +66,20 @@ that ran, and the region: workloads, hours, and GPU-hours (`UsageTotals`). A mem
 team; the instance's owner also sees every team's totals (`einsora usage -teams`, `GET
 /v1/usage/teams`). The current hour isn't in a report until it has ended and been recorded (a few
 minutes later). Reports never show money.
+
+## Model requests
+
+Hours say how long an endpoint held its GPU; requests say how it was used. The inference gateway
+counts every model request it forwards, per endpoint, credential (endpoint key or API token), and
+UTC hour ([ADR-0033](../adr/0033-request-and-token-counts.md)): requests, errors (4xx and 5xx,
+including busy), and prompt and completion tokens **as the model server reported them**. A stream
+reports tokens only when the client asks (`stream_options.include_usage`); a successful request that
+reported none (or whose response was compressed, over 256 KiB, or closed early) is counted as
+*unreported*, never estimated. Requests the gateway refuses before forwarding them (an invalid key,
+an endpoint that isn't running) aren't in these counts: they're in the operator's log, with their
+request IDs. Unlike hours, request counts include the current hour. Reports: `einsora usage -requests`, the
+dashboard's **Usage**, `GET /v1/usage/requests`; a member sees their own endpoints', admins the team's.
+Quotas still come from allocation (rule 5).
 
 ## Known gaps
 

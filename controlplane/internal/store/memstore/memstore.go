@@ -53,6 +53,7 @@ type data struct {
 	workloads      map[uuid.UUID]domain.Workload
 	events         []domain.Event
 	activity       []domain.Activity // append-only, in ID order
+	inference      map[inferenceKey]domain.InferenceUsage
 	nextActivityID int64
 	usage          map[usageKey]domain.UsageRecord
 	nextEventID    int64
@@ -79,6 +80,7 @@ func New() *Store {
 		accountQuota: map[accountQuotaKey]domain.AccountQuota{},
 		workloads:    map[uuid.UUID]domain.Workload{},
 		usage:        map[usageKey]domain.UsageRecord{},
+		inference:    map[inferenceKey]domain.InferenceUsage{},
 
 		outputState: map[outputKey]domain.OutputState{},
 		outputSeq:   map[uuid.UUID]int64{},
@@ -123,6 +125,7 @@ func (d *data) clone() data {
 	}
 	c.events = slices.Clone(d.events)
 	c.activity = slices.Clone(d.activity)
+	c.inference = maps.Clone(d.inference)
 	c.usage = maps.Clone(d.usage)
 	c.output = slices.Clone(d.output)
 	c.outputState = maps.Clone(d.outputState)

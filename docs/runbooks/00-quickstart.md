@@ -303,7 +303,8 @@ Use the exact model ID returned by `/models`. `stream: true` enables SSE; `strea
 `temperature`, and `top_p`. The endpoint serves text requests for this single model; tools, images,
 alternate models, and adapters are refused. It serializes generation and returns 503 while busy.
 The API accepts up to 1 MiB per request, 8192 prompt-plus-output tokens, and 4096 output tokens.
-To measure it, run `einsora-ml bench` with the same URL and key, one request at a time
+`einsora usage -requests` (or **Model requests** on the Usage page) shows how many requests each key
+made, and the tokens the model reported. To measure it, run `einsora-ml bench` with the same URL and key, one request at a time
 ([Benchmark an endpoint](../../ml/README.md#benchmark-an-endpoint)).
 
 For private model downloads, start `einsora` with `HF_TOKEN` or the standard explicit AWS credential

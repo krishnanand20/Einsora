@@ -197,6 +197,8 @@ type Principal struct {
 	// the owner can tell which actions the leaked credential took.
 	Via        AuthMethod
 	Credential string
+	// KeyID is the endpoint key the caller used (ADR-0032), when Via is AuthEndpointKey.
+	KeyID uuid.UUID
 }
 
 // SeesTeam reports whether p sees and acts on every workload in its team (ADR-0029). Only a member
@@ -227,4 +229,23 @@ func (p Principal) Actor() string {
 		return p.Subject
 	}
 	return p.Subject + " (" + p.Credential + ")"
+}
+
+// InferenceUsage is model requests through the inference gateway (ADR-0033), for one endpoint and one
+// credential, summed over a UTC hour (or, in a report, over a period).
+type InferenceUsage struct {
+	TenantID    uuid.UUID
+	WorkloadID  uuid.UUID
+	PeriodStart time.Time  // the UTC hour; zero in a report's sums
+	Via         AuthMethod // AuthEndpointKey or AuthToken
+	// CredentialID is the endpoint key's ID, or, for an API token, its account.
+	CredentialID uuid.UUID
+	UserID       uuid.UUID // the account it acted for
+	Requests     int64
+	Errors       int64 // answered 4xx or 5xx, or not answered
+	// The tokens the model server reported; Unreported counts successful requests whose response
+	// didn't report them (a stream that didn't ask for usage).
+	PromptTokens     int64
+	CompletionTokens int64
+	Unreported       int64
 }

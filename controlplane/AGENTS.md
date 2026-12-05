@@ -26,13 +26,15 @@ internal/store/         Store/Queries interfaces
 internal/service/       business operations, tenant-scoped; Transition() is the single path for state changes
                         teams.go: teams, roles, invites, members, and who sees which workload (ADR-0029)
                         quotas.go, usage.go: GPU limits per team, person, and account, and usage reports (ADR-0030)
-                        activity.go: the activity log (ADR-0031); endpoint_keys.go: endpoint keys (ADR-0032)
+                        activity.go: the activity log (ADR-0031); endpoint_keys.go: endpoint keys (ADR-0032);
+                        inference.go: model requests and tokens (ADR-0033)
 internal/api/           HTTP handlers (stdlib net/http); thin, and calls the service only. teams.go: X-Einsora-Team,
                         teams, members, invites; quotas.go: GPU limits and usage reports; activity.go: what authed records;
-                        endpoint_keys.go: endpoint keys
+                        endpoint_keys.go: endpoint keys; inference.go: model requests
 internal/webui/         the dashboard built into the binary (make web-embed copies web/dist), with its security headers
 internal/access/        the access proxy (ADR-0017): opens a running workload at w-<id>.localhost with a one-time ticket;
-                        sessions.go: sessions end with their account, closing kernel connections (ADR-0030)
+                        sessions.go: sessions end with their account, closing kernel connections (ADR-0030);
+                        meter.go: counts each model request and the tokens it reported (ADR-0033)
 internal/auth/          authenticators: Local (API tokens and session cookies, with the CSRF check), OIDC (JWT), and Dev (header)
 internal/agentidentity/ machine certificate identities, regional CA/CSR issuance and pinned enrollment (no runtime or store)
 internal/credential/    argon2id password hashing, and random tokens stored only as SHA-256 hashes

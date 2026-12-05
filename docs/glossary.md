@@ -26,7 +26,7 @@
 | **GPU class** | A catalog entry for what a workload runs on (`l40s-48gb`, `apple-silicon-32gb`, `cpu-4c-16g`), with its accelerator kind and the regions offering it. CPU classes are classes too. |
 | **GPU Operator** | NVIDIA operator that installs the driver, toolkit, device plugins, vfio-manager, MIG manager, and DCGM (Datacenter) |
 | **Host** | The owner of a machine that runs workloads. Can see guest data on their own machine. |
-| **Inference gateway** | A proxy in front of endpoints: API keys, token counts, rate limits, and request failover (ADR-0010) |
+| **Inference gateway** | The proxy in front of endpoints: endpoint keys (ADR-0032) and request and token counts (ADR-0033) are built into the access proxy; rate limits and request failover are next (ADR-0010) |
 | **Intent** | What a user asked for, recorded in the store. The controller makes the runtime match it. |
 | **Inventory** | What a machine's agent reports: OS, CPUs, memory, GPUs, the drivers it has, and what Einsora may use (the rest stays the owner's). It never decides the machine's owner, region, or sharing. |
 | **Invite** | A one-time link (`/invite#<token>`) that makes an account in a team, for one email address and role, within 7 days. Admins make them; Einsora sends no email (ADR-0029). |

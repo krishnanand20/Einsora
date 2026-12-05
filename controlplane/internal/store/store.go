@@ -196,6 +196,12 @@ type Queries interface {
 	RevokeEndpointKey(ctx context.Context, tenantID, workloadID, id uuid.UUID, at time.Time) error
 	TouchEndpointKey(ctx context.Context, id uuid.UUID, at time.Time) error
 
+	// Inference usage (ADR-0033). AddInferenceUsage adds u's counts to its row (endpoint, hour, and
+	// credential), creating it. InferenceUsage sums the tenant's rows with period_start in [from, to)
+	// per endpoint and credential.
+	AddInferenceUsage(ctx context.Context, u domain.InferenceUsage) error
+	InferenceUsage(ctx context.Context, tenantID uuid.UUID, from, to time.Time) ([]domain.InferenceUsage, error)
+
 	// Activity (ADR-0031): tenant-scoped and append-only. ListActivity returns newest first.
 	AppendActivity(ctx context.Context, a domain.Activity) error
 	ListActivity(ctx context.Context, tenantID uuid.UUID, f domain.ActivityFilter) ([]domain.Activity, error)
