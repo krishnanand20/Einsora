@@ -152,6 +152,10 @@ type ActivityFilter struct {
 // EndpointKeyPrefix starts every endpoint key, so a key is told apart from an API token at a glance.
 const EndpointKeyPrefix = "tek_"
 
+// MaxKeyRequestsPerMinute is the highest rate limit a key may have (ADR-0034): more than any one
+// endpoint answers, so a bigger number would mean no limit.
+const MaxKeyRequestsPerMinute = 100_000
+
 // EndpointKey lets a client call one model endpoint's API, and nothing else in Einsora (ADR-0032). It
 // acts for the account that made it, while that account is active and may see the endpoint. Only its
 // hash is stored; the key is shown once, when it's made.
@@ -167,6 +171,9 @@ type EndpointKey struct {
 	ExpiresAt  time.Time // zero for a key that doesn't expire
 	LastUsedAt time.Time // zero until first used
 	RevokedAt  time.Time // zero while it's valid
+	// RequestsPerMinute is the most requests a minute the gateway forwards with the key, in bursts of
+	// up to that many (ADR-0034); 0 for no limit.
+	RequestsPerMinute int
 }
 
 // Usable reports whether the key may still be used at time now.

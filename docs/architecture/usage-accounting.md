@@ -77,7 +77,8 @@ reports tokens only when the client asks (`stream_options.include_usage`); a suc
 reported none (or whose response was compressed, over 256 KiB, or closed early) is counted as
 *unreported*, never estimated. Requests the gateway refuses before forwarding them (an invalid key,
 an endpoint that isn't running) aren't in these counts: they're in the operator's log, with their
-request IDs. Unlike hours, request counts include the current hour. Reports: `einsora usage -requests`, the
+request IDs. The one exception is a request over its key's rate limit
+([ADR-0034](../adr/0034-rate-limits-per-endpoint-key.md)), counted as *limited*, apart from requests. Unlike hours, request counts include the current hour. Reports: `einsora usage -requests`, the
 dashboard's **Usage**, `GET /v1/usage/requests`; a member sees their own endpoints', admins the team's.
 Quotas still come from allocation (rule 5).
 

@@ -45,6 +45,7 @@ var activityActions = map[string]string{
 	"DELETE /v1/members/{id}/quotas/{class}": "limit.remove",
 	"GET /v1/activity/export":                "activity.export",
 	"POST /v1/workloads/{id}/keys":           "endpoint_key.create",
+	"PATCH /v1/workloads/{id}/keys/{key}":    "endpoint_key.change",
 	"DELETE /v1/workloads/{id}/keys/{key}":   "endpoint_key.revoke",
 }
 

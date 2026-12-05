@@ -25,10 +25,15 @@ type CreatedEndpointKey struct {
 	Token string
 }
 
-// CreateEndpointKey makes a key for endpoint id, named name, that lasts ttl (0: until revoked). Anyone
-// who may see the endpoint may make one: its creator, and its team's admins.
-func (s *Service) CreateEndpointKey(ctx context.Context, p domain.Principal, id uuid.UUID, name string, ttl time.Duration) (CreatedEndpointKey, error) {
+// CreateEndpointKey makes a key for endpoint id, named name, that lasts ttl (0: until revoked), with a
+// rate limit of requestsPerMinute (0: none; ADR-0034). Anyone who may see the endpoint may make one:
+// its creator, and its team's admins.
+func (s *Service) CreateEndpointKey(ctx context.Context, p domain.Principal, id uuid.UUID, name string, ttl time.Duration,
+	requestsPerMinute int) (CreatedEndpointKey, error) {
 	if err := requireAccount(p); err != nil {
+		return CreatedEndpointKey{}, err
+	}
+	if err := checkKeyLimit(requestsPerMinute); err != nil {
 		return CreatedEndpointKey{}, err
 	}
 	if !domain.ValidTokenName(name) {
@@ -64,7 +69,7 @@ func (s *Service) CreateEndpointKey(ctx context.Context, p domain.Principal, id 
 			return domain.Errorf(domain.CodeConflict, "this endpoint has %d working keys, the most it can have: revoke one first", maxEndpointKeys)
 		}
 		out.Key = domain.EndpointKey{ID: uuid.Must(uuid.NewV7()), TenantID: t.ID, WorkloadID: w.ID, CreatedBy: p.UserID,
-			Name: name, Prefix: token[:len(domain.EndpointKeyPrefix)+4], TokenHash: hash, CreatedAt: now}
+			Name: name, Prefix: token[:len(domain.EndpointKeyPrefix)+4], TokenHash: hash, CreatedAt: now, RequestsPerMinute: requestsPerMinute}
 		if ttl > 0 {
 			out.Key.ExpiresAt = now.Add(ttl)
 		}
@@ -116,6 +121,26 @@ func (s *Service) RevokeEndpointKey(ctx context.Context, p domain.Principal, id,
 	return err
 }
 
+// SetEndpointKeyLimit sets the rate limit of key keyID of endpoint id to requestsPerMinute (0: none;
+// ADR-0034), for its next request. Anyone who may see the endpoint may change it, as they may revoke
+// the key; a revoked key's limit can't be changed.
+func (s *Service) SetEndpointKeyLimit(ctx context.Context, p domain.Principal, id, keyID uuid.UUID, requestsPerMinute int) error {
+	if err := checkKeyLimit(requestsPerMinute); err != nil {
+		return err
+	}
+	_, err := s.withWorkload(ctx, p, id, func(q store.Queries, t domain.Tenant, w *domain.Workload) error {
+		return q.SetEndpointKeyLimit(ctx, t.ID, w.ID, keyID, requestsPerMinute)
+	})
+	return err
+}
+
+func checkKeyLimit(requestsPerMinute int) error {
+	if requestsPerMinute < 0 || requestsPerMinute > domain.MaxKeyRequestsPerMinute {
+		return invalid("a key's rate limit is 0 (none) to %d requests a minute", domain.MaxKeyRequestsPerMinute)
+	}
+	return nil
+}
+
 // PrincipalForEndpointKey is who token acts as, to call endpoint workloadID: the account that made the
 // key, in the key's team. The key must be usable and for this endpoint, and its account active and
 // still allowed to see the endpoint; anything else is the same error as an unknown key, so a key
@@ -165,7 +190,8 @@ func (s *Service) PrincipalForEndpointKey(ctx context.Context, token string, wor
 			}
 		}
 		p = domain.Principal{Subject: u.Email, Email: u.Email, TenantSlug: t.Slug, UserID: u.ID, Role: u.Role,
-			Via: domain.AuthEndpointKey, Credential: fmt.Sprintf("endpoint key %q (%s…)", k.Name, k.Prefix), KeyID: k.ID}
+			Via: domain.AuthEndpointKey, Credential: fmt.Sprintf("endpoint key %q (%s…)", k.Name, k.Prefix), KeyID: k.ID,
+			KeyRequestsPerMinute: k.RequestsPerMinute}
 		return nil
 	})
 	return p, err

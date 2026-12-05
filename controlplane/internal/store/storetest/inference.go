@@ -11,8 +11,9 @@ import (
 	"github.com/krishnanand20/einsora/controlplane/internal/store"
 )
 
-// testInferenceUsage (ADR-0033): each request adds to its endpoint's row for its hour and credential;
-// a report sums a period per endpoint and credential, within the team.
+// testInferenceUsage (ADR-0033): each request adds to its endpoint's row for its hour and credential,
+// as does each one refused for a rate limit (ADR-0034); a report sums a period per endpoint and
+// credential, within the team.
 func testInferenceUsage(t *testing.T, st store.Store) {
 	ctx := context.Background()
 	a, b := tenant(t, st, "alpha"), tenant(t, st, "bravo")
@@ -39,6 +40,10 @@ func testInferenceUsage(t *testing.T, st store.Store) {
 	add(byKey(0, 1, 1, 0, 0, 0)) // the same hour: added to the row
 	add(byKey(1, 1, 0, 0, 0, 1)) // the next hour: its own row
 	add(byKey(5, 1, 0, 9, 9, 0)) // after the period
+	limited := byKey(1, 0, 0, 0, 0, 0)
+	limited.Limited = 4 // refused for the key's rate limit (ADR-0034)
+	add(limited)
+	add(limited)
 	add(domain.InferenceUsage{TenantID: a.ID, WorkloadID: w.ID, PeriodStart: t0, Via: domain.AuthToken, CredentialID: alice.ID,
 		UserID: alice.ID, Requests: 2, PromptTokens: 10, CompletionTokens: 5})
 	add(domain.InferenceUsage{TenantID: b.ID, WorkloadID: wb.ID, PeriodStart: t0, Via: domain.AuthToken, CredentialID: carol.ID,
@@ -60,11 +65,11 @@ func testInferenceUsage(t *testing.T, st store.Store) {
 			switch u.Via {
 			case domain.AuthEndpointKey:
 				if u.CredentialID != key || u.UserID != alice.ID || u.Requests != 3 || u.Errors != 1 || u.PromptTokens != 30 ||
-					u.CompletionTokens != 20 || u.Unreported != 1 || u.WorkloadID != w.ID {
+					u.CompletionTokens != 20 || u.Unreported != 1 || u.Limited != 8 || u.WorkloadID != w.ID {
 					t.Errorf("the key's sums = %+v", u)
 				}
 			case domain.AuthToken:
-				if u.CredentialID != alice.ID || u.Requests != 2 || u.PromptTokens != 10 || u.CompletionTokens != 5 {
+				if u.CredentialID != alice.ID || u.Requests != 2 || u.PromptTokens != 10 || u.CompletionTokens != 5 || u.Limited != 0 {
 					t.Errorf("the token's sums = %+v", u)
 				}
 			default:

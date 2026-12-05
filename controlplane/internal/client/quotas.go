@@ -192,6 +192,7 @@ type InferenceRow struct {
 	PromptTokens     int64  `json:"prompt_tokens"`
 	CompletionTokens int64  `json:"completion_tokens"`
 	Unreported       int64  `json:"unreported"`
+	Limited          int64  `json:"limited"` // refused for the key's rate limit (ADR-0034)
 }
 
 // InferenceUsage is the model requests to the caller's endpoints (the team's, for its admins).

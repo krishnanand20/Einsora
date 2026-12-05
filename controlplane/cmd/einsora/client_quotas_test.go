@@ -106,20 +106,21 @@ func TestCLIUsageRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := svc.CreateEndpointKey(ctx, p, w.ID, "my app", 0)
+	key, err := svc.CreateEndpointKey(ctx, p, w.ID, "my app", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	err = h.st.InTx(ctx, func(q store.Queries) error {
 		return q.AddInferenceUsage(ctx, domain.InferenceUsage{TenantID: w.TenantID, WorkloadID: w.ID, PeriodStart: time.Now().UTC().Truncate(time.Hour),
-			Via: domain.AuthEndpointKey, CredentialID: key.Key.ID, UserID: p.UserID, Requests: 5, Errors: 1, PromptTokens: 40, CompletionTokens: 25, Unreported: 1})
+			Via: domain.AuthEndpointKey, CredentialID: key.Key.ID, UserID: p.UserID, Requests: 5, Errors: 1, PromptTokens: 40, CompletionTokens: 25, Unreported: 1,
+			Limited: 3})
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := h.must("usage", "-requests", "-from", time.Now().UTC().Format(time.DateOnly))
 	if !strings.Contains(out, "llm") || !strings.Contains(out, `key "my app"`) || !strings.Contains(out, "owner@example.com") ||
-		!strings.Contains(out, "TOTAL") || !strings.Contains(out, "40") {
+		!strings.Contains(out, "TOTAL") || !strings.Contains(out, "40") || !strings.Contains(out, "LIMITED") {
 		t.Errorf("usage -requests:\n%s", out)
 	}
 	if _, err := h.run("", "usage", "-requests", "-teams"); err == nil {

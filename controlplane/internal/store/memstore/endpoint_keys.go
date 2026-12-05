@@ -24,6 +24,9 @@ func (q *queries) CreateEndpointKey(_ context.Context, k domain.EndpointKey) err
 	if k.Name == "" || len(k.Name) > 64 {
 		return domain.Errorf(domain.CodeInvalid, "a key's name is 1-64 characters")
 	}
+	if k.RequestsPerMinute < 0 {
+		return domain.Errorf(domain.CodeInvalid, "a key's rate limit can't be negative")
+	}
 	for _, other := range q.d.endpointKeys {
 		if other.ID == k.ID || other.TokenHash == k.TokenHash {
 			return domain.Errorf(domain.CodeConflict, "endpoint key already exists")
@@ -64,6 +67,19 @@ func (q *queries) RevokeEndpointKey(_ context.Context, tenantID, workloadID, id 
 		k.RevokedAt = at
 		q.d.endpointKeys[id] = k
 	}
+	return nil
+}
+
+func (q *queries) SetEndpointKeyLimit(_ context.Context, tenantID, workloadID, id uuid.UUID, requestsPerMinute int) error {
+	k, ok := q.d.endpointKeys[id]
+	if !ok || k.TenantID != tenantID || k.WorkloadID != workloadID || !k.RevokedAt.IsZero() {
+		return store.NotFound("endpoint key")
+	}
+	if requestsPerMinute < 0 {
+		return domain.Errorf(domain.CodeInvalid, "a key's rate limit can't be negative")
+	}
+	k.RequestsPerMinute = requestsPerMinute
+	q.d.endpointKeys[id] = k
 	return nil
 }
 

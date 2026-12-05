@@ -1,7 +1,7 @@
 # 0033. Request and token counts at the inference gateway
 
 - **Status:** Proposed (roadmap Phase 2, "built-in inference gateway": request and token counts built;
-  rate limits and request failover next)
+  rate limits per key in [ADR-0034](0034-rate-limits-per-endpoint-key.md); request failover next)
 - **Date:** 2026-12-06
 - **Deciders:** Krishnanand
 - **Builds on:** ADR-0006 (account for allocation), ADR-0010 (the inference gateway), ADR-0011 (free
@@ -46,7 +46,8 @@ completion tokens, and requests that reported none.
 - An admin can see which key uses a model, how many tokens it moves, and how often it's refused for
   being busy, which is when a second replica (with failover, next) would help.
 - Hours (allocation) and requests (use) are separate numbers; quotas still come from allocation (rule
-  5). Limits on requests or tokens per key, if wanted, are the rate limits still to build.
+  5). Limits on requests per key are [ADR-0034](0034-rate-limits-per-endpoint-key.md), whose refusals
+  are counted here too, as *limited*.
 - One write per request, after it ends. A Lab's endpoints answer a few requests a second at most
   (MLX one at a time, llama.cpp four); a datacenter's regional gateway (Phase 3) would batch.
 

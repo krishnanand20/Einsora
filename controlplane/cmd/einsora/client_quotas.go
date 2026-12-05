@@ -171,19 +171,21 @@ func runUsage(ctx context.Context, c *client.Client, args []string, term cli) er
 		}
 		_, _ = fmt.Fprintf(term.errOut, "Model requests, %s to %s, UTC (tokens as the model server reported them):\n",
 			r.From.Format(time.DateOnly), r.To.Add(-24*time.Hour).Format(time.DateOnly))
-		_, _ = fmt.Fprintln(tw, "ENDPOINT\tCREDENTIAL\tACCOUNT\tREQUESTS\tERRORS\tPROMPT TOKENS\tCOMPLETION TOKENS\tUNREPORTED")
+		_, _ = fmt.Fprintln(tw, "ENDPOINT\tCREDENTIAL\tACCOUNT\tREQUESTS\tERRORS\tPROMPT TOKENS\tCOMPLETION TOKENS\tUNREPORTED\tLIMITED")
 		var sum client.InferenceRow
 		for _, u := range r.Items {
 			credential := "API token"
 			if u.Via == "endpoint_key" {
 				credential = fmt.Sprintf("key %q (%s…)", u.KeyName, u.KeyPrefix)
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\n", printable(u.Workload), printable(credential), printable(u.Account),
-				u.Requests, u.Errors, u.PromptTokens, u.CompletionTokens, u.Unreported)
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\n", printable(u.Workload), printable(credential), printable(u.Account),
+				u.Requests, u.Errors, u.PromptTokens, u.CompletionTokens, u.Unreported, u.Limited)
 			sum.Requests, sum.Errors, sum.Unreported = sum.Requests+u.Requests, sum.Errors+u.Errors, sum.Unreported+u.Unreported
 			sum.PromptTokens, sum.CompletionTokens = sum.PromptTokens+u.PromptTokens, sum.CompletionTokens+u.CompletionTokens
+			sum.Limited += u.Limited
 		}
-		_, _ = fmt.Fprintf(tw, "TOTAL\t\t\t%d\t%d\t%d\t%d\t%d\n", sum.Requests, sum.Errors, sum.PromptTokens, sum.CompletionTokens, sum.Unreported)
+		_, _ = fmt.Fprintf(tw, "TOTAL\t\t\t%d\t%d\t%d\t%d\t%d\t%d\n", sum.Requests, sum.Errors, sum.PromptTokens, sum.CompletionTokens,
+			sum.Unreported, sum.Limited)
 		return tw.Flush()
 	}
 	var total, totalGPU int64

@@ -12,21 +12,23 @@ import (
 
 // Endpoint keys (ADR-0032).
 
-const endpointKeyCols = `id, tenant_id, workload_id, created_by, name, prefix, token_hash, created_at, expires_at, last_used_at, revoked_at`
+const endpointKeyCols = `id, tenant_id, workload_id, created_by, name, prefix, token_hash, created_at, expires_at, last_used_at, revoked_at,
+	requests_per_minute`
 
 func scanEndpointKey(row pgx.Row) (domain.EndpointKey, error) {
 	var k domain.EndpointKey
 	var expires, lastUsed, revoked *time.Time
-	err := row.Scan(&k.ID, &k.TenantID, &k.WorkloadID, &k.CreatedBy, &k.Name, &k.Prefix, &k.TokenHash, &k.CreatedAt, &expires, &lastUsed, &revoked)
+	err := row.Scan(&k.ID, &k.TenantID, &k.WorkloadID, &k.CreatedBy, &k.Name, &k.Prefix, &k.TokenHash, &k.CreatedAt, &expires, &lastUsed, &revoked,
+		&k.RequestsPerMinute)
 	k.ExpiresAt, k.LastUsedAt, k.RevokedAt = optionalTime(expires), optionalTime(lastUsed), optionalTime(revoked)
 	return k, err
 }
 
 func (q *queries) CreateEndpointKey(ctx context.Context, k domain.EndpointKey) error {
 	tag, err := q.db.Exec(ctx, `INSERT INTO endpoint_keys (`+endpointKeyCols+`)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11 WHERE EXISTS (SELECT 1 FROM workloads WHERE id = $3 AND tenant_id = $2)`,
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12 WHERE EXISTS (SELECT 1 FROM workloads WHERE id = $3 AND tenant_id = $2)`,
 		k.ID, k.TenantID, k.WorkloadID, k.CreatedBy, k.Name, k.Prefix, k.TokenHash, k.CreatedAt,
-		nullTime(k.ExpiresAt), nullTime(k.LastUsedAt), nullTime(k.RevokedAt))
+		nullTime(k.ExpiresAt), nullTime(k.LastUsedAt), nullTime(k.RevokedAt), k.RequestsPerMinute)
 	return changed(tag, err, "workload")
 }
 
@@ -47,6 +49,12 @@ func (q *queries) ListEndpointKeys(ctx context.Context, tenantID, workloadID uui
 func (q *queries) RevokeEndpointKey(ctx context.Context, tenantID, workloadID, id uuid.UUID, at time.Time) error {
 	tag, err := q.db.Exec(ctx, `UPDATE endpoint_keys SET revoked_at = COALESCE(revoked_at, $1)
 		WHERE id = $2 AND tenant_id = $3 AND workload_id = $4`, at, id, tenantID, workloadID)
+	return changed(tag, err, "endpoint key")
+}
+
+func (q *queries) SetEndpointKeyLimit(ctx context.Context, tenantID, workloadID, id uuid.UUID, requestsPerMinute int) error {
+	tag, err := q.db.Exec(ctx, `UPDATE endpoint_keys SET requests_per_minute = $1
+		WHERE id = $2 AND tenant_id = $3 AND workload_id = $4 AND revoked_at IS NULL`, requestsPerMinute, id, tenantID, workloadID)
 	return changed(tag, err, "endpoint key")
 }
 

@@ -146,7 +146,8 @@ export function UsagePage() {
       <p className="muted">
         Requests to {team ? "your team's" : "your"} model endpoints in the same period, by key or API token. Tokens are
         as the model server reported them; a stream reports them only when the client asks (
-        <code>stream_options.include_usage</code>), and is otherwise counted as unreported, never guessed.
+        <code>stream_options.include_usage</code>), and is otherwise counted as unreported, never guessed. Limited
+        requests were refused for being over their key's rate limit: they never reached the model.
       </p>
       {requests.isError && <p className="error">{requests.error.message}</p>}
       {requests.isSuccess && requests.data.items.length === 0 ? (
@@ -164,6 +165,7 @@ export function UsagePage() {
                 <th>Prompt tokens</th>
                 <th>Completion tokens</th>
                 <th>Unreported</th>
+                <th>Limited</th>
               </tr>
             </thead>
             <tbody>
@@ -185,6 +187,7 @@ export function UsagePage() {
                   <td>{r.prompt_tokens}</td>
                   <td>{r.completion_tokens}</td>
                   <td>{r.unreported}</td>
+                  <td>{r.limited}</td>
                 </tr>
               ))}
             </tbody>

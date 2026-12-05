@@ -389,6 +389,8 @@ export interface EndpointKey {
   expires_at?: string;
   last_used_at?: string;
   revoked_at?: string;
+  /** The key's rate limit (ADR-0034); 0 for none. */
+  requests_per_minute: number;
 }
 
 /** The only response that contains a key. */
@@ -415,4 +417,6 @@ export interface InferenceRow {
   completion_tokens: number;
   /** Succeeded without reporting tokens: a stream that didn't ask for usage. */
   unreported: number;
+  /** Refused for the key's rate limit (ADR-0034): never reached the model, not in requests. */
+  limited: number;
 }

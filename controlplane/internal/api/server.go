@@ -93,6 +93,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET /v1/usage/teams", s.authed(s.teamsUsage))
 		mux.Handle("GET /v1/workloads/{id}/keys", s.authed(s.listEndpointKeys))
 		mux.Handle("POST /v1/workloads/{id}/keys", s.authed(s.createEndpointKey))
+		mux.Handle("PATCH /v1/workloads/{id}/keys/{key}", s.authed(s.changeEndpointKey))
 		mux.Handle("DELETE /v1/workloads/{id}/keys/{key}", s.authed(s.revokeEndpointKey))
 	}
 

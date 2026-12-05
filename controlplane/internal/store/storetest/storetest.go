@@ -150,10 +150,10 @@ var (
 		"quotas":             {"gpu_class", "max_gpus", "max_gpus_per_person", "tenant_id"},
 		"account_quotas":     {"gpu_class", "max_gpus", "tenant_id", "user_id"},
 		"endpoint_keys": {
-			"created_at", "created_by", "expires_at", "id", "last_used_at", "name", "prefix", "revoked_at", "tenant_id", "token_hash", "workload_id",
+			"created_at", "created_by", "expires_at", "id", "last_used_at", "name", "prefix", "requests_per_minute", "revoked_at", "tenant_id", "token_hash", "workload_id",
 		},
 		"inference_usage": {
-			"completion_tokens", "credential_id", "errors", "period_start", "prompt_tokens", "requests", "tenant_id", "unreported", "user_id", "via", "workload_id",
+			"completion_tokens", "credential_id", "errors", "limited", "period_start", "prompt_tokens", "requests", "tenant_id", "unreported", "user_id", "via", "workload_id",
 		},
 		"activity": {
 			"action", "actor", "at", "credential", "detail", "error_code", "id", "request_id", "status", "target", "tenant_id", "user_id",

@@ -23,11 +23,14 @@ type endpointKeyView struct {
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	// RequestsPerMinute is the key's rate limit (ADR-0034); 0 for none.
+	RequestsPerMinute int `json:"requests_per_minute"`
 }
 
 func toEndpointKeyView(k domain.EndpointKey, createdBy string) endpointKeyView { // never the key's hash
 	return endpointKeyView{ID: k.ID, Name: k.Name, Prefix: k.Prefix, CreatedBy: createdBy, CreatedAt: k.CreatedAt,
-		ExpiresAt: optional(k.ExpiresAt), LastUsedAt: optional(k.LastUsedAt), RevokedAt: optional(k.RevokedAt)}
+		ExpiresAt: optional(k.ExpiresAt), LastUsedAt: optional(k.LastUsedAt), RevokedAt: optional(k.RevokedAt),
+		RequestsPerMinute: k.RequestsPerMinute}
 }
 
 // createdEndpointKeyView is the only response that ever contains a key.
@@ -59,8 +62,9 @@ func (s *Server) createEndpointKey(w http.ResponseWriter, r *http.Request, p dom
 		return err
 	}
 	var in struct {
-		Name          string `json:"name"`
-		ExpiresInDays int    `json:"expires_in_days"` // 0: never
+		Name              string `json:"name"`
+		ExpiresInDays     int    `json:"expires_in_days"`     // 0: never
+		RequestsPerMinute int    `json:"requests_per_minute"` // 0: no limit (ADR-0034)
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		return err
@@ -76,15 +80,57 @@ func (s *Server) createEndpointKey(w http.ResponseWriter, r *http.Request, p dom
 	if domain.ValidTokenName(in.Name) {
 		shown = strconv.Quote(in.Name)
 	}
-	noteActivity(r, "", shown+", "+expires)
-	made, err := s.svc.CreateEndpointKey(r.Context(), p, id, in.Name, time.Duration(in.ExpiresInDays)*24*time.Hour)
+	limit := keyLimitText(in.RequestsPerMinute)
+	noteActivity(r, "", shown+", "+expires+", "+limit)
+	made, err := s.svc.CreateEndpointKey(r.Context(), p, id, in.Name, time.Duration(in.ExpiresInDays)*24*time.Hour,
+		in.RequestsPerMinute)
 	if err != nil {
 		return err
 	}
-	noteActivity(r, "", fmt.Sprintf("%q (%s…), %s", made.Key.Name, made.Key.Prefix, expires))
+	noteActivity(r, "", fmt.Sprintf("%q (%s…), %s, %s", made.Key.Name, made.Key.Prefix, expires, limit))
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, createdEndpointKeyView{endpointKeyView: toEndpointKeyView(made.Key, p.Email), Key: made.Token})
 	return nil
+}
+
+// changeEndpointKey sets a key's rate limit (ADR-0034): {"requests_per_minute": N}, 0 for none.
+func (s *Server) changeEndpointKey(w http.ResponseWriter, r *http.Request, p domain.Principal) error {
+	id, err := pathID(r, "workload")
+	if err != nil {
+		return err
+	}
+	keyID, err := uuid.Parse(r.PathValue("key"))
+	if err != nil {
+		return domain.Errorf(domain.CodeNotFound, "endpoint key not found")
+	}
+	var in struct {
+		RequestsPerMinute *int `json:"requests_per_minute"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	if in.RequestsPerMinute == nil {
+		return domain.Errorf(domain.CodeInvalid, "requests_per_minute is required: 0 (none) to %d", domain.MaxKeyRequestsPerMinute)
+	}
+	rpm := *in.RequestsPerMinute
+	noteActivity(r, "", "key "+keyID.String()+": "+keyLimitText(rpm))
+	if err := s.svc.SetEndpointKeyLimit(r.Context(), p, id, keyID, rpm); err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "changed", "requests_per_minute": rpm})
+	return nil
+}
+
+// keyLimitText describes a key's rate limit for the activity log: the number only when it's one the
+// service accepts (it refuses the request otherwise).
+func keyLimitText(requestsPerMinute int) string {
+	switch {
+	case requestsPerMinute == 0:
+		return "no rate limit"
+	case requestsPerMinute > 0 && requestsPerMinute <= domain.MaxKeyRequestsPerMinute:
+		return fmt.Sprintf("%d requests a minute", requestsPerMinute)
+	}
+	return "(not a valid rate limit)"
 }
 
 func (s *Server) revokeEndpointKey(w http.ResponseWriter, r *http.Request, p domain.Principal) error {

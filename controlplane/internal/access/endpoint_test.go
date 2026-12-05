@@ -177,7 +177,7 @@ func TestEndpointKeysOpenOnlyTheirEndpoint(t *testing.T) {
 	ctx := context.Background()
 	_, admin, _ := apiToken(t, f, "internal")
 	p := domain.Principal{Subject: "admin", Email: "admin@example.test", TenantSlug: "internal", UserID: admin, Role: domain.RoleAdmin}
-	made, err := svc.CreateEndpointKey(ctx, p, f.workload, "app", 0)
+	made, err := svc.CreateEndpointKey(ctx, p, f.workload, "app", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestEndpointRequestsAreCounted(t *testing.T) {
 	ctx := context.Background()
 	token, admin, _ := apiToken(t, f, "internal")
 	p := domain.Principal{Subject: "admin", Email: "admin@example.test", TenantSlug: "internal", UserID: admin, Role: domain.RoleAdmin}
-	made, err := svc.CreateEndpointKey(ctx, p, f.workload, "app", 0)
+	made, err := svc.CreateEndpointKey(ctx, p, f.workload, "app", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,6 +256,65 @@ func TestEndpointRequestsAreCounted(t *testing.T) {
 			if u.CredentialID != admin || u.Requests != 1 || u.PromptTokens != 12 || u.CompletionTokens != 5 {
 				t.Errorf("the token's count = %+v", u)
 			}
+		}
+	}
+}
+
+// A key's rate limit (ADR-0034): requests over it get 429 and aren't forwarded, and are counted as
+// limited; a lifted limit applies to the next request; API tokens have none.
+func TestEndpointKeyRateLimits(t *testing.T) {
+	f, svc := endpointFixture(t)
+	ctx := context.Background()
+	token, admin, _ := apiToken(t, f, "internal")
+	p := domain.Principal{Subject: "admin", Email: "admin@example.test", TenantSlug: "internal", UserID: admin, Role: domain.RoleAdmin}
+	made, err := svc.CreateEndpointKey(ctx, p, f.workload, "app", 0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	models := func(bearer string) *httptest.ResponseRecorder {
+		t.Helper()
+		return f.do("GET", f.host(f.workload), "/v1/models", nil, map[string]string{"Authorization": "Bearer " + bearer})
+	}
+	for i := range 2 {
+		rec := models(made.Token)
+		if rec.Code != http.StatusOK || rec.Header().Get("X-Ratelimit-Limit-Requests") != "2" ||
+			rec.Header().Get("X-Ratelimit-Remaining-Requests") != []string{"1", "0"}[i] {
+			t.Fatalf("request %d: %d %v", i+1, rec.Code, rec.Header())
+		}
+	}
+	rec := models(made.Token)
+	if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), "rate_limit_exceeded") ||
+		rec.Header().Get("Retry-After") == "" || rec.Header().Get("X-Einsora-Served-By") != "" {
+		t.Errorf("over the limit: %d %v %s; want 429, not forwarded", rec.Code, rec.Header(), rec.Body)
+	}
+	for range 3 {
+		if rec := models(token); rec.Code != http.StatusOK || rec.Header().Get("X-Ratelimit-Limit-Requests") != "" {
+			t.Errorf("an API token: %d %v; want no limit", rec.Code, rec.Header())
+		}
+	}
+	if err := svc.SetEndpointKeyLimit(ctx, p, f.workload, made.Key.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if rec := models(made.Token); rec.Code != http.StatusOK || rec.Header().Get("X-Ratelimit-Limit-Requests") != "" {
+		t.Errorf("after lifting the limit: %d %v", rec.Code, rec.Header())
+	}
+
+	f.proxy.(*access.Server).WaitForCounts()
+	var got []domain.InferenceUsage
+	err = f.st.InTx(ctx, func(q store.Queries) error {
+		var err error
+		got, err = q.InferenceUsage(ctx, f.tenant, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range got {
+		if u.Via == domain.AuthEndpointKey && (u.Requests != 3 || u.Limited != 1) {
+			t.Errorf("the key's count = %+v; want 3 forwarded, 1 limited", u)
+		}
+		if u.Via == domain.AuthToken && (u.Requests != 3 || u.Limited != 0) {
+			t.Errorf("the token's count = %+v", u)
 		}
 	}
 }

@@ -39,6 +39,7 @@ func (q *queries) AddInferenceUsage(_ context.Context, u domain.InferenceUsage) 
 		sum.PromptTokens += u.PromptTokens
 		sum.CompletionTokens += u.CompletionTokens
 		sum.Unreported += u.Unreported
+		sum.Limited += u.Limited
 	}
 	q.d.inference[k] = sum
 	return nil
@@ -67,6 +68,7 @@ func (q *queries) InferenceUsage(_ context.Context, tenantID uuid.UUID, from, to
 		s.PromptTokens += u.PromptTokens
 		s.CompletionTokens += u.CompletionTokens
 		s.Unreported += u.Unreported
+		s.Limited += u.Limited
 	}
 	out := make([]domain.InferenceUsage, 0, len(sums))
 	for _, s := range sums {

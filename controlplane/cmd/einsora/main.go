@@ -127,17 +127,23 @@ what the API returned):
   usage [-from YYYY-MM-DD] [-to YYYY-MM-DD] [-teams | -requests] [-json]
                         hours of what ran: yours, or everyone's in your team for its admins (-teams:
                         every team's, for the owner; -requests: model requests and tokens per
-                        endpoint and key). This month so far by default; never money
+                        endpoint and key, and those refused for a key's rate limit). This month so
+                        far by default; never money
   activity [-limit n] [-before id] [-member email-or-id] [-json]
                         what people did in your team, newest first, refused actions too, each with
                         its request ID (a member sees their own)
   activity export [-from YYYY-MM-DD] [-to YYYY-MM-DD] [-o file] [-f]
                         save all of it for a period as one JSON file, readable by you only
   keys <endpoint> [-json]
-                        list a model endpoint's keys: who made each, when it expires, when it was used
-  keys create <endpoint> -name text [-expires-days n] [-json]
+                        list a model endpoint's keys: who made each, when it expires, when it was
+                        used, and its rate limit
+  keys create <endpoint> -name text [-expires-days n] [-rpm n] [-json]
                         make a key that opens only this endpoint's API (90 days unless -expires-days;
-                        0: never), for an app, instead of an API token; it's shown once
+                        0: never), for an app, instead of an API token; it's shown once. -rpm limits
+                        it to n requests a minute (bursts of up to n); over it, requests get 429
+  keys limit <endpoint> <key-id> <n>
+                        change a key's rate limit to n requests a minute (0: no limit), from its
+                        next request
   keys revoke <endpoint> <key-id>
                         stop a key working at once
 

@@ -97,6 +97,18 @@ func (s *Server) endpoint(w http.ResponseWriter, r *http.Request, id uuid.UUID) 
 		endpointError(w, http.StatusServiceUnavailable, "unavailable", "endpoint isn't ready on this machine", requestID)
 		return
 	}
+	// A key's rate limit (ADR-0034), taken only by requests that would reach the model server.
+	var limit rate
+	if p.Via == domain.AuthEndpointKey {
+		limit = s.limits.take(p.KeyID, p.KeyRequestsPerMinute, s.now())
+		if !limit.allowed {
+			s.log.Debug("endpoint request over its key's rate limit", "request_id", requestID, "tenant", p.TenantSlug,
+				"subject", p.Actor(), "workload", id, "limit", limit.limit)
+			s.recordLimited(p, workload)
+			limit.refuse(w, requestID)
+			return
+		}
+	}
 	r = r.Clone(r.Context())
 	r.Header.Del("Cookie")
 	r.Header.Set("X-Request-ID", requestID)
@@ -117,6 +129,12 @@ func (s *Server) endpoint(w http.ResponseWriter, r *http.Request, id uuid.UUID) 
 		resp.Header.Set("X-Einsora-Compute-Class", workload.PlacedClass)
 		resp.Header.Set("X-Einsora-Fallback", strconv.FormatBool(workload.PlacedClass != workload.GPUClass))
 		resp.Header.Del("Set-Cookie")
+		for _, h := range rateHeaders {
+			resp.Header.Del(h)
+		}
+		if limit.limit > 0 {
+			limit.setHeaders(resp.Header)
+		}
 		// Counted once the response ends, with the tokens it reported (ADR-0033).
 		status := resp.StatusCode
 		meter(resp, func(usage *tokenUsage, how ending) { s.recordInference(p, workload, status, usage, how, requestID) })

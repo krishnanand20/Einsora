@@ -94,6 +94,7 @@ func newFixture(t *testing.T) fixture {
 		w.Header().Add("Set-Cookie", "einsora_access =planted-with-a-space; Path=/") // a browser trims the name
 		w.Header().Add("Set-Cookie", "everywhere=1; Domain=localhost; Path=/")       // for every workload's host
 		http.SetCookie(w, &http.Cookie{Name: "_xsrf", Value: "jupyter-own"})
+		w.Header().Set("X-Ratelimit-Limit-Requests", "999") // a server's own: the gateway's replace it (ADR-0034)
 		_, _ = io.WriteString(w, "jupyter")
 	}))
 	upstream.Listener = l

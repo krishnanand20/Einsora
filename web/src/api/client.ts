@@ -197,8 +197,11 @@ export const api = {
   /** An endpoint's keys: each opens only that endpoint's API (ADR-0032). */
   endpointKeys: (id: string) => request<List<EndpointKey>>("GET", workloadPath(id, "/keys")),
   /** Shown once: the response is the only place the key appears. */
-  createEndpointKey: (id: string, name: string, expires_in_days: number) =>
-    request<CreatedEndpointKey>("POST", workloadPath(id, "/keys"), { name, expires_in_days }),
+  createEndpointKey: (id: string, name: string, expires_in_days: number, requests_per_minute: number) =>
+    request<CreatedEndpointKey>("POST", workloadPath(id, "/keys"), { name, expires_in_days, requests_per_minute }),
+  /** A key's rate limit (ADR-0034), 0 for none. */
+  setEndpointKeyLimit: (id: string, keyId: string, requests_per_minute: number) =>
+    request<unknown>("PATCH", workloadPath(id, `/keys/${encodeURIComponent(keyId)}`), { requests_per_minute }),
   revokeEndpointKey: (id: string, keyId: string) =>
     request<unknown>("DELETE", workloadPath(id, `/keys/${encodeURIComponent(keyId)}`)),
   /** A notebook's one-time link or an endpoint's API base URL (ADR-0017). */

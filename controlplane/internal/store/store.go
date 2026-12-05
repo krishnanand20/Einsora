@@ -194,6 +194,9 @@ type Queries interface {
 	EndpointKeyByHash(ctx context.Context, hash string) (domain.EndpointKey, error)
 	ListEndpointKeys(ctx context.Context, tenantID, workloadID uuid.UUID) ([]domain.EndpointKey, error)
 	RevokeEndpointKey(ctx context.Context, tenantID, workloadID, id uuid.UUID, at time.Time) error
+	// SetEndpointKeyLimit sets a key's rate limit (ADR-0034); not found unless the key is the
+	// tenant's, on that workload, and not revoked.
+	SetEndpointKeyLimit(ctx context.Context, tenantID, workloadID, id uuid.UUID, requestsPerMinute int) error
 	TouchEndpointKey(ctx context.Context, id uuid.UUID, at time.Time) error
 
 	// Inference usage (ADR-0033). AddInferenceUsage adds u's counts to its row (endpoint, hour, and

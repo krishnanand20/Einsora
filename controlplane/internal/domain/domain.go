@@ -197,8 +197,10 @@ type Principal struct {
 	// the owner can tell which actions the leaked credential took.
 	Via        AuthMethod
 	Credential string
-	// KeyID is the endpoint key the caller used (ADR-0032), when Via is AuthEndpointKey.
-	KeyID uuid.UUID
+	// KeyID is the endpoint key the caller used (ADR-0032), when Via is AuthEndpointKey, and
+	// KeyRequestsPerMinute its rate limit (ADR-0034), 0 for none.
+	KeyID                uuid.UUID
+	KeyRequestsPerMinute int
 }
 
 // SeesTeam reports whether p sees and acts on every workload in its team (ADR-0029). Only a member
@@ -248,4 +250,7 @@ type InferenceUsage struct {
 	PromptTokens     int64
 	CompletionTokens int64
 	Unreported       int64
+	// Limited counts requests the gateway refused for being over the key's rate limit (ADR-0034):
+	// they never reached the model server, so they aren't in Requests.
+	Limited int64
 }

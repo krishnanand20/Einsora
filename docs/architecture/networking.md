@@ -35,7 +35,7 @@ renumbering ([ADR-0009](../adr/0009-regions-global-control-plane-regional-cells.
 - **Gateway API**: one `Gateway` named `einsora` with HTTPS listeners for `api.`, `app.`, and `auth.`. cert-manager issues certificates through ACME HTTP-01.
 - **WireGuard** is the intended admin path. The firewall that enforces it is a Phase 3 task.
 - **Control plane versus regional entry points:** `api.`, `app.`, and `auth.` are served by the control plane. Workload traffic (`*.<region>.ep.` and `*.<region>.nb.` hosts, plus VM SSH) enters its region's own Gateway directly.
-- **Inference gateway** ([ADR-0010](../adr/0010-fallbacks-cpu-placement-and-inference-failover.md)): endpoint keys ([ADR-0032](../adr/0032-endpoint-api-keys.md)) and request and token counts ([ADR-0033](../adr/0033-request-and-token-counts.md)) are built into the access proxy on the control plane's machine; rate limits and failover are planned. It routes by API key → tenant → endpoint, never by hostname alone.
+- **Inference gateway** ([ADR-0010](../adr/0010-fallbacks-cpu-placement-and-inference-failover.md)): endpoint keys ([ADR-0032](../adr/0032-endpoint-api-keys.md)) request and token counts ([ADR-0033](../adr/0033-request-and-token-counts.md)), and rate limits per key ([ADR-0034](../adr/0034-rate-limits-per-endpoint-key.md)) are built into the access proxy on the control plane's machine; failover is planned. It routes by API key → tenant → endpoint, never by hostname alone.
 
 ### Tenant traffic rules
 

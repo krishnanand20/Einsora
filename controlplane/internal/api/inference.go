@@ -23,6 +23,7 @@ type inferenceRowView struct {
 	PromptTokens     int64             `json:"prompt_tokens"`
 	CompletionTokens int64             `json:"completion_tokens"`
 	Unreported       int64             `json:"unreported"` // succeeded without reporting tokens
+	Limited          int64             `json:"limited"`    // refused for the key's rate limit, not in requests
 }
 
 func (s *Server) inferenceUsage(w http.ResponseWriter, r *http.Request, p domain.Principal) error {
@@ -38,7 +39,8 @@ func (s *Server) inferenceUsage(w http.ResponseWriter, r *http.Request, p domain
 	for i, row := range rows {
 		out.Items[i] = inferenceRowView{WorkloadID: row.WorkloadID, Workload: row.Workload, Via: row.Via, KeyName: row.KeyName,
 			KeyPrefix: row.KeyPrefix, Account: row.Email, Requests: row.Requests, Errors: row.Errors,
-			PromptTokens: row.PromptTokens, CompletionTokens: row.CompletionTokens, Unreported: row.Unreported}
+			PromptTokens: row.PromptTokens, CompletionTokens: row.CompletionTokens, Unreported: row.Unreported,
+			Limited: row.Limited}
 		if row.KeyID != uuid.Nil {
 			id := row.KeyID
 			out.Items[i].KeyID = &id

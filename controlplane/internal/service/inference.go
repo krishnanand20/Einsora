@@ -29,6 +29,7 @@ type InferenceRow struct {
 	PromptTokens     int64
 	CompletionTokens int64
 	Unreported       int64
+	Limited          int64 // refused for the key's rate limit (ADR-0034), not in Requests
 }
 
 // InferenceReport is the model requests to p's team's endpoints over [from, to): to the endpoints p
@@ -60,7 +61,7 @@ func (s *Service) InferenceReport(ctx context.Context, p domain.Principal, from,
 				continue
 			}
 			row := InferenceRow{WorkloadID: w.ID, Workload: w.Name, Via: u.Via, Requests: u.Requests, Errors: u.Errors,
-				PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, Unreported: u.Unreported}
+				PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, Unreported: u.Unreported, Limited: u.Limited}
 			row.Email = emails[u.UserID]
 			if row.Email == "" { // the owner, acting in another team
 				if user, err := q.UserByID(ctx, u.UserID); err == nil && user.Role == domain.RoleOwner {

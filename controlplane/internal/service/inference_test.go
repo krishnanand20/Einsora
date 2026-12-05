@@ -14,7 +14,7 @@ func TestInferenceReport(t *testing.T) {
 	c := newClass(t)
 	ctx, svc := c.ctx, c.svc
 	mine, theirs := c.endpoint(t, c.s1, "mine"), c.endpoint(t, c.s2, "theirs")
-	key, err := svc.CreateEndpointKey(ctx, c.s1, mine.ID, "my app", 0)
+	key, err := svc.CreateEndpointKey(ctx, c.s1, mine.ID, "my app", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -287,8 +287,11 @@ memory allocation, and runtime overhead also needs room.
 Once it is running, **API connection** on the workload page shows the OpenAI-compatible base URL.
 Alternatively, request it with `POST /v1/workloads/<id>/access`. For an app, make an **endpoint key**
 under **API keys** on the same page (or `einsora keys create <endpoint> -name my-app`): it calls only
-this model, never the rest of Einsora ([ADR-0032](../adr/0032-endpoint-api-keys.md)). An API token
-from **API tokens** works too, but acts as you everywhere. Use the endpoint URL as `BASE_URL` and
+this model, never the rest of Einsora ([ADR-0032](../adr/0032-endpoint-api-keys.md)). To keep one app
+from crowding out others, give its key a rate limit (`-rpm 60`, or **Requests a minute**): over it,
+the app gets `429` with when to retry, which OpenAI SDKs follow on their own
+([ADR-0034](../adr/0034-rate-limits-per-endpoint-key.md)). An API token from **API tokens** works too,
+but acts as you everywhere, with no rate limit. Use the endpoint URL as `BASE_URL` and
 the key as `KEY`:
 
 ```bash
@@ -304,7 +307,7 @@ Use the exact model ID returned by `/models`. `stream: true` enables SSE; `strea
 alternate models, and adapters are refused. It serializes generation and returns 503 while busy.
 The API accepts up to 1 MiB per request, 8192 prompt-plus-output tokens, and 4096 output tokens.
 `einsora usage -requests` (or **Model requests** on the Usage page) shows how many requests each key
-made, and the tokens the model reported. To measure it, run `einsora-ml bench` with the same URL and key, one request at a time
+made, the tokens the model reported, and the requests refused for a key's rate limit. To measure it, run `einsora-ml bench` with the same URL and key, one request at a time
 ([Benchmark an endpoint](../../ml/README.md#benchmark-an-endpoint)).
 
 For private model downloads, start `einsora` with `HF_TOKEN` or the standard explicit AWS credential

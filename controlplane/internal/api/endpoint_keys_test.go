@@ -21,10 +21,10 @@ func TestEndpointKeysOverTheAPI(t *testing.T) {
 	id, _ := body(t, rec)["id"].(string)
 	keys := "/v1/workloads/" + id + "/keys"
 
-	rec = do(t, h, request{method: "POST", path: keys, cookie: s1, csrf: true, body: `{"name":"my app","expires_in_days":30}`})
+	rec = do(t, h, request{method: "POST", path: keys, cookie: s1, csrf: true, body: `{"name":"my app","expires_in_days":30,"requests_per_minute":60}`})
 	made := body(t, rec)
 	key, _ := made["key"].(string)
-	if rec.Code != http.StatusCreated || !strings.HasPrefix(key, "tek_") || made["created_by"] != "s1@example.com" || made["expires_at"] == nil ||
+	if rec.Code != http.StatusCreated || !strings.HasPrefix(key, "tek_") || made["created_by"] != "s1@example.com" || made["expires_at"] == nil || made["requests_per_minute"] != 60.0 ||
 		rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("create a key: %d %v", rec.Code, made)
 	}
@@ -37,6 +37,7 @@ func TestEndpointKeysOverTheAPI(t *testing.T) {
 		{method: "GET", path: keys, cookie: s2},
 		{method: "POST", path: keys, cookie: s2, csrf: true, body: `{"name":"mine now"}`},
 		{method: "DELETE", path: keys + "/" + made["id"].(string), cookie: s2, csrf: true},
+		{method: "PATCH", path: keys + "/" + made["id"].(string), cookie: s2, csrf: true, body: `{"requests_per_minute":1}`},
 	} {
 		if rec := do(t, h, r); rec.Code != http.StatusNotFound {
 			t.Errorf("another student %s %s: %d; want 404", r.method, r.path, rec.Code)
@@ -44,6 +45,18 @@ func TestEndpointKeysOverTheAPI(t *testing.T) {
 	}
 	if rec := do(t, h, request{method: "POST", path: keys, cookie: s1, csrf: true, body: `{"name":"x","expires_in_days":400}`}); rec.Code != http.StatusBadRequest {
 		t.Errorf("a key for 400 days: %d; want 400", rec.Code)
+	}
+	// Rate limits (ADR-0034): changed with PATCH; a number is required, within range.
+	for _, in := range []string{`{}`, `{"requests_per_minute":-1}`, `{"requests_per_minute":100001}`} {
+		if rec := do(t, h, request{method: "PATCH", path: keys + "/" + made["id"].(string), cookie: s1, csrf: true, body: in}); rec.Code != http.StatusBadRequest {
+			t.Errorf("PATCH %s: %d; want 400", in, rec.Code)
+		}
+	}
+	if rec := do(t, h, request{method: "PATCH", path: keys + "/" + made["id"].(string), cookie: s1, csrf: true, body: `{"requests_per_minute":120}`}); rec.Code != http.StatusOK {
+		t.Errorf("PATCH a new limit: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, h, request{method: "GET", path: keys, cookie: s1}); !strings.Contains(rec.Body.String(), `"requests_per_minute":120`) {
+		t.Errorf("after the new limit: %s", rec.Body)
 	}
 	if rec := do(t, h, request{method: "DELETE", path: keys + "/" + made["id"].(string), cookie: s1, csrf: true}); rec.Code != http.StatusOK {
 		t.Errorf("revoke: %d %s", rec.Code, rec.Body)
@@ -62,6 +75,9 @@ func TestEndpointKeysOverTheAPI(t *testing.T) {
 	}
 	if e, ok := find(entries, "endpoint_key.create"); !ok || e.Target != id || !strings.Contains(e.Detail, `"my app"`) || !strings.Contains(e.Detail, "30 day") {
 		t.Errorf("endpoint_key.create = %+v, %v", e, ok)
+	}
+	if e, ok := find(entries, "endpoint_key.change"); !ok || e.Target != id || !strings.Contains(e.Detail, "120 requests a minute") {
+		t.Errorf("endpoint_key.change = %+v, %v", e, ok)
 	}
 	if _, ok := find(entries, "endpoint_key.revoke"); !ok {
 		t.Error("the revocation isn't in the activity log")
