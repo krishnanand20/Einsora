@@ -36,6 +36,7 @@ identifiers to Einsora's.
 | [0032](0032-endpoint-api-keys.md) | **Endpoint API keys:** a key calls one model endpoint's API and nothing else; made by whoever may see the endpoint, acting for them while they may; hashed, shown once, revocable, recorded | Proposed (built) |
 | [0033](0033-request-and-token-counts.md) | **Request and token counts:** the inference gateway counts each model request per endpoint, credential, and hour: requests, errors, and tokens as the model server reported them, never guessed | Proposed (built) |
 | [0034](0034-rate-limits-per-endpoint-key.md) | **Rate limits per endpoint key:** an optional limit in requests a minute per key, a token bucket at the gateway; over it, `429` with `Retry-After` and `x-ratelimit-*` headers, counted as limited | Proposed (built; failover next) |
+| [0035](0035-relay-to-other-machines.md) | **A relay to workloads on other machines:** each remote agent keeps an outbound connection, upgraded to HTTP/2 with the roles reversed, through which the access proxy opens connections to that machine's ready workloads, and nothing else there | Proposed (built; serving the proxy to other computers next) |
 | [0001](0001-kubernetes-kubevirt-gpu-operator.md) | Kubernetes, KubeVirt, and the GPU Operator | Accepted; Datacenter profile only (0012) |
 | [0002](0002-k3s-single-node-first.md) | k3s with embedded etcd | Accepted; Datacenter profile only (0012) |
 | [0003](0003-language-split.md) | Go for the core platform, Python for the ML layer, TypeScript for the dashboard | Accepted |

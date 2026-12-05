@@ -554,3 +554,50 @@ func TestRemovalWaitsForAsynchronousWriterToStop(t *testing.T) {
 		t.Fatal("lost output written while asynchronous stop was pending")
 	}
 }
+
+// withAccess is the sim driver, reporting where each ready workload's server listens.
+type withAccess struct{ *sim.Driver }
+
+func (d withAccess) Statuses(ctx context.Context) ([]protocol.Status, error) {
+	sts, err := d.Driver.Statuses(ctx)
+	for i, st := range sts {
+		if st.State == protocol.StateReady {
+			sts[i].Access = &protocol.Access{Socket: "/run/einsora/" + st.ID.String() + ".sock", Token: "t"}
+		}
+	}
+	return sts, err
+}
+
+// The relay reaches a workload only at the socket its driver reported, while it's ready (ADR-0035).
+func TestSocketsAreReadyWorkloadsOnly(t *testing.T) {
+	ctx := context.Background()
+	c := &conn{}
+	a := agent.New(c, []agent.Driver{withAccess{sim.New(domain.AcceleratorApple, domain.AcceleratorCPU)}}, macInventory, "test",
+		slog.New(slog.DiscardHandler))
+	if _, err := a.Sync(ctx, 0, true); err != nil { // detects the inventory
+		t.Fatal(err)
+	}
+	w := gpuWorkload(protocol.ModeRun)
+	if _, ok := a.Socket(w.ID); ok {
+		t.Error("a socket before anything ran")
+	}
+	a.Apply(ctx, []protocol.Desired{w})
+	if _, err := a.Sync(ctx, 1, false); err != nil {
+		t.Fatal(err)
+	}
+	if socket, ok := a.Socket(w.ID); !ok || socket != "/run/einsora/"+w.ID.String()+".sock" {
+		t.Errorf("a ready workload's socket = %q %v", socket, ok)
+	}
+	if _, ok := a.Socket(uuid.New()); ok {
+		t.Error("a socket for a workload the machine doesn't run")
+	}
+	parked := w
+	parked.Mode = protocol.ModePark
+	a.Apply(ctx, []protocol.Desired{parked})
+	if _, err := a.Sync(ctx, 2, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.Socket(w.ID); ok {
+		t.Error("a stopped workload's socket")
+	}
+}

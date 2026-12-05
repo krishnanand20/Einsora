@@ -30,7 +30,9 @@ import (
 // Targets finds the Unix socket a running workload's server listens on, and its token: the agent
 // backend.
 type Targets interface {
-	Target(id uuid.UUID) (socket, token string, ok bool)
+	// Target is how to reach workload id on machine, where the store placed it: the token its server
+	// expects, and a way to connect to it (its Unix socket, or its machine's relay; ADR-0035).
+	Target(machine, id uuid.UUID) (token string, dial func(context.Context) (net.Conn, error), ok bool)
 }
 
 const (
@@ -92,10 +94,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusUnauthorized, "Your access to this workload has ended. Open it from the Einsora dashboard, if you still may.")
 		return
 	}
-	socket, token, ok := s.targets.Target(id)
+	token, dial, ok := s.targets.Target(sess.machine, id)
 	switch {
 	case !ok:
-		page(w, http.StatusServiceUnavailable, "This workload isn't running right now.")
+		page(w, http.StatusServiceUnavailable, "This workload isn't ready on its machine right now. Try again in a moment.")
 		return
 	case sess.server != credential.HashToken(token):
 		// A session ends when its workload stops: the server that runs next is another one.
@@ -103,7 +105,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusUnauthorized, "This workload has restarted since it was opened. Open it again from the Einsora dashboard.")
 		return
 	}
-	s.proxy(socket, token).ServeHTTP(hijackTracker{ResponseWriter: w, track: func(c net.Conn) net.Conn { return s.track(key, c) }}, r)
+	s.proxy(dial, token).ServeHTTP(hijackTracker{ResponseWriter: w, track: func(c net.Conn) net.Conn { return s.track(key, c) }}, r)
 }
 
 // open takes a one-time ticket and starts a session for this workload's host. It answers with a
@@ -116,10 +118,22 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	}
 	now := s.now().UTC()
 	var t domain.AccessTicket
+	var machine uuid.UUID // where the workload runs: a ticket's workload deleted since has none
 	err := s.store.InTx(r.Context(), func(q store.Queries) error {
 		var err error
 		t, err = q.UseAccessTicket(r.Context(), credential.HashToken(r.URL.Query().Get("ticket")), now)
-		return err
+		if err != nil {
+			return err
+		}
+		w, err := q.GetWorkload(r.Context(), t.TenantID, t.WorkloadID)
+		switch {
+		case domain.IsNotFound(err):
+			return nil
+		case err != nil:
+			return err
+		}
+		machine = w.MachineID
+		return nil
 	})
 	switch {
 	case domain.IsNotFound(err):
@@ -133,9 +147,9 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 		page(w, http.StatusForbidden, "This link is for another workload.")
 		return
 	}
-	_, token, ok := s.targets.Target(id)
+	token, _, ok := s.targets.Target(machine, id)
 	if !ok {
-		page(w, http.StatusServiceUnavailable, "This workload isn't running right now.")
+		page(w, http.StatusServiceUnavailable, "This workload isn't ready on its machine right now. Try again in a moment.")
 		return
 	}
 	value, hash, err := credential.NewToken("")
@@ -168,7 +182,7 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 		s.end(oldest, "too many sessions are open")
 		s.mu.Lock()
 	}
-	s.sessions[hash] = &session{workload: id, tenant: t.TenantID, user: t.UserID, server: credential.HashToken(token),
+	s.sessions[hash] = &session{workload: id, machine: machine, tenant: t.TenantID, user: t.UserID, server: credential.HashToken(token),
 		subject: t.Subject, expires: now.Add(sessionTTL), checked: now, conns: map[net.Conn]struct{}{}}
 	s.mu.Unlock()
 	s.log.Info("workload opened", "workload", id, "tenant", t.TenantID, "subject", t.Subject)
@@ -194,15 +208,15 @@ func fromElsewhere(r *http.Request) bool {
 	return (site == "same-site" || site == "cross-site") && r.Header.Get("Sec-Fetch-Mode") != "navigate"
 }
 
-// proxy forwards to the workload's server on its Unix socket, as if from localhost (the host its
-// server expects), with its token, and without the proxy's cookie: the workload never sees the
-// session that reaches it. Connections aren't reused, so one workload's can never carry another's
-// requests.
-func (s *Server) proxy(socket, token string) *httputil.ReverseProxy {
+// proxy forwards to the workload's server, on its Unix socket or through its machine's relay, as if
+// from localhost (the host its server expects), with its token, and without the proxy's cookie: the
+// workload never sees the session that reaches it. Connections aren't reused, so one workload's can
+// never carry another's requests.
+func (s *Server) proxy(dial func(context.Context) (net.Conn, error), token string) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+				return dial(ctx)
 			},
 			DisableKeepAlives: true,
 		},

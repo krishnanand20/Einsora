@@ -48,18 +48,23 @@ type handler struct {
 	backend   Backend
 	authorize Authorize
 	renew     Renew
+	relayTo   func(uuid.UUID, protocol.Relay)
+	relayEach time.Duration // how often a relay is checked again: relayCheckEvery
 	log       *slog.Logger
 	now       func() time.Time
 	mu        sync.Mutex
-	active    map[uuid.UUID][2]int
+	active    map[uuid.UUID][3]int // per machine: syncs, other requests, and relay connections being set up
 	total     int
 }
 
 type Options struct {
 	Authorize Authorize
 	Renew     Renew // nil: machines can't renew over this listener
-	Log       *slog.Logger
-	Now       func() time.Time
+	// Relay receives each machine's relay connection (ADR-0035), replacing any earlier one; nil:
+	// machines can't connect one over this listener.
+	Relay func(uuid.UUID, protocol.Relay)
+	Log   *slog.Logger
+	Now   func() time.Time
 }
 
 // NewHandler fails closed without an authorization policy. It refuses requests without a fully
@@ -74,7 +79,8 @@ func NewHandler(backend Backend, opts Options) (http.Handler, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &handler{backend: backend, authorize: opts.Authorize, renew: opts.Renew, log: opts.Log, now: opts.Now, active: map[uuid.UUID][2]int{}}, nil
+	return &handler{backend: backend, authorize: opts.Authorize, renew: opts.Renew, relayTo: opts.Relay, relayEach: relayCheckEvery, log: opts.Log, now: opts.Now,
+		active: map[uuid.UUID][3]int{}}, nil
 }
 
 // NewServer supplies bounded headers, body-read time, long-poll writes, and idle connections.
@@ -121,8 +127,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	class := 1
-	if r.URL.Path == "/agent/v1/sync" {
+	switch r.URL.Path {
+	case "/agent/v1/sync":
 		class = 0
+	case relayPath:
+		class = 2
 	}
 	if !h.acquire(id, class) {
 		w.Header().Set("Retry-After", "1")
@@ -137,6 +146,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusForbidden, "agent_not_authorized", requestID)
 			return
 		}
+	}
+	if r.URL.Path == relayPath {
+		h.relay(w, r, id, leaf, requestID)
+		return
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
@@ -252,7 +265,8 @@ func (h *handler) authorizedNow(w http.ResponseWriter, r *http.Request, id uuid.
 }
 
 // Admission happens before authorization store reads or body decoding. A machine has separate
-// room for Sync and Output, so long polls cannot monopolize its output path or other machines.
+// room for Sync, Output, and setting up its relay, so long polls cannot monopolize its output path
+// or other machines. A relay connection leaves its room once set up: it's the hub's then.
 func (h *handler) acquire(id uuid.UUID, class int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -271,7 +285,7 @@ func (h *handler) release(id uuid.UUID, class int) {
 	counts := h.active[id]
 	counts[class]--
 	h.total--
-	if counts[0]+counts[1] == 0 {
+	if counts[0]+counts[1]+counts[2] == 0 {
 		delete(h.active, id)
 	} else {
 		h.active[id] = counts

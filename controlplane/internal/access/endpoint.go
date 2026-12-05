@@ -92,9 +92,9 @@ func (s *Server) endpoint(w http.ResponseWriter, r *http.Request, id uuid.UUID) 
 		endpointError(w, http.StatusNotFound, "not_found", "endpoint route not found", requestID)
 		return
 	}
-	socket, token, ok := s.targets.Target(id)
+	token, dial, ok := s.targets.Target(workload.MachineID, id)
 	if !ok {
-		endpointError(w, http.StatusServiceUnavailable, "unavailable", "endpoint isn't ready on this machine", requestID)
+		endpointError(w, http.StatusServiceUnavailable, "unavailable", "endpoint isn't ready on its machine", requestID)
 		return
 	}
 	// A key's rate limit (ADR-0034), taken only by requests that would reach the model server.
@@ -112,7 +112,7 @@ func (s *Server) endpoint(w http.ResponseWriter, r *http.Request, id uuid.UUID) 
 	r = r.Clone(r.Context())
 	r.Header.Del("Cookie")
 	r.Header.Set("X-Request-ID", requestID)
-	proxy := s.proxy(socket, token)
+	proxy := s.proxy(dial, token)
 	rewrite := proxy.Rewrite
 	proxy.Rewrite = func(pr *httputil.ProxyRequest) {
 		rewrite(pr)

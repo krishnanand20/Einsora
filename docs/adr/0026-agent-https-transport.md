@@ -52,7 +52,8 @@ to the existing agent loop. Remote error text never becomes the client's error m
   A signature from a trusted CA remains insufficient without registration and revocation checks.
   Its bootstrap route permits server-authenticated TLS; Sync/Output still require verified mTLS.
 - Enrollment must supply the correct regional endpoint and trust roots. There is no plaintext,
-  skip-verification, or redirect fallback. Endpoint/notebook relaying remains separate Phase 2 work.
+  skip-verification, or redirect fallback. Endpoint and notebook relaying runs over this transport
+  ([ADR-0035](0035-relay-to-other-machines.md)).
 - The current client permits about 40 seconds per call, with server writes bounded at 45 seconds;
   this fits the hub's default long poll. Request authorization is checked before dispatch; an
   authorized request already in flight can complete its store update while revocation races it,

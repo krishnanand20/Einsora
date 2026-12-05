@@ -90,9 +90,9 @@ An authorized in-flight store update can race revocation, as described in 0026.
   history, certificate status/expiry and confirmed revocation. Passwords/tokens never enter
   query/mutation caches or browser storage; pending creation is aborted when leaving the page.
 - Automatic machine-certificate renewal is built ([0028](0028-automatic-agent-certificate-renewal.md)).
-  Regional leader routing with Postgres, mixed-machine live verification, and notebook/inference
-  relaying remain separate work. Remote workloads currently expose lifecycle and logs through the control plane, not an
-  interactive notebook or inference connection.
+  Regional leader routing with Postgres and mixed-machine live verification remain separate work.
+  Notebooks and endpoints on remote machines open through the relay
+  ([ADR-0035](0035-relay-to-other-machines.md)).
 
 ## Alternatives considered
 

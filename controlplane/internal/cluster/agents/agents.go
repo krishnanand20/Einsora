@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -73,6 +74,7 @@ type Hub struct {
 
 	mu       sync.Mutex
 	sessions map[uuid.UUID]*session
+	relays   map[uuid.UUID]protocol.Relay // each remote machine's relay connection (ADR-0035)
 }
 
 // session is what the hub knows about one machine's agent since the hub started: runtime state,
@@ -87,9 +89,9 @@ type session struct {
 	generation    uint64 // bumped whenever the machine's desired state may have changed
 	wake          chan struct{}
 	statusesKnown bool // a sync has reported the agent's complete status
-	// local means the agent runs in this process, on this machine: its workloads' ports are
-	// reachable at the loopback address (ADR-0017). Remote machines are reached through the relay
-	// (Phase 2), never by their reported ports.
+	// local means the agent runs in this process, on this machine: its workloads' sockets are
+	// reachable here (ADR-0017). Remote machines' workloads are reached through their relay
+	// (ADR-0035), never by the sockets they report.
 	local bool
 	// inventoryRefused means the last report didn't fit the machine: it isn't offered for placement.
 	inventoryRefused bool
@@ -144,7 +146,8 @@ func New(st store.Store, cat *catalog.Catalog, opts Options, log *slog.Logger, n
 	if opts.OutputMaxBytes <= 0 {
 		opts.OutputMaxBytes = DefaultOutputMaxBytes
 	}
-	return &Hub{store: st, catalog: cat, opts: opts, log: log, now: now, started: now(), sessions: map[uuid.UUID]*session{}}
+	return &Hub{store: st, catalog: cat, opts: opts, log: log, now: now, started: now(), sessions: map[uuid.UUID]*session{},
+		relays: map[uuid.UUID]protocol.Relay{}}
 }
 
 // Session times keep Go's monotonic clock reading (no .UTC(), which strips it), so a change of the
@@ -271,10 +274,10 @@ func (h *Hub) Sync(ctx context.Context, id uuid.UUID, req protocol.SyncRequest) 
 	return h.sync(ctx, id, req, false)
 }
 
-// sync is Sync, from the agent in this process (local) or another machine's. Only a local agent's
-// workloads are reached at the loopback address, so only its statuses keep how to reach them
-// (ADR-0017): a remote agent's would send the workload's token off its machine, and name ports on
-// this one.
+// sync is Sync, from the agent in this process (local) or another machine's. A ready workload's
+// token is kept, for the access proxy; its socket only from the local agent (ADR-0017): a remote
+// agent's names a file on its own machine, which means nothing here, and its workloads are reached
+// through its relay (ADR-0035).
 func (h *Hub) sync(ctx context.Context, id uuid.UUID, req protocol.SyncRequest, local bool) (protocol.SyncResponse, error) {
 	if req.Version != protocol.Version {
 		return protocol.SyncResponse{}, domain.Errorf(domain.CodeInvalid, "protocol version %d isn't supported; this control plane speaks %d", req.Version, protocol.Version)
@@ -303,9 +306,15 @@ func (h *Hub) sync(ctx context.Context, id uuid.UUID, req protocol.SyncRequest, 
 		default:
 			st.State, st.Code = protocol.StateFailed, "" // an unknown state reads as a problem
 		}
-		if a := st.Access; a != nil && (!local || st.State != protocol.StateReady || !filepath.IsAbs(a.Socket) ||
-			filepath.Clean(a.Socket) != a.Socket || len(a.Socket) > protocol.MaxSocketPath || a.Token == "" || len(a.Token) > 512) {
-			st.Access = nil
+		if a := st.Access; a != nil {
+			switch {
+			case st.State != protocol.StateReady || a.Token == "" || len(a.Token) > 512:
+				st.Access = nil
+			case !local:
+				st.Access = &protocol.Access{Token: a.Token}
+			case !filepath.IsAbs(a.Socket) || filepath.Clean(a.Socket) != a.Socket || len(a.Socket) > protocol.MaxSocketPath:
+				st.Access = nil
+			}
 		}
 		statuses[st.ID] = st
 	}
@@ -663,20 +672,56 @@ func (h *Hub) Observe(ctx context.Context, ref cluster.Ref) (cluster.Observed, s
 	return cluster.ObservedProgressing, protocol.ProgressReason(st.Code), nil
 }
 
-// Target is the Unix socket where the access proxy reaches a ready workload on this machine, and the
-// token its server expects (ADR-0017): only for a workload whose agent runs in this process and
-// reported it ready with access just now. The token is never stored or logged.
-func (h *Hub) Target(id uuid.UUID) (socket, token string, ok bool) {
+// Target is how the access proxy reaches workload id on machine, where the store placed it: the token
+// its server expects, and how to connect to it, its Unix socket for the agent in this process
+// (ADR-0017) or the machine's relay for another's (ADR-0035). Only that machine's agent answers,
+// only for a workload it was told to run, while it's online and reports it ready, and, for a remote
+// machine, while its relay is connected. The token is never stored or logged.
+func (h *Hub) Target(machine, id uuid.UUID) (token string, dial func(context.Context) (net.Conn, error), ok bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, s := range h.sessions {
-		st, has := s.statuses[id]
-		if !has || !s.local || !h.online(s) || st.State != protocol.StateReady || st.Access == nil {
-			continue
-		}
-		return st.Access.Socket, st.Access.Token, true
+	s, has := h.sessions[machine]
+	if !has || !h.online(s) || s.sent[id].mode != protocol.ModeRun {
+		return "", nil, false
 	}
-	return "", "", false
+	st, has := s.statuses[id]
+	if !has || st.State != protocol.StateReady || st.Access == nil {
+		return "", nil, false
+	}
+	if s.local {
+		socket := st.Access.Socket
+		return st.Access.Token, func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "unix", socket) }, true
+	}
+	r, has := h.relays[machine]
+	if !has {
+		return "", nil, false
+	}
+	select {
+	case <-r.Done():
+		return "", nil, false
+	default:
+	}
+	return st.Access.Token, func(ctx context.Context) (net.Conn, error) { return r.Dial(ctx, id) }, true
+}
+
+// Relay makes r machine's relay connection, replacing an earlier one, until it ends (ADR-0035). The
+// agent listener calls it once the machine's certificate and registration are checked.
+func (h *Hub) Relay(machine uuid.UUID, r protocol.Relay) {
+	h.mu.Lock()
+	old := h.relays[machine]
+	h.relays[machine] = r
+	h.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+	go func() {
+		<-r.Done()
+		h.mu.Lock()
+		if h.relays[machine] == r {
+			delete(h.relays, machine)
+		}
+		h.mu.Unlock()
+	}()
 }
 
 // RegisterLocal finds or creates the record of the control plane's own machine, owned by the tenant

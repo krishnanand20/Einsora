@@ -140,7 +140,9 @@ already running workload processes stay alive.
   on Unix sockets, is a later change. Any other program on the machine can still listen on loopback
   ports; Solo assumes a machine whose other users are trusted.
 - `*.localhost` must resolve to the loopback address. Chrome, Firefox, Safari, and curl do this; a
-  browser that doesn't can't open workloads until the relay (Phase 2) gives them real hostnames.
+  browser that doesn't can't open workloads until the proxy is served with real host names (Phase 2).
+  The relay ([ADR-0035](0035-relay-to-other-machines.md)) reaches workloads on other machines through
+  this proxy; it doesn't change where the proxy listens.
 - Proxy sessions live in memory: after a restart, the user opens the workload again from the
   dashboard. A session isn't checked against the user's access again until it ends, so a user
   removed from a tenant keeps an open notebook tab for up to 12 hours, or until it stops. Tickets live

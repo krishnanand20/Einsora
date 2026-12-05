@@ -192,5 +192,7 @@ go test -race ./internal/agent/transport
 [ADR-0027](../docs/adr/0027-agent-enrollment-and-credentials.md) adds the opt-in listener, private CA/key persistence,
 short-lived tokens, same-machine renewal and revocation, and `einsora agent`.
 `einsora enroll-token` manages enrollment on the control-plane host using its private database.
-Follow the [Lab agent runbook](../docs/runbooks/lab-agents.md); remote notebook/inference relaying is still planned.
+Follow the [Lab agent runbook](../docs/runbooks/lab-agents.md). Notebooks and endpoints on remote machines open
+through each agent's relay ([ADR-0035](../docs/adr/0035-relay-to-other-machines.md), `relay.go`), which the same
+`go test -race ./internal/agent/transport` covers, end to end through the access proxy.
 The Solo/dev entry points expose it only with explicit listener and URL settings.

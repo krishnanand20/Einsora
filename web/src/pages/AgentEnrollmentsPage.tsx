@@ -122,7 +122,7 @@ export function AgentEnrollmentsPage() {
       <h1 className="page-heading">Agent enrollment</h1>
       <p className="muted">
         Add a Mac or Linux machine to your account, or renew an existing machine's certificate. Machines stay private.
-        Remote workload logs and lifecycle are available; interactive notebook and inference access needs the planned relay.
+        Notebooks and endpoints on these machines open like local ones, through each machine's relay, from a browser on the control-plane host.
       </p>
 
       {!settings.enabled && (

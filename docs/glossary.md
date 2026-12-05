@@ -57,6 +57,7 @@
 | **Reconcile** | One controller pass that makes the runtime match intent: admit, observe, park, remove |
 | **Redaction** | Replacing a secret (a password or token, for example inside a model URI) with `REDACTED` in an export. Every redaction is listed in the export, so nothing is removed silently. |
 | **Region** | One location (a home, an office, a datacenter) within a deployment. Every workload lives in exactly one, and Solo has one called `local` (ADR-0009). |
+| **Relay** | A remote agent's second outbound connection to the control plane, through which the access proxy opens connections to that machine's ready workloads, and nothing else on it. Nothing listens on the machine, so it works behind NAT (ADR-0035). |
 | **Request ID** | An ID the server generates for every request, returned in `X-Request-ID` and in error bodies (`request_id`). The same ID is on every log line for that request, with the tenant and subject, so an operator can find exactly what happened and check whose request it was. |
 | **Role** | What an account may do in its team: **owner** (runs the instance; acts in every team), **admin** (sees every workload in the team; invites and manages members and machines), or **member** (sees their own workloads) (ADR-0029). Not runtime isolation. |
 | **Runtime** | How a catalog image runs on a kind of accelerator: for an endpoint, its server and the model format it loads, such as vLLM or MLX with safetensors, or llama.cpp with GGUF on Apple Silicon, NVIDIA, or CPU |

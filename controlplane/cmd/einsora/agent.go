@@ -177,7 +177,9 @@ func networkAgentServer(cfg config.Config, log *slog.Logger, st store.Store, cat
 		return nil, err
 	}
 	pool.AddCert(root)
-	h, err := transport.NewHandler(hub, transport.Options{Authorize: svc.AuthorizeAgent, Renew: svc.RenewAgentCertificate, Log: log})
+	// Each machine's relay goes to the hub, which the access proxy reaches its workloads through (ADR-0035).
+	h, err := transport.NewHandler(hub, transport.Options{Authorize: svc.AuthorizeAgent, Renew: svc.RenewAgentCertificate,
+		Relay: hub.Relay, Log: log})
 	if err != nil {
 		return nil, err
 	}
@@ -322,9 +324,12 @@ func runRemoteAgent(ctx context.Context, args []string) error {
 		return errors.New("no configured workload driver is available on this machine")
 	}
 	log.Info("connecting machine agent", "machine_id", creds.MachineID)
+	ag := agent.New(conn, drivers, inventory.Detect, "dev", log)
 	return runAll(ctx,
-		agent.New(conn, drivers, inventory.Detect, "dev", log).Run,
-		func(ctx context.Context) error { return renewCertificate(ctx, path, creds, conn, log, time.Now) })
+		ag.Run,
+		func(ctx context.Context) error { return renewCertificate(ctx, path, creds, conn, log, time.Now) },
+		// The relay (ADR-0035): the control plane reaches this machine's ready workloads through it.
+		func(ctx context.Context) error { return conn.Relay(ctx, ag.Socket, log.With("component", "relay")) })
 }
 
 func remoteCredentials(ctx context.Context, path, server, pin, token string, reenroll bool, expected uuid.UUID) (agentidentity.Credentials, error) {

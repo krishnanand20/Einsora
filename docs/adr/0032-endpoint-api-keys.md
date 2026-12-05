@@ -49,8 +49,9 @@ the access proxy, only for the endpoint it was made for, and only on that endpoi
   workload's ID is never reused).
 - Still to build for the gateway: failover to another replica or CPU (ADR-0010). Request and token
   counts per key are [ADR-0033](0033-request-and-token-counts.md), and rate limits per key
-  [ADR-0034](0034-rate-limits-per-endpoint-key.md). Endpoints are still reachable only on the control plane's machine
-  until the relay (Phase 2).
+  [ADR-0034](0034-rate-limits-per-endpoint-key.md). Endpoints on any machine are served through the
+  relay ([ADR-0035](0035-relay-to-other-machines.md)), but callers still reach the gateway only on the
+  control plane's machine until it's served to other computers (Phase 2).
 
 ## Alternatives considered
 

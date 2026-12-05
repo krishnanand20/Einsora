@@ -3,7 +3,11 @@ package agents_test
 import (
 	"context"
 	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -489,15 +493,50 @@ func TestStaleStatusesAreNotTheAnswer(t *testing.T) {
 	}
 }
 
-// The access proxy reaches only the in-process agent's workloads, at their Unix sockets, and only
-// while they're ready (ADR-0017). A remote agent's report never names a socket here, or keeps a token.
-func TestTargetsAreLocalOnly(t *testing.T) {
+// fakeRelay is a machine's relay connection: it records what it was asked to reach.
+type fakeRelay struct {
+	done   chan struct{}
+	once   sync.Once
+	mu     sync.Mutex
+	dialed []uuid.UUID
+}
+
+func newFakeRelay() *fakeRelay { return &fakeRelay{done: make(chan struct{})} }
+
+func (r *fakeRelay) Dial(_ context.Context, id uuid.UUID) (net.Conn, error) {
+	r.mu.Lock()
+	r.dialed = append(r.dialed, id)
+	r.mu.Unlock()
+	c, other := net.Pipe()
+	_ = other.Close()
+	return c, nil
+}
+func (r *fakeRelay) Done() <-chan struct{} { return r.done }
+func (r *fakeRelay) Close() error          { r.once.Do(func() { close(r.done) }); return nil }
+
+// The access proxy reaches a ready workload only through the machine the store placed it on, and
+// only one that machine was told to run: the in-process agent's at its Unix socket (ADR-0017),
+// another machine's through its relay, with the token its agent reported, never its socket
+// (ADR-0035).
+func TestTargets(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	w := f.place(t, f.owner, domain.KindNotebook, "cpu-2c-8g", domain.StateRunning)
-	sync := func(local bool, st protocol.Status) {
+	parked := f.place(t, f.owner, domain.KindNotebook, "cpu-2c-8g", domain.StateStopped)
+	dir, err := os.MkdirTemp("", "ag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "jupyter.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	report := func(local bool, sts ...protocol.Status) {
 		t.Helper()
-		req := protocol.SyncRequest{Version: protocol.Version, Inventory: mac(), Statuses: []protocol.Status{st}}
+		req := protocol.SyncRequest{Version: protocol.Version, Inventory: mac(), Statuses: sts}
 		var err error
 		if local {
 			_, err = f.hub.Conn(f.machine.ID).Sync(ctx, req)
@@ -508,16 +547,32 @@ func TestTargetsAreLocalOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const sock = "/Users/o/.einsora/run/1a2b3c4d/jupyter.sock"
 	ready := protocol.Status{ID: w.ID, Attempt: 1, State: protocol.StateReady, Access: &protocol.Access{Socket: sock, Token: "t0ken"}}
-
-	sync(true, ready)
-	if socket, token, ok := f.hub.Target(w.ID); !ok || socket != sock || token != "t0ken" {
-		t.Errorf("the local agent's ready workload: %q %q %v", socket, token, ok)
+	claimed := protocol.Status{ID: parked.ID, Attempt: 1, State: protocol.StateReady, Access: &protocol.Access{Socket: sock, Token: "t0ken"}}
+	reachable := func(machine, id uuid.UUID) bool {
+		t.Helper()
+		_, _, ok := f.hub.Target(machine, id)
+		return ok
 	}
-	sync(false, ready)
-	if _, _, ok := f.hub.Target(w.ID); ok {
-		t.Error("a remote agent's report was taken as a loopback address")
+
+	report(true, ready, claimed)
+	token, dial, ok := f.hub.Target(f.machine.ID, w.ID)
+	if !ok || token != "t0ken" {
+		t.Fatalf("the local agent's ready workload: %q %v", token, ok)
+	}
+	if c, err := dial(ctx); err != nil {
+		t.Errorf("dialing its socket: %v", err)
+	} else {
+		_ = c.Close()
+	}
+	if reachable(uuid.New(), w.ID) {
+		t.Error("reached through another machine")
+	}
+	if reachable(f.machine.ID, parked.ID) {
+		t.Error("reached a workload its machine was told to park, because its agent said it was ready")
+	}
+	if reachable(f.machine.ID, uuid.New()) {
+		t.Error("reached a workload the agent never reported")
 	}
 	for name, st := range map[string]protocol.Status{
 		"a relative socket": {ID: w.ID, Attempt: 1, State: protocol.StateReady, Access: &protocol.Access{Socket: "run/jupyter.sock", Token: "t0ken"}},
@@ -526,12 +581,42 @@ func TestTargetsAreLocalOnly(t *testing.T) {
 		"no token":          {ID: w.ID, Attempt: 1, State: protocol.StateReady, Access: &protocol.Access{Socket: sock}},
 		"not ready":         {ID: w.ID, Attempt: 1, State: protocol.StateProgressing, Access: &protocol.Access{Socket: sock, Token: "t0ken"}},
 	} {
-		sync(true, st)
-		if _, _, ok := f.hub.Target(w.ID); ok {
+		report(true, st)
+		if reachable(f.machine.ID, w.ID) {
 			t.Errorf("%s: reachable", name)
 		}
 	}
-	if _, _, ok := f.hub.Target(uuid.New()); ok {
-		t.Error("a workload the agent never reported is reachable")
+
+	// Another machine: only through its relay, never at the socket it names.
+	report(false, ready)
+	if reachable(f.machine.ID, w.ID) {
+		t.Error("a remote machine's workload without a relay was reachable")
+	}
+	first, second := newFakeRelay(), newFakeRelay()
+	f.hub.Relay(f.machine.ID, first)
+	token, dial, ok = f.hub.Target(f.machine.ID, w.ID)
+	if !ok || token != "t0ken" {
+		t.Fatalf("through the relay: %q %v", token, ok)
+	}
+	if c, err := dial(ctx); err != nil || len(first.dialed) != 1 || first.dialed[0] != w.ID {
+		t.Errorf("dialing through the relay: %v, asked for %v", err, first.dialed)
+	} else {
+		_ = c.Close()
+	}
+	f.hub.Relay(f.machine.ID, second) // the agent connected again
+	select {
+	case <-first.Done():
+	default:
+		t.Error("a replaced relay wasn't closed")
+	}
+	_, dial, _ = f.hub.Target(f.machine.ID, w.ID)
+	if c, err := dial(ctx); err != nil || len(second.dialed) != 1 {
+		t.Errorf("dialing through the new relay: %v", err)
+	} else {
+		_ = c.Close()
+	}
+	_ = second.Close()
+	if reachable(f.machine.ID, w.ID) {
+		t.Error("reachable through an ended relay")
 	}
 }

@@ -62,8 +62,9 @@ through the access proxy, which runs beside the agent backend in the controller'
 2. The proxy takes the ticket once, at that workload's host only, and sets a cookie for that host
    (`einsora_access`, HttpOnly, SameSite=Strict), backed by a session in memory. A session lasts 12 hours, or
    until the workload stops: it's bound to the server it opened, and the next run has a new token.
-3. Each request is forwarded to the socket and token the agent last reported for a ready workload
-   (`Hub.Target`), with `Authorization: token …` added, `Host` and `Origin` rewritten to `localhost`, and the
+3. Each request is forwarded to the workload on the machine the store placed it on, with the token its agent last
+   reported for it ready (`Hub.Target`): to its socket on the control plane's machine, or through its machine's
+   relay on another ([ADR-0035](../adr/0035-relay-to-other-machines.md)), with `Authorization: token …` added, `Host` and `Origin` rewritten to `localhost`, and the
    proxy's own cookie removed both ways. Connections to workloads aren't reused.
 
 Each workload is its own site (`w-<id>.localhost`), so a notebook's pages can't use the dashboard's session or
@@ -301,7 +302,7 @@ CLI commands take a workload's name or ID: a name is looked up among the caller'
 - **Machines** (agents): the in-process agent registers this machine and reports its inventory (built). The `/v1/machines` API, `einsora machines`, and the dashboard's Machines page (built). Network enrollment/renewal and revocation are built (ADR-0027); dashboard enrollment is built (0027); sharing levels (Phase 4) remain.
 - **Users, teams, invites**: local accounts, teams, roles, invites, limits per person, and the activity log (built, ADR-0029, ADR-0030, ADR-0031)
 - **Models:** `einsora-ml ingest` validates, then caches per machine or region (Phases 2–3)
-- **Access:** on the control plane's machine, the access proxy opens notebooks and serves endpoints to API tokens (built, ADR-0017). A relay through the control plane to workloads on other machines, and VM SSH (Phase 2).
+- **Access:** on the control plane's machine, the access proxy opens notebooks and serves endpoints to API tokens and endpoint keys (built, ADR-0017), on any of the region's machines through their agents' relays (built, ADR-0035). Serving it to other computers, and VM SSH (Phase 2).
 - **Usage API:** `GET /v1/usage` and `/v1/usage/teams`, hours per person, team, and class, never money (built, ADR-0030); fair share on top (Phase 4)
 - **Logs** ([ADR-0015](../adr/0015-logs-and-transparency.md)): workload output (native and Docker, [ADR-0024](../adr/0024-workload-output.md), with bounded local retention and explicit gaps in [ADR-0025](../adr/0025-bounded-driver-output.md)), and the per-team activity log (built, [ADR-0031](../adr/0031-activity-log.md))
 - **Operations:** `/metrics`, admission aging (Phase 3). Leader election is the region lease (built).
@@ -323,6 +324,17 @@ redirects and ambient proxies, and preserves cancellation for the existing agent
 The hub still computes intent from the store, scopes output to its placed machine/tenant/region,
 and never installs a remote worker's Unix socket as a local proxy target.
 
+**The relay** ([ADR-0035](../adr/0035-relay-to-other-machines.md), `transport/relay.go`): a remote agent
+also keeps `POST /agent/v1/relay` open, upgraded (`101`, `einsora-relay/1`) after the same authorization,
+and serves HTTP/2 on it with the roles reversed. Each connection the access proxy makes to a workload on
+that machine is one stream, `POST /relay/v1/workloads/{id}`, which the agent connects only to a ready
+workload's own Unix socket (`Agent.Socket`). The hub (`Hub.Relay`) keeps one relay per machine, and
+`Hub.Target` uses it only for a workload the store placed there, that the hub told the machine to run,
+and that its agent reports ready, with the token from the agent's sync, kept in memory only. Relay set-up
+has its own room in the per-machine limits. Every 10 seconds the listener authorizes the machine again
+and closes the relay, with its streams, if that fails; the agent reconnects with backoff (up to a
+minute). Pings find a dead relay within 45 seconds; at most 256 streams are open per machine.
+
 This component has real TLS/hub integration tests. Enrollment, persisted CA/certificate policy,
 revocation commands, listener configuration, and `einsora agent` are implemented in
 [ADR-0027](../adr/0027-agent-enrollment-and-credentials.md). The listener remains disabled unless configured.
@@ -340,5 +352,5 @@ one-time in-memory secrets and history. Machine views expose only certificate st
 revocation timestamps; local agents omit this metadata. Revocation requires confirmation. Passwords
 and tokens are excluded from query/mutation caches and storage, and navigation cancels pending
 creation. Generated commands bind `-machine-id` before a worker changes its identity, and renewal
-preserves its current key until a replacement succeeds. Interactive workload relaying remains
-planned.
+preserves its current key until a replacement succeeds. Notebooks and endpoints on remote machines
+open through the relay (above).

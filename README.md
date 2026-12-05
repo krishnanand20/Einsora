@@ -28,7 +28,7 @@ the CLI or dashboard and download a complete copy. Only secrets are redacted, an
 | Profile | For | Install |
 |---|---|---|
 | **Solo** | One person, one machine | One binary: `einsora up`, installed with a script or a package (the latest release candidate, `v0.1.0-rc.2`, is out), or built from source |
-| **Lab** | Classes, teams, home labs, small companies, with mixed Mac and Linux machines | `einsora up` on one machine and `einsora agent` on the rest ([Lab setup](docs/runbooks/lab-agents.md); relay and wider Lab features planned) |
+| **Lab** | Classes, teams, home labs, small companies, with mixed Mac and Linux machines | `einsora up` on one machine and `einsora agent` on the rest ([Lab setup](docs/runbooks/lab-agents.md); notebooks and endpoints on every machine open through the control plane; wider Lab features planned) |
 | **Datacenter** | Startups at scale, enterprises, big tech | Kubernetes with KubeVirt, KServe, and the GPU Operator ([deploy/](deploy/), [infra/](infra/)) |
 
 Every machine is **private by default**. Owners can share an idle machine with invited people, or with a

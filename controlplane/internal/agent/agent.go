@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -69,6 +70,9 @@ type Agent struct {
 	// startFailed keeps why an attempt couldn't start, reported for as long as it's asked for.
 	started     map[uuid.UUID]int64
 	startFailed map[uuid.UUID]protocol.Status
+	// sockets are the Unix sockets of the workloads the drivers last reported ready, for the relay
+	// (ADR-0035).
+	sockets atomic.Pointer[map[uuid.UUID]string]
 
 	// Output (ADR-0024): how far the control plane has each stream, sent one request at a time.
 	outMu      sync.Mutex
@@ -319,7 +323,25 @@ func (a *Agent) statuses(ctx context.Context) (map[uuid.UUID]held, error) {
 			out[st.ID] = held{Status: st, driver: d}
 		}
 	}
+	sockets := map[uuid.UUID]string{}
+	for id, h := range out {
+		if h.State == protocol.StateReady && h.Access != nil && h.Access.Socket != "" && len(h.others) == 0 {
+			sockets[id] = h.Access.Socket
+		}
+	}
+	a.sockets.Store(&sockets)
 	return out, nil
+}
+
+// Socket is the Unix socket of workload id, while the drivers last reported it ready: the only
+// thing the relay connects a stream to (ADR-0035).
+func (a *Agent) Socket(id uuid.UUID) (string, bool) {
+	m := a.sockets.Load()
+	if m == nil {
+		return "", false
+	}
+	socket, ok := (*m)[id]
+	return socket, ok
 }
 
 func (a *Agent) driver(name string) Driver {

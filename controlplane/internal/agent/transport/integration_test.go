@@ -105,13 +105,17 @@ func TestHTTPSHubIsolationDesiredStateAndOutput(t *testing.T) {
 	if err != nil || len(other.Workloads) != 0 {
 		t.Fatalf("another machine received desired state: %+v %v", other, err)
 	}
-	// Remote worker sockets/tokens must never be installed as local proxy targets.
+	// A remote machine's workload is reached only through its relay (ADR-0035), never at the socket
+	// its agent names: without a relay connected, it isn't reachable at all.
 	_, err = connA.Sync(ctx, protocol.SyncRequest{Version: protocol.Version, Generation: want.Generation, Applied: want.Generation, Statuses: []protocol.Status{{ID: w.ID, Attempt: w.Attempt, State: protocol.StateReady, Access: &protocol.Access{Socket: "/tmp/remote-private/server.sock", Token: "fixture-worker-token"}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, ok := hub.Target(w.ID); ok {
-		t.Fatal("remote agent installed a local socket target")
+	if _, _, ok := hub.Target(a.ID, w.ID); ok {
+		t.Fatal("a remote machine's workload was reachable without its relay")
+	}
+	if _, _, ok := hub.Target(b.ID, w.ID); ok {
+		t.Fatal("a workload was reachable through a machine it isn't placed on")
 	}
 	fixtureValue := strings.Repeat("f", 16)
 	piece := protocol.OutputRequest{Version: protocol.Version, Chunks: []protocol.OutputChunk{{ID: w.ID, Stream: domain.StreamStdout, Source: "remote-source", Data: []byte("https://example.test/?token=" + fixtureValue + "\n")}}}

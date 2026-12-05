@@ -25,6 +25,7 @@ const recheckEvery = 10 * time.Second
 
 type session struct {
 	workload uuid.UUID
+	machine  uuid.UUID // where it ran when opened; another machine's server is another server
 	tenant   uuid.UUID
 	user     uuid.UUID // the account that opened it; uuid.Nil without one (dev, OIDC): nothing to recheck
 	server   string    // the SHA-256 of the token of the server it opened: a new attempt has a new one

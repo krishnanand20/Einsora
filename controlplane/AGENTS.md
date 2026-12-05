@@ -45,11 +45,13 @@ internal/cluster/       Backend interface (runtime-neutral: Capacity, Run, Park,
   manifests/            pure builders that return Kubernetes objects as map[string]any
   fake/                 in-memory backend
   kube/                 client-go backend with server-side apply and a kind allowlist; builds manifests from specs
-  agents/               the agent backend (the hub): agents sync with it; desired state comes from the store
+  agents/               the agent backend (the hub): agents sync with it; desired state comes from the store;
+                        Target: where the access proxy reaches a workload (its socket here, or its machine's relay)
 internal/controller/    reconcile loop: admit → observe → park → remove; placement.go decides where workloads run
 internal/agent/         the node agent: syncs with the control plane and runs workloads through drivers
   protocol/             the Sync messages, status codes, and the fixed reasons they map to
-  transport/            bounded HTTPS/mTLS protocol.Conn and hub adapter (ADR-0026); registration/region/revocation authorization required
+  transport/            bounded HTTPS/mTLS protocol.Conn and hub adapter (ADR-0026); registration/region/revocation authorization required;
+                        relay.go: the relay, HTTP/2 over the agent's outbound connection, to remote workloads (ADR-0035)
   drivers/sim/          a driver that runs nothing (development and tests only)
   drivers/inventory/    CPUs, memory, and GPUs, per OS behind build tags
   drivers/identityfiles/ owner-only atomic key/identity envelopes (ADR-0027)
@@ -112,7 +114,7 @@ told); and `domain` imports nothing internal.
 The [roadmap's Phase 1 task breakdown](../docs/roadmap.md#task-breakdown-the-solo-foundation-next-code-change)
 has the full list. Until it lands:
 
-- **Profiles and agents (ADR-0012, ADR-0013, ADR-0016):** don't assume Kubernetes, Postgres, or Linux outside their own packages. Everything above `cluster.Backend` and `store.Store` must work with the agent backend and SQLite. Networked agents with pinned enrollment, mutual TLS, persisted credentials and manual renewal are implemented (Phase 2, ADR-0027); dashboard enrollment and automatic renewal (ADR-0028) are built; mixed-machine verification remains.
+- **Profiles and agents (ADR-0012, ADR-0013, ADR-0016):** don't assume Kubernetes, Postgres, or Linux outside their own packages. Everything above `cluster.Backend` and `store.Store` must work with the agent backend and SQLite. Networked agents with pinned enrollment, mutual TLS, persisted credentials and manual renewal are implemented (Phase 2, ADR-0027); dashboard enrollment and automatic renewal (ADR-0028) are built, and the relay to remote workloads (ADR-0035); mixed-machine verification remains.
 - **Regions (ADR-0009):** don't write code that assumes one region. Every workload, machine, and usage record carries one; the controller reconciles `Options.Region` only; regional queries (`WorkloadsInStates`, `GPUsAllocated`) take a `region` parameter.
 - **Fallbacks (ADR-0010):** don't treat the requested class (`gpu_class`) as the class that runs. Capacity, usage accounting, and display use `placed_class`, which the controller's `place` step records at admission, as `controller/placement.go` chose. `service.Transition` refuses provisioning or a metered state for an unplaced workload.
 - **Sharing (ADR-0014):** invite lists will join `Machine.CanHost`, and per-machine trust the placement in `controller/placement.go`. Keep placement logic there, in one place.

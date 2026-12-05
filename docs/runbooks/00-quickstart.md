@@ -316,8 +316,9 @@ go in `model_uri` or the endpoint URL. They are removed before the model-serving
 which loads the validated local snapshot offline. Snapshots stay private to each workload; stopping
 or deleting an endpoint removes its model data. A key's or token's expiry, revocation, and its account's
 disablement apply to every inference request. Response headers identify region, actual compute class,
-and whether a fallback was used. This access path is local to the control plane's machine; remote
-relaying is Phase 2.
+and whether a fallback was used. Call it on the control plane's machine: an endpoint on another of
+its machines answers through that machine's relay ([ADR-0035](../adr/0035-relay-to-other-machines.md)),
+and serving it to other computers is Phase 2.
 
 ### Run a GGUF model with llama.cpp
 

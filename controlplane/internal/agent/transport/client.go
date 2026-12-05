@@ -29,6 +29,7 @@ type Conn struct {
 	tls     *tls.Config // without its client certificate, which each client is built with
 	machine uuid.UUID
 	client  atomic.Pointer[http.Client]
+	cert    atomic.Pointer[tls.Certificate] // the client certificate now, for the relay (relay.go)
 	now     func() time.Time
 }
 
@@ -68,6 +69,7 @@ func NewConn(endpoint string, config *tls.Config) (*Conn, error) {
 	}
 	c := &Conn{base: u.String(), tls: cfg, machine: machine, now: now}
 	c.client.Store(c.newClient(first))
+	c.cert.Store(&first)
 	return c, nil
 }
 
@@ -95,6 +97,7 @@ func (c *Conn) SetCertificate(cert tls.Certificate) error {
 		return errors.New("a renewed certificate must be the same machine's")
 	}
 	old := c.client.Swap(c.newClient(cert))
+	c.cert.Store(&cert) // the relay connects with it next time; the control plane ends the old one
 	old.CloseIdleConnections()
 	return nil
 }

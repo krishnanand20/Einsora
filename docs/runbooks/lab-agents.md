@@ -2,8 +2,10 @@
 
 This implements the first network-agent part of Phase 2 ([ADR-0027](../adr/0027-agent-enrollment-and-credentials.md)).
 Local TLS/SQLite tests cover enrollment, reconnects, renewal and revocation. Verification across
-real mixed Mac/Linux machines is pending. Remote notebook/inference access needs the planned relay;
-lifecycle, placement and output logs are available now.
+real mixed Mac/Linux machines is pending. Notebooks and endpoints on every joined machine open from
+the dashboard through the control plane: each agent keeps a relay to it over the same listener, with
+nothing to configure and no port opened on the worker ([ADR-0035](../adr/0035-relay-to-other-machines.md)).
+They open in a browser on the control-plane host; opening them from other computers is next.
 
 ## Control-plane host
 
@@ -68,6 +70,9 @@ the response was lost, mint it with `-machine <original-machine-id>` from the or
 `einsora machines` shows the registered machine after its first inventory report. Placement still
 uses ownership, region, driver isolation and explicit compute classes; joining never enables sharing.
 Use the normal workload API/CLI to launch and read `einsora logs <workload>` and its timeline.
+Open its notebooks and endpoints from the dashboard on the control-plane host, as for local ones. The
+agent's log says `relay connected`; while it reconnects, a workload there answers that it isn't ready
+on its machine.
 
 ## Renew or revoke
 

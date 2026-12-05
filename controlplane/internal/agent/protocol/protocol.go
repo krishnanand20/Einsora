@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 
 	"github.com/google/uuid"
 
@@ -23,6 +24,17 @@ type Conn interface {
 	Sync(ctx context.Context, req SyncRequest) (SyncResponse, error)
 	// Output sends workloads' output to be kept (ADR-0024). Unlike Sync, it answers at once.
 	Output(ctx context.Context, req OutputRequest) (OutputResponse, error)
+}
+
+// Relay reaches a remote machine's workloads through its agent's relay connection (ADR-0035): the
+// agent dials out, so machines behind NAT need no open port. The control plane names a workload;
+// the agent connects to that workload's own server, only one it runs and that's ready.
+type Relay interface {
+	// Dial opens a connection to the server of workload on the relay's machine.
+	Dial(ctx context.Context, workload uuid.UUID) (net.Conn, error)
+	// Done is closed once the relay connection has ended.
+	Done() <-chan struct{}
+	Close() error
 }
 
 // What one Output request may carry.
@@ -174,7 +186,8 @@ type Status struct {
 	State   State     `json:"state"`
 	Code    Code      `json:"code,omitempty"`
 	// Access is where a ready workload's web server listens on its machine, and the token it
-	// expects (ADR-0017). The control plane keeps it in memory only, for its access proxy.
+	// expects (ADR-0017). The control plane keeps it in memory only, for its access proxy: a remote
+	// machine's token only, which the proxy sends through the relay (ADR-0035), never its socket.
 	Access *Access `json:"access,omitempty"`
 }
 
