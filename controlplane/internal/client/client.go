@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"mime"
 	"net"
 	"net/http"
@@ -33,7 +34,22 @@ type Client struct {
 	// because anyone on the network path could read the token.
 	InsecureHTTP bool
 	HTTP         *http.Client
+	// MaxAttempts is how many times a request is sent when the server is unavailable or busy (503,
+	// 429, 502, 504) or the connection is lost: 0 means 4. A POST or PATCH is sent again only with
+	// an Idempotency-Key, so it never runs twice (ADR-0037).
+	MaxAttempts int
+	// sleep waits between attempts; tests replace it.
+	sleep func(context.Context, time.Duration) error
 }
+
+const (
+	defaultAttempts = 4
+	firstBackoff    = 500 * time.Millisecond
+	maxBackoff      = 8 * time.Second
+	// maxRetryAfter is the longest Retry-After the client waits out by itself; past it, the error
+	// says how long the server asked for, and the user decides.
+	maxRetryAfter = 10 * time.Second
+)
 
 // FromEnv reads EINSORA_API_URL, EINSORA_TOKEN, EINSORA_DEV_TENANT, EINSORA_TEAM, and EINSORA_INSECURE_HTTP.
 func FromEnv(getenv func(string) string) *Client {
@@ -116,6 +132,9 @@ type Workload struct {
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 	CreatedBy   string    `json:"created_by"`
+	// Fallback and FallbackAfter: other classes it accepts, and after how long (ADR-0037).
+	Fallback      []string `json:"fallback"`
+	FallbackAfter string   `json:"fallback_after"`
 	// JSON is the workload exactly as the server sent it, with every field, for -json output.
 	JSON json.RawMessage `json:"-"`
 }
@@ -138,27 +157,88 @@ type Event struct {
 	At     time.Time `json:"at"`
 }
 
+// IdempotencyKeyHeader makes a POST safe to send again (ADR-0037).
+const IdempotencyKeyHeader = "Idempotency-Key"
+
 // do sends a request, with in as its JSON body if it isn't nil, and returns the response if it
-// succeeded, or the API's error.
+// succeeded, or the API's error. See doKeyed.
 func (c *Client) do(ctx context.Context, method, path string, in any) (*http.Response, error) {
-	var reqBody io.Reader
+	return c.doKeyed(ctx, method, path, in, "")
+}
+
+// doKeyed is do with an Idempotency-Key, if key isn't empty. A request that's safe to send again
+// (a read, a PUT or DELETE, or one with a key) is sent again, with growing, randomized waits, when
+// the server is unavailable or busy or the connection is lost.
+func (c *Client) doKeyed(ctx context.Context, method, path string, in any, key string) (*http.Response, error) {
+	var body []byte
 	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
+		var err error
+		if body, err = json.Marshal(in); err != nil {
 			return nil, err
 		}
-		reqBody = bytes.NewReader(b)
+	}
+	again := key != ""
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodOptions:
+		again = true
+	}
+	attempts := c.MaxAttempts
+	if attempts <= 0 {
+		attempts = defaultAttempts
+	}
+	sleep := c.sleep
+	if sleep == nil {
+		sleep = sleepCtx
+	}
+	for attempt := 1; ; attempt++ {
+		resp, retryAfter, transient, err := c.send(ctx, method, path, body, in != nil, key)
+		if err == nil {
+			return resp, nil
+		}
+		if !again || !transient || attempt >= attempts || ctx.Err() != nil || retryAfter > maxRetryAfter {
+			return nil, err
+		}
+		// Full jitter (each wait random up to the doubling bound), so many clients that failed
+		// together don't come back together; never sooner than the server asked.
+		bound := min(maxBackoff, firstBackoff<<(attempt-1))
+		wait := max(time.Duration(rand.Int64N(int64(bound))+1), retryAfter) //nolint:gosec // jitter for backing off; it needs no secrecy
+		if sleep(ctx, wait) != nil {
+			return nil, err
+		}
+	}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// send sends a request once. transient says whether a failure may pass if it's sent again, and
+// retryAfter is how long the server asked to wait, if it said.
+func (c *Client) send(ctx context.Context, method, path string, payload []byte, hasBody bool, key string) (resp *http.Response, retryAfter time.Duration, transient bool, err error) {
+	var reqBody io.Reader
+	if hasBody {
+		reqBody = bytes.NewReader(payload)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, reqBody)
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
-	if in != nil {
+	if hasBody {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if key != "" {
+		req.Header.Set(IdempotencyKeyHeader, key)
 	}
 	if c.Token != "" {
 		if !c.tokenSafe(req.URL) {
-			return nil, fmt.Errorf("refusing to send EINSORA_TOKEN over plain HTTP to %s: use https://, "+
+			return nil, 0, false, fmt.Errorf("refusing to send EINSORA_TOKEN over plain HTTP to %s: use https://, "+
 				"or set EINSORA_INSECURE_HTTP=true if you trust every network in between", req.URL.Host)
 		}
 		req.Header.Set("Authorization", "Bearer "+c.Token)
@@ -169,14 +249,15 @@ func (c *Client) do(ctx context.Context, method, path string, in any) (*http.Res
 	if c.Team != "" {
 		req.Header.Set(TeamHeader, c.Team)
 	}
-	resp, err := c.HTTP.Do(req)
+	got, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("reach %s: %w", c.BaseURL, err)
+		// The connection was refused, lost, or timed out: worth another try, if it's safe.
+		return nil, 0, ctx.Err() == nil, fmt.Errorf("reach %s: %w", c.BaseURL, err)
 	}
-	if resp.StatusCode/100 == 2 {
-		return resp, nil
+	if got.StatusCode/100 == 2 {
+		return got, 0, false, nil
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() { _ = got.Body.Close() }()
 	var body struct {
 		Error struct {
 			Code      string `json:"code"`
@@ -184,20 +265,34 @@ func (c *Client) do(ctx context.Context, method, path string, in any) (*http.Res
 			RequestID string `json:"request_id"`
 		} `json:"error"`
 	}
-	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body)
-	apiErr := &APIError{Status: resp.StatusCode, Code: body.Error.Code, Message: body.Error.Message, RequestID: body.Error.RequestID}
+	_ = json.NewDecoder(io.LimitReader(got.Body, 1<<20)).Decode(&body)
+	apiErr := &APIError{Status: got.StatusCode, Code: body.Error.Code, Message: body.Error.Message, RequestID: body.Error.RequestID}
 	if apiErr.RequestID == "" {
-		apiErr.RequestID = resp.Header.Get("X-Request-ID")
+		apiErr.RequestID = got.Header.Get("X-Request-ID")
 	}
 	if apiErr.Message == "" {
-		apiErr.Message = http.StatusText(resp.StatusCode)
+		apiErr.Message = http.StatusText(got.StatusCode)
 	}
-	return nil, apiErr
+	if s, err := strconv.Atoi(got.Header.Get("Retry-After")); err == nil && s > 0 {
+		retryAfter = time.Duration(s) * time.Second
+	}
+	switch got.StatusCode {
+	case http.StatusServiceUnavailable, http.StatusTooManyRequests, http.StatusBadGateway, http.StatusGatewayTimeout:
+		transient = true
+	case http.StatusConflict:
+		transient = apiErr.Code == "idempotency_key_in_use" // the first request's answer is moments away
+	}
+	return nil, retryAfter, transient, apiErr
 }
 
 // doJSON sends a request (see do) and decodes the response into dst.
 func (c *Client) doJSON(ctx context.Context, method, path string, in, dst any) error {
-	resp, err := c.do(ctx, method, path, in)
+	return c.doKeyedJSON(ctx, method, path, in, "", dst)
+}
+
+// doKeyedJSON is doJSON with an Idempotency-Key (see doKeyed).
+func (c *Client) doKeyedJSON(ctx context.Context, method, path string, in any, key string, dst any) error {
+	resp, err := c.doKeyed(ctx, method, path, in, key)
 	if err != nil {
 		return err
 	}
@@ -337,12 +432,17 @@ type LaunchInput struct {
 	Region       string `json:"region,omitempty"`         // empty: the catalog's default
 	ModelURI     string `json:"model_uri,omitempty"`      // endpoints only
 	SSHPublicKey string `json:"ssh_public_key,omitempty"` // VMs only
+	// Fallback is other classes it accepts, in order, once it has waited FallbackAfter (such as
+	// "10m"; empty: at once) for GPUClass (ADR-0037).
+	Fallback      []string `json:"fallback,omitempty"`
+	FallbackAfter string   `json:"fallback_after,omitempty"`
 }
 
-// Launch creates a workload. It starts pending: the controller places it and starts it.
+// Launch creates a workload. It starts pending: the controller places it and starts it. It's sent
+// with an Idempotency-Key, so sending it again after a lost answer never launches it twice.
 func (c *Client) Launch(ctx context.Context, in LaunchInput) (Workload, error) {
 	var w Workload
-	err := c.doJSON(ctx, http.MethodPost, "/v1/workloads", in, &w)
+	err := c.doKeyedJSON(ctx, http.MethodPost, "/v1/workloads", in, uuid.NewString(), &w)
 	return w, err
 }
 
@@ -361,14 +461,19 @@ func (c *Client) Delete(ctx context.Context, id string) (Workload, error) {
 	return c.act(ctx, http.MethodDelete, id, "")
 }
 
-// act asks for a change to a workload and returns its state once the request is accepted.
+// act asks for a change to a workload and returns its state once the request is accepted. A POST
+// (stop, start) carries an Idempotency-Key, so it's safe to send again.
 func (c *Client) act(ctx context.Context, method, id, suffix string) (Workload, error) {
 	path, err := workloadPath(id, suffix)
 	if err != nil {
 		return Workload{}, err
 	}
+	key := ""
+	if method == http.MethodPost {
+		key = uuid.NewString()
+	}
 	var w Workload
-	err = c.doJSON(ctx, method, path, nil, &w)
+	err = c.doKeyedJSON(ctx, method, path, nil, key, &w)
 	return w, err
 }
 

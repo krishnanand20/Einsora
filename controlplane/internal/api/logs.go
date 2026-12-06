@@ -26,6 +26,11 @@ type eventView struct {
 	To     domain.State `json:"to"`
 	Reason string       `json:"reason"`
 	At     time.Time    `json:"at"`
+	// The attempt and placement the workload had then (ADR-0037): what usage accounting counts.
+	// Absent before its first admission, and for events from before they were recorded.
+	Attempt     int64  `json:"attempt,omitempty"`
+	PlacedClass string `json:"placed_class,omitempty"`
+	MachineID   string `json:"machine_id,omitempty"`
 }
 
 type usageView struct {
@@ -36,6 +41,9 @@ type usageView struct {
 	GPUSeconds  int64         `json:"gpu_seconds"`
 	Region      domain.Region `json:"region"`
 	MachineID   string        `json:"machine_id,omitempty"` // the agent machine it ran on
+	// Attempt is the admission it was accounted for: an hour split between two placements is two
+	// records (ADR-0037). 0 for records from before attempts were recorded.
+	Attempt int64 `json:"attempt"`
 }
 
 type redactionView struct {
@@ -179,7 +187,8 @@ type exportView struct {
 func toEventViews(events []domain.Event) []eventView {
 	out := make([]eventView, len(events))
 	for i, e := range events {
-		out[i] = eventView{ID: e.ID, From: e.From, To: e.To, Reason: e.Reason, At: e.At}
+		out[i] = eventView{ID: e.ID, From: e.From, To: e.To, Reason: e.Reason, At: e.At,
+			Attempt: e.Attempt, PlacedClass: e.PlacedClass, MachineID: idOrEmpty(e.MachineID)}
 	}
 	return out
 }
@@ -224,7 +233,7 @@ func (s *Server) exportWorkload(w http.ResponseWriter, r *http.Request, p domain
 	}
 	for i, u := range exp.Usage {
 		view.Usage[i] = usageView{PeriodStart: u.PeriodStart, GPUClass: u.GPUClass, GPUCount: u.GPUCount,
-			Seconds: u.Seconds, GPUSeconds: u.GPUSeconds(), Region: u.Region, MachineID: idOrEmpty(u.MachineID)}
+			Seconds: u.Seconds, GPUSeconds: u.GPUSeconds(), Region: u.Region, MachineID: idOrEmpty(u.MachineID), Attempt: u.Attempt}
 	}
 	for i, rd := range exp.Redactions {
 		view.Redactions[i] = redactionView{Field: rd.Field, Reason: rd.Reason}

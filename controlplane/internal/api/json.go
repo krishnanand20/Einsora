@@ -35,6 +35,10 @@ type workloadView struct {
 	PlacedClass string        `json:"placed_class,omitempty"`
 	MachineID   string        `json:"machine_id,omitempty"`
 	Driver      string        `json:"driver,omitempty"`
+	// Fallback is the other classes it accepts, in order, once it has waited fallback_after (a
+	// duration, such as "10m0s") for gpu_class (ADR-0037). Absent when it waits for gpu_class only.
+	Fallback      []string `json:"fallback,omitempty"`
+	FallbackAfter string   `json:"fallback_after,omitempty"`
 }
 
 type listView[T any] struct {
@@ -93,11 +97,16 @@ func toWorkloadView(w domain.Workload) workloadView {
 		// Waiting to be placed again: a placement from an earlier run isn't where it will run.
 		w.PlacedClass, w.MachineID, w.Driver = "", uuid.Nil, ""
 	}
-	return workloadView{
+	v := workloadView{
 		ID: w.ID, Name: w.Name, Kind: w.Kind, State: w.State, ImageID: w.ImageID,
 		GPUClass: w.GPUClass, GPUCount: w.GPUCount, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, CreatedBy: w.CreatedBy,
 		Region: w.Region, PlacedClass: w.PlacedClass, MachineID: idOrEmpty(w.MachineID), Driver: w.Driver,
+		Fallback: w.Fallback,
 	}
+	if len(w.Fallback) > 0 {
+		v.FallbackAfter = w.FallbackAfter.String()
+	}
+	return v
 }
 
 func idOrEmpty(id uuid.UUID) string {
@@ -145,6 +154,9 @@ var statusByCode = map[domain.Code]int{
 	domain.CodeQuotaExceeded:     http.StatusConflict,
 	domain.CodeInvalidTransition: http.StatusConflict,
 	domain.CodeTooManyRequests:   http.StatusTooManyRequests,
+	// Idempotency-Key (ADR-0037, the IETF draft's statuses).
+	domain.CodeIdempotencyKeyInUse:  http.StatusConflict,
+	domain.CodeIdempotencyKeyReused: http.StatusUnprocessableEntity,
 }
 
 func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
@@ -154,8 +166,11 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 		if !ok {
 			status = http.StatusBadRequest
 		}
-		if status == http.StatusTooManyRequests {
+		switch {
+		case status == http.StatusTooManyRequests:
 			w.Header().Set("Retry-After", "60")
+		case de.Code == domain.CodeIdempotencyKeyInUse:
+			w.Header().Set("Retry-After", "1") // its answer is moments away
 		}
 		writeJSON(w, status, errorView{errorDetail{Code: string(de.Code), Message: de.Message, RequestID: requestID(r.Context())}})
 		return

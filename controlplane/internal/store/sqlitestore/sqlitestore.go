@@ -348,8 +348,8 @@ func (q *queries) GPUsHeld(ctx context.Context, tenantID uuid.UUID, gpuClass str
 	var n int
 	err := q.db.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(gpu_count), 0) FROM workloads
-		WHERE tenant_id = ? AND gpu_class = ? AND state IN (SELECT value FROM json_each(?))`,
-		tenantID, gpuClass, statesJSON(domain.StatesWhere(domain.State.HoldsQuota))).Scan(&n)
+		WHERE tenant_id = ? AND state IN (SELECT value FROM json_each(?)) AND `+quotaClassIs+``,
+		tenantID, statesJSON(domain.StatesWhere(domain.State.HoldsQuota)), statesJSON(domain.StatesWhere(domain.State.HoldsCapacity)), gpuClass).Scan(&n)
 	return n, err
 }
 
@@ -602,6 +602,59 @@ func (q *queries) UseAccessTicket(ctx context.Context, hash string, now time.Tim
 	return t, mapErr(err, "access ticket")
 }
 
+func (q *queries) GetIdempotencyKey(ctx context.Context, tenantID uuid.UUID, subject, key string) (domain.IdempotencyRecord, error) {
+	r := domain.IdempotencyRecord{TenantID: tenantID, Subject: subject, Key: key}
+	err := q.db.QueryRowContext(ctx, `SELECT request_hash, response_status, response_body, created_at FROM idempotency_keys
+		WHERE tenant_id = ? AND subject = ? AND idempotency_key = ?`, tenantID, subject, key).
+		Scan(&r.RequestHash, &r.Status, &r.Body, timeCol{&r.CreatedAt})
+	return r, mapErr(err, "idempotency key")
+}
+
+func (q *queries) InsertIdempotencyKey(ctx context.Context, r domain.IdempotencyRecord) error {
+	body := r.Body
+	if body == nil {
+		body = []byte{} // NOT NULL
+	}
+	_, err := q.db.ExecContext(ctx, `INSERT INTO idempotency_keys
+		(tenant_id, subject, idempotency_key, request_hash, response_status, response_body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		r.TenantID, r.Subject, r.Key, r.RequestHash, r.Status, body, ts(r.CreatedAt))
+	return mapErr(err, "idempotency key")
+}
+
+func (q *queries) CompleteIdempotencyKey(ctx context.Context, tenantID uuid.UUID, subject, key string, createdAt time.Time, status int, body []byte) error {
+	if body == nil {
+		body = []byte{}
+	}
+	res, err := q.db.ExecContext(ctx, `UPDATE idempotency_keys SET response_status = ?, response_body = ?
+		WHERE tenant_id = ? AND subject = ? AND idempotency_key = ? AND response_status = 0 AND created_at = ?`,
+		status, body, tenantID, subject, key, ts(createdAt))
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		if err != nil {
+			return err
+		}
+		return store.NotFound("idempotency key")
+	}
+	return nil
+}
+
+func (q *queries) DeleteIdempotencyKey(ctx context.Context, tenantID uuid.UUID, subject, key string, createdAt time.Time) error {
+	_, err := q.db.ExecContext(ctx, `DELETE FROM idempotency_keys WHERE tenant_id = ? AND subject = ? AND idempotency_key = ? AND created_at = ?`,
+		tenantID, subject, key, ts(createdAt))
+	return err
+}
+
+func (q *queries) DeleteIdempotencyKeysBefore(ctx context.Context, before time.Time) (int, error) {
+	res, err := q.db.ExecContext(ctx, `DELETE FROM idempotency_keys WHERE created_at < ?`, ts(before))
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 func (q *queries) DeleteExpiredAccessTickets(ctx context.Context, now time.Time) error {
 	_, err := q.db.ExecContext(ctx, `DELETE FROM access_tickets WHERE expires_at <= ?`, ts(now))
 	return err
@@ -772,12 +825,19 @@ func (q *queries) WorkloadsInStates(ctx context.Context, region domain.Region, s
 
 func (q *queries) SetPlacement(ctx context.Context, id uuid.UUID, placedClass string, machineID uuid.UUID, driver string) error {
 	var w domain.Workload
-	var region string
-	err := q.db.QueryRowContext(ctx, `SELECT tenant_id, region FROM workloads WHERE id = ?`, id).Scan(&w.TenantID, &region)
+	var region, fallback string
+	err := q.db.QueryRowContext(ctx, `SELECT id, tenant_id, region, gpu_class, fallback FROM workloads WHERE id = ?`, id).
+		Scan(&w.ID, &w.TenantID, &region, &w.GPUClass, &fallback)
 	if err != nil {
 		return mapErr(err, "workload")
 	}
 	w.Region = domain.Region(region)
+	if err := json.Unmarshal([]byte(fallback), &w.Fallback); err != nil {
+		return fmt.Errorf("workload %s fallback: %w", id, err)
+	}
+	if err := w.CheckClass(placedClass); err != nil {
+		return err
+	}
 	if machineID == uuid.Nil && driver != "" {
 		return domain.ErrDriverWithoutMachine
 	}
@@ -825,18 +885,19 @@ func (q *queries) WorkloadsForMetering(ctx context.Context, since time.Time) ([]
 // ---- events and usage
 
 func (q *queries) AppendEvent(ctx context.Context, e domain.Event) error {
-	_, err := q.db.ExecContext(ctx, `INSERT INTO workload_events (workload_id, from_state, to_state, reason, at)
-		VALUES (?, NULLIF(?, ''), ?, ?, ?)`,
-		e.WorkloadID, string(e.From), string(e.To), e.Reason, ts(e.At))
+	_, err := q.db.ExecContext(ctx, `INSERT INTO workload_events (workload_id, from_state, to_state, reason, at, attempt, placed_class, machine_id)
+		VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, NULLIF(?, ''), ?)`,
+		e.WorkloadID, string(e.From), string(e.To), e.Reason, ts(e.At), e.Attempt, e.PlacedClass, nullID(e.MachineID))
 	return mapErr(err, "workload")
 }
 
-const eventCols = `e.id, e.workload_id, COALESCE(e.from_state, ''), e.to_state, e.reason, e.at`
+const eventCols = `e.id, e.workload_id, COALESCE(e.from_state, ''), e.to_state, e.reason, e.at,
+	COALESCE(e.attempt, 0), COALESCE(e.placed_class, ''), COALESCE(e.machine_id, '')`
 
 func scanEvent(r scanner) (domain.Event, error) {
 	var e domain.Event
 	var from, to string
-	err := r.Scan(&e.ID, &e.WorkloadID, &from, &to, &e.Reason, timeCol{&e.At})
+	err := r.Scan(&e.ID, &e.WorkloadID, &from, &to, &e.Reason, timeCol{&e.At}, &e.Attempt, &e.PlacedClass, &e.MachineID)
 	e.From, e.To = domain.State(from), domain.State(to)
 	return e, err
 }
@@ -857,8 +918,8 @@ func (q *queries) InsertUsageIfAbsent(ctx context.Context, r domain.UsageRecord)
 		return false, store.InvalidRegion("usage record", r.Region)
 	}
 	res, err := q.db.ExecContext(ctx, `INSERT INTO usage_records (`+usageCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workload_id, period_start) DO NOTHING`,
-		r.WorkloadID, ts(r.PeriodStart), r.TenantID, r.GPUClass, r.GPUCount, r.Seconds, string(r.Region), nullID(r.MachineID))
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workload_id, period_start, attempt) DO NOTHING`,
+		r.WorkloadID, ts(r.PeriodStart), r.TenantID, r.GPUClass, r.GPUCount, r.Seconds, string(r.Region), nullID(r.MachineID), r.Attempt)
 	if err != nil {
 		return false, err
 	}
@@ -866,14 +927,14 @@ func (q *queries) InsertUsageIfAbsent(ctx context.Context, r domain.UsageRecord)
 	return n == 1, err
 }
 
-const usageCols = `workload_id, period_start, tenant_id, gpu_class, gpu_count, seconds, region, machine_id`
+const usageCols = `workload_id, period_start, tenant_id, gpu_class, gpu_count, seconds, region, machine_id, attempt`
 
-const usageSelect = `workload_id, period_start, tenant_id, gpu_class, gpu_count, seconds, region, COALESCE(machine_id, '')`
+const usageSelect = `workload_id, period_start, tenant_id, gpu_class, gpu_count, seconds, region, COALESCE(machine_id, ''), attempt`
 
 func scanUsage(r scanner) (domain.UsageRecord, error) {
 	var u domain.UsageRecord
 	var region string
-	err := r.Scan(&u.WorkloadID, timeCol{&u.PeriodStart}, &u.TenantID, &u.GPUClass, &u.GPUCount, &u.Seconds, &region, &u.MachineID)
+	err := r.Scan(&u.WorkloadID, timeCol{&u.PeriodStart}, &u.TenantID, &u.GPUClass, &u.GPUCount, &u.Seconds, &region, &u.MachineID, &u.Attempt)
 	u.Region = domain.Region(region)
 	return u, err
 }
@@ -881,12 +942,12 @@ func scanUsage(r scanner) (domain.UsageRecord, error) {
 func (q *queries) Usage(ctx context.Context, tenantID uuid.UUID, from, to time.Time) ([]domain.UsageRecord, error) {
 	return collect(ctx, q, scanUsage, `SELECT `+usageSelect+` FROM usage_records
 		WHERE tenant_id = ? AND period_start >= ? AND period_start < ?
-		ORDER BY period_start, workload_id`, tenantID, ts(from), ts(to))
+		ORDER BY period_start, workload_id, attempt`, tenantID, ts(from), ts(to))
 }
 
 func (q *queries) UsageForWorkload(ctx context.Context, tenantID, workloadID uuid.UUID) ([]domain.UsageRecord, error) {
 	return collect(ctx, q, scanUsage, `SELECT `+usageSelect+` FROM usage_records
-		WHERE tenant_id = ? AND workload_id = ? ORDER BY period_start`, tenantID, workloadID)
+		WHERE tenant_id = ? AND workload_id = ? ORDER BY period_start, attempt`, tenantID, workloadID)
 }
 
 const outputStateCols = `workload_id, stream, source, next_offset, stored_bytes, lost_bytes, trimmed_bytes, expired_bytes`

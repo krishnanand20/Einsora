@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 
 import { api } from "../api/client";
 import type { CreateWorkload, WorkloadKind } from "../api/types";
-import { launchableClasses, modelField, runtimeFor } from "../workloads";
+import { fallbackClasses, launchableClasses, maxFallbacks, modelField, runtimeFor } from "../workloads";
 
 const kinds: { value: WorkloadKind; label: string }[] = [
   { value: "endpoint", label: "Model endpoint" },
@@ -20,6 +20,9 @@ export function LaunchPage() {
   const [imageId, setImageId] = useState("");
   const [region, setRegion] = useState("");
   const [classId, setClassId] = useState("");
+  // Fallbacks (ADR-0037), in the order ticked, and how long to wait for the class first.
+  const [fallback, setFallback] = useState<string[]>([]);
+  const [fallbackAfter, setFallbackAfter] = useState("");
   const create = useMutation({
     mutationFn: api.createWorkload,
     onSuccess: async () => {
@@ -40,6 +43,9 @@ export function LaunchPage() {
   const runtime = gpu && kind === "endpoint" ? runtimeFor(image, gpu.accelerator) : undefined;
   const server = runtime?.server;
   const model = modelField(runtime?.model_format);
+  const candidates = fallbackClasses(gpus, image, gpu);
+  const chosen = fallback.filter((id) => candidates.some((g) => g.id === id));
+  const cpuChosen = chosen.some((id) => candidates.find((g) => g.id === id)?.accelerator === "cpu");
 
   function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -54,6 +60,10 @@ export function LaunchPage() {
     };
     if (kind === "vm") input.ssh_public_key = String(f.get("ssh_public_key")).trim();
     if (kind === "endpoint") input.model_uri = String(f.get("model_uri")).trim();
+    if (chosen.length > 0) {
+      input.fallback = chosen;
+      if (fallbackAfter) input.fallback_after = fallbackAfter;
+    }
     create.mutate(input);
   }
 
@@ -122,6 +132,41 @@ export function LaunchPage() {
         </div>
         {gpus.length === 0 && <p className="muted">Nothing in this region can run this image.</p>}
         {server && <p className="muted">Served by {server} on this hardware.</p>}
+        {gpu && candidates.length > 0 && (
+          <fieldset className="fallbacks">
+            <legend>If it&apos;s busy</legend>
+            <p className="muted">
+              Other classes it may run on instead, tried in the order you tick them. With none ticked, it waits for{" "}
+              {gpu.display_name}. Its timeline and usage always say what it ran on.
+            </p>
+            {candidates.map((g) => {
+              const n = chosen.indexOf(g.id);
+              return (
+                <label key={g.id} className="check">
+                  <input
+                    type="checkbox"
+                    checked={n >= 0}
+                    disabled={n < 0 && chosen.length >= maxFallbacks}
+                    onChange={() => setFallback(n >= 0 ? chosen.filter((id) => id !== g.id) : [...chosen, g.id])}
+                  />
+                  {g.display_name}
+                  {n >= 0 && <span className="muted"> (#{n + 1})</span>}
+                </label>
+              );
+            })}
+            <label>
+              Use them
+              <select value={fallbackAfter} disabled={chosen.length === 0} onChange={(e) => setFallbackAfter(e.target.value)}>
+                <option value="">at once</option>
+                <option value="5m">after waiting 5 minutes</option>
+                <option value="15m">after waiting 15 minutes</option>
+                <option value="1h">after waiting an hour</option>
+                <option value="6h">after waiting 6 hours</option>
+              </select>
+            </label>
+            {cpuChosen && <p className="muted">CPU classes are much slower than GPUs: fine for small models and light notebooks.</p>}
+          </fieldset>
+        )}
         {kind === "vm" && (
           <label>
             SSH public key

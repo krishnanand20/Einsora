@@ -3,7 +3,9 @@ package service
 import (
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
@@ -22,6 +24,12 @@ type CreateWorkloadInput struct {
 	ModelURI     string              `json:"model_uri,omitempty"`      // endpoint only
 	// Region is where it runs and its data stays (ADR-0009); empty means the catalog's default.
 	Region domain.Region `json:"region,omitempty"`
+	// Fallback lists other classes the user accepts, in order, when gpu_class has no room (ADR-0010,
+	// ADR-0037): CPU classes among them. Empty means wait for gpu_class. Never used without asking.
+	Fallback []string `json:"fallback,omitempty"`
+	// FallbackAfter is how long to wait for gpu_class before trying Fallback, as a duration such as
+	// "10m"; empty means at once.
+	FallbackAfter string `json:"fallback_after,omitempty"`
 }
 
 func invalid(format string, args ...any) error {
@@ -36,6 +44,22 @@ func (in CreateWorkloadInput) validate() error {
 		return invalid("kind must be vm, notebook, or endpoint")
 	case in.GPUCount < 1 || in.GPUCount > maxGPUsPerWorkload:
 		return invalid("gpu_count must be between 1 and %d", maxGPUsPerWorkload)
+	}
+	if _, err := in.fallbackAfter(); err != nil {
+		return err
+	}
+	if len(in.Fallback) > domain.MaxFallbacks {
+		return invalid("fallback lists at most %d classes", domain.MaxFallbacks)
+	}
+	for i, class := range in.Fallback {
+		switch {
+		case class == "":
+			return invalid("fallback classes can't be empty")
+		case class == in.GPUClass:
+			return invalid("fallback %q is the gpu_class it asks for; list other classes", class)
+		case slices.Contains(in.Fallback[:i], class):
+			return invalid("fallback %q is listed twice", class)
+		}
 	}
 	switch in.Kind {
 	case domain.KindVM:
@@ -58,6 +82,25 @@ func (in CreateWorkloadInput) validate() error {
 		}
 	}
 	return nil
+}
+
+// fallbackAfter parses FallbackAfter: whole seconds (the store keeps seconds), from 0 to
+// domain.MaxFallbackAfter, and only with fallbacks to wait for.
+func (in CreateWorkloadInput) fallbackAfter() (time.Duration, error) {
+	if in.FallbackAfter == "" {
+		return 0, nil
+	}
+	if len(in.Fallback) == 0 {
+		return 0, invalid("fallback_after needs at least one fallback class")
+	}
+	d, err := time.ParseDuration(in.FallbackAfter)
+	if err != nil || d%time.Second != 0 {
+		return 0, invalid("fallback_after must be a whole number of seconds, minutes, or hours, such as 90s, 10m, or 1h")
+	}
+	if d < 0 || d > domain.MaxFallbackAfter {
+		return 0, invalid("fallback_after must be between 0s and %gh", domain.MaxFallbackAfter.Hours())
+	}
+	return d, nil
 }
 
 func (in CreateWorkloadInput) params() map[string]string {

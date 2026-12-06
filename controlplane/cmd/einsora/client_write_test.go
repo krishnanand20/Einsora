@@ -70,6 +70,20 @@ func (h *cliHarness) reconcile() {
 	}
 }
 
+// launch takes the classes it may fall back to, in order, and how long to wait first (ADR-0037).
+func TestCLILaunchWithFallbacks(t *testing.T) {
+	h := newCLIHarness(t)
+	out := h.must("launch", "notebook", "lab", "-image", "pytorch-notebook", "-class", "l40s-48gb",
+		"-fallback", "a100-80gb, cpu-4c-16g", "-fallback-after", "10m")
+	if !strings.Contains(out, "1 × l40s-48gb, or a100-80gb or cpu-4c-16g after 10m0s in ") {
+		t.Fatalf("launch output:\n%s", out)
+	}
+	if _, err := h.run("", "launch", "notebook", "other", "-image", "pytorch-notebook", "-class", "l40s-48gb",
+		"-fallback-after", "10m"); err == nil || !strings.Contains(err.Error(), "fallback_after needs at least one fallback class") {
+		t.Errorf("a wait without fallbacks: %v", err)
+	}
+}
+
 // launch, stop, start, and delete take a workload through its life by name, as the API does it.
 func TestCLILaunchStopStartDelete(t *testing.T) {
 	h := newCLIHarness(t)

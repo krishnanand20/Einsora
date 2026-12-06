@@ -107,6 +107,29 @@ func testPersonQuotas(t *testing.T, st store.Store) {
 		return nil
 	})
 
+	// Fallbacks (ADR-0037): a workload holding capacity counts under the class it runs on; one waiting
+	// counts under the class it asked for, even if an earlier attempt ran on a fallback.
+	for _, w := range []domain.Workload{
+		{State: domain.StateRunning, GPUCount: 3},
+		{State: domain.StateQueued, GPUCount: 1},
+	} {
+		w.ID, w.TenantID, w.Name, w.Kind, w.ImageID, w.Params, w.CreatedBy = uuid.New(), a.ID, "w", domain.KindNotebook, "img", map[string]string{}, "test"
+		w.UserID, w.CreatedAt, w.UpdatedAt, w.Region = bob.ID, t0, t0, domain.RegionLocal
+		w.GPUClass, w.Fallback, w.PlacedClass = "l40s-48gb", []string{"a100-80gb"}, "a100-80gb"
+		tx(t, st, func(q store.Queries) error { return q.CreateWorkload(ctx, w) })
+	}
+	tx(t, st, func(q store.Queries) error {
+		for class, want := range map[string]int{"l40s-48gb": 3, "a100-80gb": 3} {
+			if n, err := q.GPUsHeldBy(ctx, a.ID, bob.ID, class); err != nil || n != want {
+				t.Errorf("GPUsHeldBy(bob, %s) with a fallback = %d, %v; want %d", class, n, err, want)
+			}
+		}
+		if n, err := q.GPUsHeld(ctx, a.ID, "a100-80gb"); err != nil || n != 3 {
+			t.Errorf("GPUsHeld(a100-80gb) with a fallback = %d, %v; want 3", n, err)
+		}
+		return nil
+	})
+
 	// Account quotas: only for an account in the team.
 	tx(t, st, func(q store.Queries) error {
 		return q.SetAccountQuota(ctx, domain.AccountQuota{TenantID: a.ID, UserID: alice.ID, GPUClass: "l40s-48gb", MaxGPUs: 2})

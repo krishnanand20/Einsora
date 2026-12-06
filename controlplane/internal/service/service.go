@@ -4,8 +4,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
+	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,6 +28,9 @@ type Service struct {
 	// hashSlots bounds concurrent password hashing: each argon2id call takes 64 MiB, so unbounded
 	// parallel sign-ins could exhaust memory (on a Mac, the memory the owner's GPU work shares).
 	hashSlots chan struct{}
+	// swept is when expired idempotency keys were last removed (Unix nanoseconds), so it's done at
+	// most once a minute (ADR-0037).
+	swept atomic.Int64
 }
 
 func New(st store.Store, cat *catalog.Catalog, now func() time.Time) *Service {
@@ -76,17 +82,21 @@ func (s *Service) CreateWorkload(ctx context.Context, p domain.Principal, in Cre
 		if err := checkQuota(ctx, q, t.ID, in.GPUClass, in.GPUCount, p.UserID, true); err != nil {
 			return err
 		}
+		after, _ := in.fallbackAfter() // validated above
 		now := s.now().UTC()
 		w = domain.Workload{
 			ID: uuid.Must(uuid.NewV7()), TenantID: t.ID, Name: in.Name, Kind: in.Kind,
 			State: domain.StatePending, ImageID: in.ImageID, GPUClass: in.GPUClass,
 			GPUCount: in.GPUCount, Params: in.params(), CreatedBy: p.Subject, UserID: p.UserID,
 			CreatedAt: now, UpdatedAt: now, Region: region,
+			Fallback: slices.Clone(in.Fallback), FallbackAfter: after,
 		}
 		if err := q.CreateWorkload(ctx, w); err != nil {
 			return err
 		}
-		return q.AppendEvent(ctx, domain.Event{WorkloadID: w.ID, To: domain.StatePending, Reason: CleanReason("created by " + p.Actor()), At: now})
+		created := w
+		created.State = "" // the first event comes from nowhere
+		return q.AppendEvent(ctx, event(created, domain.StatePending, "created by "+p.Actor(), now))
 	})
 	return w, err
 }
@@ -205,10 +215,43 @@ func (s *Service) checkCatalog(t domain.Tenant, in CreateWorkloadInput) (domain.
 	if !ok || !gpu.VisibleTo(t.Tier) {
 		return "", domain.Errorf(domain.CodeInvalid, "unknown gpu_class %q", in.GPUClass) // don't confirm hidden classes exist
 	}
-	if _, err := catalog.CheckLaunch(t.Tier, gpu, img, in.Kind, region); err != nil {
+	rt, err := catalog.CheckLaunch(t.Tier, gpu, img, in.Kind, region)
+	if err != nil {
 		return "", err
 	}
+	// Each fallback must be one it could launch on too (ADR-0037), checked again at admission.
+	for _, class := range in.Fallback {
+		fb, ok := s.catalog.GPUClass(class)
+		if !ok || !fb.VisibleTo(t.Tier) {
+			return "", domain.Errorf(domain.CodeInvalid, "unknown fallback class %q", class)
+		}
+		fbRuntime, err := catalog.CheckLaunch(t.Tier, fb, img, in.Kind, region)
+		if err != nil {
+			return "", domain.Errorf(domain.CodeInvalid, "fallback %q: %s", class, userMessage(err))
+		}
+		// An endpoint has one model, so every class it may run on must load the same format.
+		if in.Kind == domain.KindEndpoint && fbRuntime.ModelFormat != rt.ModelFormat {
+			return "", domain.Errorf(domain.CodeInvalid, "fallback %q loads %s models, and %q loads %s: an endpoint's model has one format",
+				class, fbRuntime.ModelFormat, in.GPUClass, rt.ModelFormat)
+		}
+	}
 	return region, nil
+}
+
+// userMessage is a domain error's message, shown to users, or the error itself.
+func userMessage(err error) string {
+	var de *domain.Error
+	if errors.As(err, &de) {
+		return de.Message
+	}
+	return err.Error()
+}
+
+// CheckQuota refuses placing w on class, a fallback (ADR-0037), if its GPUs would take the team or
+// w's creator past their limit for that class. Call it in the transaction that places w: LockQuota
+// serializes it with launches in the team. While waiting, w counts under the class it asked for.
+func CheckQuota(ctx context.Context, q store.Queries, w domain.Workload, class string) error {
+	return checkQuota(ctx, q, w.TenantID, class, w.GPUCount, w.UserID, false)
 }
 
 // checkQuota refuses want more GPUs of gpuClass if they'd take the team, or account (the workload's

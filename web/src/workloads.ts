@@ -37,6 +37,28 @@ export function classShown(w: Pick<Workload, "gpu_class" | "gpu_count" | "placed
   return placed === w.gpu_class ? shown : `${shown} (requested ${w.gpu_class})`;
 }
 
+/** The most fallbacks a launch may list. Mirrors domain.MaxFallbacks. */
+export const maxFallbacks = 4;
+
+/**
+ * The classes a launch on chosen may fall back to (ADR-0037): the others it could launch on, and,
+ * for an endpoint, only those whose server loads the same model format, since it has one model.
+ */
+export function fallbackClasses(launchable: GpuClass[], image: CatalogImage | undefined, chosen: GpuClass | undefined): GpuClass[] {
+  if (!chosen) return [];
+  const format = runtimeFor(image, chosen.accelerator)?.model_format;
+  return launchable.filter(
+    (g) => g.id !== chosen.id && (image?.kind !== "endpoint" || runtimeFor(image, g.accelerator)?.model_format === format),
+  );
+}
+
+/** What a workload accepts if its class is busy, or "" if it waits for its class only. */
+export function fallbackShown(w: Pick<Workload, "fallback" | "fallback_after">): string {
+  if (!w.fallback?.length) return "";
+  const after = w.fallback_after && w.fallback_after !== "0s" ? ` after ${w.fallback_after}` : " at once";
+  return `if busy, ${w.fallback.join(", then ")}${after}`;
+}
+
 /** The runtime an image uses on an accelerator: the first that supports it. Mirrors catalog.Image.RuntimeFor. */
 export function runtimeFor(image: CatalogImage | undefined, accelerator: Accelerator) {
   return image?.runtimes.find((r) => r.accelerators.includes(accelerator));

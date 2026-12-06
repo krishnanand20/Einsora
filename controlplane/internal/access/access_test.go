@@ -299,8 +299,9 @@ func TestStoppedWorkloads(t *testing.T) {
 			ExpiresAt: time.Now().Add(time.Minute)})
 	})
 	rec := f.do("GET", f.host(gone), "/_einsora/open?ticket="+url.QueryEscape(ticket), nil, nil)
-	if rec.Code != http.StatusServiceUnavailable || len(rec.Result().Cookies()) != 0 {
-		t.Errorf("opening a workload with no running server: %d, cookies %v; want 503 and none", rec.Code, rec.Result().Cookies())
+	if rec.Code != http.StatusServiceUnavailable || len(rec.Result().Cookies()) != 0 || rec.Header().Get("Retry-After") != "5" {
+		t.Errorf("opening a workload with no running server: %d, cookies %v, Retry-After %q; want 503, none, and when to retry",
+			rec.Code, rec.Result().Cookies(), rec.Header().Get("Retry-After"))
 	}
 
 	// A session ends when its workload stops: the next run's server has a new token.
@@ -308,8 +309,8 @@ func TestStoppedWorkloads(t *testing.T) {
 	session := rec.Result().Cookies()[0]
 	running := f.targets[f.workload]
 	delete(f.targets, f.workload)
-	if rec := f.do("GET", f.host(f.workload), "/", session, nil); rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("while stopped: %d; want 503", rec.Code)
+	if rec := f.do("GET", f.host(f.workload), "/", session, nil); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("while stopped: %d, Retry-After %q; want 503 and when to retry", rec.Code, rec.Header().Get("Retry-After"))
 	}
 	f.targets[f.workload] = [2]string{running[0], "next-attempt-token"}
 	if rec := f.do("GET", f.host(f.workload), "/", session, nil); rec.Code != http.StatusUnauthorized {

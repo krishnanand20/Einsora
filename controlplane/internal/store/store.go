@@ -54,7 +54,8 @@ type Queries interface {
 	// must serialize on it (a row lock in Postgres; SQLite runs one transaction at a time), so two
 	// launches can't both pass the team's or one person's check.
 	LockQuota(ctx context.Context, tenantID uuid.UUID, gpuClass string) (domain.Quota, error)
-	// GPUsHeld sums gpu_count over the tenant's workloads whose state HoldsQuota.
+	// GPUsHeld sums gpu_count over the tenant's workloads whose state HoldsQuota and whose QuotaClass is
+	// gpuClass: the class they hold once admitted, which a fallback can make another than they asked for.
 	GPUsHeld(ctx context.Context, tenantID uuid.UUID, gpuClass string) (int, error)
 	// GPUsHeldBy is GPUsHeld for the workloads one account made (ADR-0030).
 	GPUsHeldBy(ctx context.Context, tenantID, userID uuid.UUID, gpuClass string) (int, error)
@@ -153,8 +154,9 @@ type Queries interface {
 	GPUsAllocated(ctx context.Context, region domain.Region) (map[string]int, error)
 	// SetPlacement records what a workload was admitted on: its class and, on agents, its machine
 	// and driver (uuid.Nil and "" for none), and counts a new attempt. The machine must be allowed to host it with that driver
-	// (domain.Machine.CanHost and Permits). Call it in the transaction that moves the workload to
-	// provisioning.
+	// (domain.Machine.CanHost and Permits), and the class one the workload accepts: the class it asked
+	// for, or one of its fallbacks (domain.Workload.CheckClass, rule 10). Call it in the transaction
+	// that moves the workload to provisioning.
 	SetPlacement(ctx context.Context, id uuid.UUID, placedClass string, machineID uuid.UUID, driver string) error
 	// WorkloadsForMetering returns workloads that are metered now or had an event at or after since.
 	WorkloadsForMetering(ctx context.Context, since time.Time) ([]domain.Workload, error)
@@ -165,6 +167,18 @@ type Queries interface {
 	CreateAccessTicket(ctx context.Context, t domain.AccessTicket) error
 	UseAccessTicket(ctx context.Context, hash string, now time.Time) (domain.AccessTicket, error)
 	DeleteExpiredAccessTickets(ctx context.Context, now time.Time) error
+
+	// Idempotency keys (ADR-0037), scoped to a tenant and the person who sent them. GetIdempotencyKey
+	// reports not found for an unknown key; InsertIdempotencyKey reports a conflict for one that
+	// exists. CompleteIdempotencyKey stores the answer of a pending key (not found if it isn't one).
+	// Complete and Delete act only on the claim made at createdAt, so a request whose claim was
+	// taken over can't answer for, or release, the request that took it.
+	GetIdempotencyKey(ctx context.Context, tenantID uuid.UUID, subject, key string) (domain.IdempotencyRecord, error)
+	InsertIdempotencyKey(ctx context.Context, r domain.IdempotencyRecord) error
+	CompleteIdempotencyKey(ctx context.Context, tenantID uuid.UUID, subject, key string, createdAt time.Time, status int, body []byte) error
+	DeleteIdempotencyKey(ctx context.Context, tenantID uuid.UUID, subject, key string, createdAt time.Time) error
+	// DeleteIdempotencyKeysBefore removes keys created before before, system-wide, and says how many.
+	DeleteIdempotencyKeysBefore(ctx context.Context, before time.Time) (int, error)
 
 	// Leases, system-wide (controllers only). TakeLease takes or renews the lease name for holder
 	// until now+ttl, and reports whether holder has it: it's free, expired, or already holder's.

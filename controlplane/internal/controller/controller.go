@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -261,6 +262,7 @@ func (c *Controller) admit(ctx context.Context) error {
 	free := newPool(c.catalog, capacity, machines, holding)
 	// FIFO with backfill: a large request at the head does not block smaller ones behind it.
 	// TODO(phase-3): add aging so large requests cannot starve.
+	var later []unplaced
 	for _, w := range waiting {
 		// Checked before capacity: a class that left the catalog has no capacity either, so the
 		// workload would otherwise wait forever under a misleading reason. The launch rules are
@@ -274,18 +276,13 @@ func (c *Controller) admit(ctx context.Context) error {
 			continue
 		}
 		g, _ := c.catalog.GPUClass(w.GPUClass) // checkLaunch found it
-		// Placed on the requested class. Fallback placement (ADR-0010) and ADR-0014's sharing rules
-		// will choose here too, in the same place.
+		// Placed on the requested class first; fallbacks get what's left, below. ADR-0014's sharing
+		// rules will choose here too, in the same place.
 		pl, n, why, ok := free.choose(w, g)
 		c.log.Debug("admission check", "workload", w.ID, "gpu_class", w.GPUClass, "requested", w.GPUCount,
 			"free", n, "placed", ok, "machine", pl.machine, "driver", pl.driver)
 		if !ok {
-			if w.State == domain.StatePending {
-				if why == "" {
-					why = c.waitingReason(ctx, w, n)
-				}
-				c.transition(ctx, w, domain.StateQueued, why)
-			}
+			later = append(later, unplaced{w: w, free: n, why: why, format: runtime.ModelFormat})
 			continue
 		}
 		free.take(pl, w)
@@ -295,15 +292,138 @@ func (c *Controller) admit(ctx context.Context) error {
 			c.transition(ctx, w, domain.StateFailed, "can't start: "+noRuntimeReason(img, g, pl.driver))
 			continue
 		}
-		placed, ok := c.place(ctx, w, pl, runtime.Server)
-		if !ok {
+		placed, err := c.place(ctx, w, pl, runtime.Server, "")
+		if err != nil {
 			continue // counted anyway; the next pass sees what happened
 		}
 		if err := c.run(ctx, placed); err != nil {
 			c.retryLater(ctx, placed, "start it on the runtime", err)
 		}
 	}
+	// Then fallbacks (ADR-0010, ADR-0037), in the same order, for what didn't fit: after every
+	// workload has had its own class, so a fallback never takes room another workload asked for.
+	for _, u := range later {
+		w := u.w
+		placed, tried := c.admitFallback(ctx, free, w, u.format)
+		if placed {
+			continue
+		}
+		if w.State == domain.StatePending {
+			why := u.why
+			if why == "" {
+				why = c.waitingReason(ctx, w, u.free)
+			}
+			if len(w.Fallback) > 0 && tried == "" {
+				why += fmt.Sprintf("; it accepts %s after waiting %s", strings.Join(w.Fallback, " or "), w.FallbackAfter)
+			}
+			if !c.transition(ctx, w, domain.StateQueued, why) {
+				continue
+			}
+			w.State = domain.StateQueued
+		}
+		if tried != "" {
+			c.note(ctx, w, tried)
+		}
+	}
 	return nil
+}
+
+// unplaced is a workload its own class had no room for in this pass, and why.
+type unplaced struct {
+	w    domain.Workload
+	free int    // units free on the machines it could use, for trusted tenants' timelines
+	why  string // a fixed reason from choose, or empty for "waiting for capacity"
+	// format is the model format its own class's server loads, for an endpoint: a fallback must
+	// load the same, since an endpoint has one model.
+	format string
+}
+
+// admitFallback places w on the first of its fallbacks it may launch on, that its team's and its
+// creator's limits allow, and that has room, once it has waited FallbackAfter for its own class
+// (ADR-0037). It never picks a class the user didn't list (rule 10). If none can be used, tried
+// says why for each, from a fixed vocabulary; it's empty if w doesn't use its fallbacks yet.
+func (c *Controller) admitFallback(ctx context.Context, free *pool, w domain.Workload, format string) (placed bool, tried string) {
+	waited := c.now().Sub(w.UpdatedAt)
+	if len(w.Fallback) == 0 || waited < w.FallbackAfter {
+		return false, ""
+	}
+	t, err := c.tenant(ctx, w)
+	img, ok := c.catalog.Image(w.ImageID)
+	if err != nil || !ok {
+		return false, "" // checkLaunch found both this pass; nothing is decided until the next
+	}
+	var skipped []string
+	for _, class := range w.Fallback {
+		g, ok := c.catalog.GPUClass(class)
+		if !ok {
+			skipped = append(skipped, fmt.Sprintf("%s is no longer offered", class))
+			continue
+		}
+		fb, err := catalog.CheckLaunch(t.Tier, g, img, w.Kind, w.Region)
+		if err != nil {
+			skipped = append(skipped, fmt.Sprintf("%s can't be used: %s", class, userMessage(err)))
+			continue
+		}
+		// Checked at create too; again here, in case the catalog changed since.
+		if w.Kind == domain.KindEndpoint && fb.ModelFormat != format {
+			skipped = append(skipped, fmt.Sprintf("%s can't be used: it loads %s models, and this endpoint's are %s", class, fb.ModelFormat, format))
+			continue
+		}
+		// Limits first, then room: limits change only with the team's own use, so the reason
+		// doesn't flip with everyone else's.
+		if err := c.checkQuota(ctx, w, class); err != nil {
+			if code, _ := domain.CodeOf(err); code == domain.CodeQuotaExceeded {
+				skipped = append(skipped, overLimit(class))
+				continue
+			}
+			c.logError("admission: quota check failed", w, err)
+			return false, ""
+		}
+		pl, _, _, ok := free.choose(w, g)
+		if !ok {
+			skipped = append(skipped, fmt.Sprintf("%s has no room", class))
+			continue
+		}
+		runtime, ok := img.LaunchRuntime(g.Accelerator, pl.driver)
+		if !ok {
+			skipped = append(skipped, fmt.Sprintf("%s can't be used: %s", class, noRuntimeReason(img, g, pl.driver)))
+			continue
+		}
+		why := fmt.Sprintf("; on a fallback it accepted, as %s had no room", w.GPUClass)
+		if waited >= time.Second {
+			why += " for " + waited.Round(time.Second).String()
+		}
+		for _, s := range skipped {
+			why += "; " + s
+		}
+		placedW, err := c.place(ctx, w, pl, runtime.Server, why)
+		if code, _ := domain.CodeOf(err); code == domain.CodeQuotaExceeded {
+			skipped = append(skipped, overLimit(class)) // another launch took it since the check
+			continue
+		}
+		free.take(pl, w) // counted anyway, as for its own class
+		if err != nil {
+			return true, "" // the next pass sees what happened
+		}
+		if err := c.run(ctx, placedW); err != nil {
+			c.retryLater(ctx, placedW, "start it on the runtime", err)
+		}
+		return true, ""
+	}
+	return false, fmt.Sprintf("none of its fallbacks can be used yet: %s; still waiting for %s or one of them",
+		strings.Join(skipped, "; "), w.GPUClass)
+}
+
+// overLimit says a fallback would go past a limit, without the counts behind it: a member's
+// timeline mustn't show how much of the team's quota others use.
+func overLimit(class string) string {
+	return fmt.Sprintf("%s would take the team or its creator past their %s limit", class, class)
+}
+
+// checkQuota checks, in its own transaction, whether w's GPUs fit its team's and its creator's
+// limits for class. place checks again in the transaction that places it.
+func (c *Controller) checkQuota(ctx context.Context, w domain.Workload, class string) error {
+	return c.store.InTx(ctx, func(q store.Queries) error { return service.CheckQuota(ctx, q, w, class) })
 }
 
 // observe promotes ready workloads to running and fails broken or stuck ones.
@@ -654,7 +774,7 @@ func (c *Controller) logError(msg string, w domain.Workload, err error) {
 // so a workload is never provisioning without a placement. The reason says the machine and driver
 // on agents, and the model server for endpoints, so where and how it runs is never silent (rule 10).
 // It returns the workload as placed.
-func (c *Controller) place(ctx context.Context, w domain.Workload, pl placement, server string) (domain.Workload, bool) {
+func (c *Controller) place(ctx context.Context, w domain.Workload, pl placement, server, fallback string) (domain.Workload, error) {
 	reason := fmt.Sprintf("admitted: %d × %s", w.GPUCount, pl.class)
 	if pl.machineID != uuid.Nil {
 		reason += fmt.Sprintf(" on %s with %s", pl.machine, pl.driver)
@@ -662,31 +782,40 @@ func (c *Controller) place(ctx context.Context, w domain.Workload, pl placement,
 	if server != "" {
 		reason += ", served by " + server
 	}
+	reason += fallback
 	if g, ok := c.catalog.GPUClass(pl.class); ok && pl.driver == domain.DriverMacOSNative && g.Accelerator == domain.AcceleratorCPU {
 		reason += "; Metal remains accessible to native code, so the Apple GPU is reserved exclusively"
 	}
-	ok := c.transitionWith(ctx, w, domain.StateProvisioning, reason,
+	err := c.tryTransition(ctx, w, domain.StateProvisioning, reason,
 		func(q store.Queries, w *domain.Workload) error {
+			if pl.class != w.GPUClass {
+				// A fallback: its limits, checked under the team's quota lock (ADR-0037).
+				if err := service.CheckQuota(ctx, q, *w, pl.class); err != nil {
+					return err
+				}
+			}
 			if err := q.SetPlacement(ctx, w.ID, pl.class, pl.machineID, pl.driver); err != nil {
 				return err
 			}
+			// As the store now has it, so the provisioning event records this attempt's placement.
 			w.PlacedClass, w.MachineID, w.Driver = pl.class, pl.machineID, pl.driver
+			w.Attempt++
 			return nil
 		})
-	// As the store now has it: placed, provisioning, and a new attempt.
 	w.PlacedClass, w.MachineID, w.Driver, w.State = pl.class, pl.machineID, pl.driver, domain.StateProvisioning
 	w.Attempt++
-	return w, ok
+	return w, err
 }
 
 func (c *Controller) transition(ctx context.Context, w domain.Workload, to domain.State, reason string) bool {
-	return c.transitionWith(ctx, w, to, reason, nil)
+	return c.tryTransition(ctx, w, to, reason, nil) == nil
 }
 
-// transitionWith runs before (if any) and the transition in one transaction.
-func (c *Controller) transitionWith(ctx context.Context, w domain.Workload, to domain.State, reason string,
+// tryTransition runs before (if any) and the transition in one transaction, and says why it didn't
+// happen. A quota error from before is the caller's to explain.
+func (c *Controller) tryTransition(ctx context.Context, w domain.Workload, to domain.State, reason string,
 	before func(store.Queries, *domain.Workload) error,
-) bool {
+) error {
 	reason = service.CleanReason(reason)
 	from := w.State
 	err := c.store.InTx(ctx, func(q store.Queries) error {
@@ -702,13 +831,13 @@ func (c *Controller) transitionWith(ctx context.Context, w domain.Workload, to d
 		// A conflict is a concurrent change, such as a delete during provisioning; the next pass
 		// sees the new state, and the timeline already shows it. Anything else is a decision that
 		// didn't happen, so the owner hears about it (rule 14).
-		if code, _ := domain.CodeOf(err); code != domain.CodeConflict {
+		if code, _ := domain.CodeOf(err); code != domain.CodeConflict && code != domain.CodeQuotaExceeded {
 			c.note(ctx, w, fmt.Sprintf("couldn't move it to %s; retrying. The operator's log has the details under this workload's ID.", to))
 		}
-		return false
+		return err
 	}
 	c.log.Info("workload transitioned", "workload", w.ID, "tenant", w.TenantID, "from", from, "to", to, "reason", reason)
-	return true
+	return nil
 }
 
 func (c *Controller) inStates(ctx context.Context, states ...domain.State) ([]domain.Workload, error) {

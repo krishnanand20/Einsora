@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -225,6 +226,36 @@ func (m Machine) CheckPlacement(w Workload, driver string) error {
 // ErrDriverWithoutMachine refuses a placement that names a driver but no machine: drivers run on
 // agents' machines only.
 var ErrDriverWithoutMachine = Errorf(CodeInvalid, "a placement that names a driver needs a machine")
+
+// Limits on a workload's fallbacks (ADR-0010, ADR-0037).
+const (
+	MaxFallbacks     = 4
+	MaxFallbackAfter = 24 * time.Hour
+)
+
+// Accepts reports whether w may be placed on class: the class it asked for, or one of the fallbacks
+// its user accepted (rule 10). Nothing else is ever substituted.
+func (w Workload) Accepts(class string) bool {
+	return class != "" && (class == w.GPUClass || slices.Contains(w.Fallback, class))
+}
+
+// CheckClass refuses a placement on a class w doesn't accept.
+func (w Workload) CheckClass(class string) error {
+	if !w.Accepts(class) {
+		return Errorf(CodeInvalid, "workload %s can't be placed on %q: it's neither the class it asked for nor one of its fallbacks", w.ID, class)
+	}
+	return nil
+}
+
+// QuotaClass is the class w counts against in its team's quota and its people's limits (ADR-0030):
+// once admitted, the class it holds, which an opt-in fallback can make another than it asked for;
+// while it waits, the class it asked for.
+func (w Workload) QuotaClass() string {
+	if w.State.HoldsCapacity() && w.PlacedClass != "" {
+		return w.PlacedClass
+	}
+	return w.GPUClass
+}
 
 // CheckPlaced reports whether a workload may enter state to. Once it's provisioning it holds
 // capacity, and once it's running it's metered, so from then on it must say what it runs on:

@@ -116,9 +116,11 @@ func runClient(ctx context.Context, cmd string, args []string, term cli) error {
 		region := fs.String("region", "", "where it runs and its data stays (default: the catalog's first)")
 		model := fs.String("model", "", "an endpoint's model: hf://org/model[:TAG] or s3://bucket/prefix")
 		sshKey := fs.String("ssh-key", "", "a VM's SSH public key, or a file holding one")
+		fallback := fs.String("fallback", "", "other classes it may run on if -class has no room, in order, comma-separated (CPU classes too)")
+		fallbackAfter := fs.String("fallback-after", "", "how long to wait for -class before using a fallback, such as 10m (default: at once)")
 		asJSON := fs.Bool("json", false, "print the new workload as JSON")
 		const usage = "einsora launch <notebook|endpoint|vm> <name> -image <id> -class <id> [-gpus n] [-region id] " +
-			"[-model uri] [-ssh-key key-or-file] [-json]"
+			"[-model uri] [-ssh-key key-or-file] [-fallback class,...] [-fallback-after duration] [-json]"
 		pos, err := parseArgs(fs, args, 2, usage)
 		if err != nil {
 			return err
@@ -130,16 +132,27 @@ func runClient(ctx context.Context, cmd string, args []string, term cli) error {
 		if err != nil {
 			return err
 		}
+		var fallbacks []string
+		for _, f := range strings.Split(*fallback, ",") {
+			if f = strings.TrimSpace(f); f != "" {
+				fallbacks = append(fallbacks, f)
+			}
+		}
 		w, err := c.Launch(ctx, client.LaunchInput{Kind: pos[0], Name: pos[1], ImageID: *image, GPUClass: *class,
-			GPUCount: *gpus, Region: *region, ModelURI: *model, SSHPublicKey: key})
+			GPUCount: *gpus, Region: *region, ModelURI: *model, SSHPublicKey: key,
+			Fallback: fallbacks, FallbackAfter: *fallbackAfter})
 		if err != nil {
 			return err
 		}
 		if *asJSON {
 			return printJSON(stdout, w.JSON)
 		}
-		_, err = fmt.Fprintf(stdout, "Launched %s (%s): %s, %d × %s in %s.\nFollow it with: einsora events %s\n",
-			printable(w.Name), printable(w.ID), printable(w.State), w.GPUCount, printable(w.GPUClass), printable(w.Region), printable(w.ID))
+		accepts := ""
+		if len(w.Fallback) > 0 {
+			accepts = fmt.Sprintf(", or %s after %s", printable(strings.Join(w.Fallback, " or ")), printable(w.FallbackAfter))
+		}
+		_, err = fmt.Fprintf(stdout, "Launched %s (%s): %s, %d × %s%s in %s.\nFollow it with: einsora events %s\n",
+			printable(w.Name), printable(w.ID), printable(w.State), w.GPUCount, printable(w.GPUClass), accepts, printable(w.Region), printable(w.ID))
 		return err
 
 	case "stop", "start", "delete":

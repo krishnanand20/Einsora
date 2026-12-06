@@ -64,7 +64,7 @@ Moving up a profile is a backup and restore (`einsora backup`, `einsora restore`
 | Observability | Built into the dashboard | Prometheus, DCGM, Loki, Grafana | [observability.md](observability.md) |
 | Logs and transparency | Workload timeline, complete export, request IDs, and workload output from agents ([ADR-0024](../adr/0024-workload-output.md)); CLI and dashboard (built; docker output next). | Same, with output logs through Loki (planned) | [logs-and-transparency.md](logs-and-transparency.md) |
 | Admission and placement | Quotas, capacity, region, and opt-in fallbacks ([ADR-0010](../adr/0010-fallbacks-cpu-placement-and-inference-failover.md)); sharing rules ([ADR-0014](../adr/0014-sharing-idle-compute.md)) | Same | [control-plane.md](control-plane.md) |
-| Inference gateway | Built into the control plane (planned) | Regional gateway (planned) | [ADR-0010](../adr/0010-fallbacks-cpu-placement-and-inference-failover.md) |
+| Inference gateway | Built into the access proxy: endpoint keys, request counts, and rate limits ([ADR-0032](../adr/0032-endpoint-api-keys.md), [ADR-0033](../adr/0033-request-and-token-counts.md), [ADR-0034](../adr/0034-rate-limits-per-endpoint-key.md)); failover planned | Regional gateway (planned) | [ADR-0010](../adr/0010-fallbacks-cpu-placement-and-inference-failover.md) |
 | Our code | `einsora` (Go): API, controller, agent, usage accounting, dashboard. `einsora-ml` (Python). | Same | `controlplane/`, `ml/`, `web/` |
 
 ## System diagram
@@ -96,9 +96,11 @@ flowchart TB
   gw --> mac & lin & k8s
 ```
 
-Today's code implements the control plane with its SQLite and Postgres stores, the fake backend, and the
-Kubernetes backend. The agent, its drivers, the gateway, regions, and fallbacks are designed but not built yet
-([roadmap](../roadmap.md)).
+Today's code implements the control plane with its SQLite and Postgres stores and its fake, Kubernetes,
+and agent backends; the node agent with its Mac native and Linux Docker drivers; the built-in gateway's
+endpoint keys, request counts, and rate limits; regions in the data model; and fallback placement on other
+classes ([ADR-0037](../adr/0037-fallback-placement-and-safe-retries.md)). VM drivers, sharing, gateway
+failover, and moving back from a fallback are designed but not built yet ([roadmap](../roadmap.md)).
 
 ## Request flow: a model endpoint on a Mac (Solo)
 
@@ -109,7 +111,7 @@ sequenceDiagram
   participant S as SQLite
   participant D as macos-native driver
   participant M as Model server (llama.cpp or MLX)
-  U->>T: launch endpoint {model: hf://…, accelerator: apple, fallback: [cpu]}
+  U->>T: launch endpoint {model_uri: hf://…, gpu_class: apple-silicon-32gb, fallback: [cpu-4c-16g]}
   T->>S: check quota, record workload (pending) + event
   T->>D: start endpoint on this Mac
   D->>D: download model, run einsora-ml validate (GGUF or safetensors only)
@@ -130,7 +132,7 @@ sequenceDiagram
   participant C as Controller (region)
   participant K as Kubernetes (region)
   participant G as Inference gateway (region)
-  U->>A: POST /v1/workloads {kind: endpoint, region, gpu_class, fallback: [cpu]}
+  U->>A: POST /v1/workloads {kind: endpoint, region, gpu_class, fallback: [cpu-4c-16g], fallback_after: 10m}
   A->>DB: lock quota row, check GPUs held, insert workload (pending, region, gpu_class) + event
   A-->>U: 201 {state: pending}
   loop every 5s
@@ -138,8 +140,8 @@ sequenceDiagram
     C->>K: capacity per class (GPU and CPU)
     alt requested class has room
       C->>K: apply tenant bundle + InferenceService on GPU
-    else busy past fallback_after (opted in)
-      C->>K: apply tenant bundle + InferenceService on CPU
+    else busy past fallback_after, and cpu-4c-16g within the team's limits (opted in)
+      C->>K: apply tenant bundle + InferenceService on cpu-4c-16g
     end
     C->>DB: placed_class recorded, pending → provisioning (+event), one transaction
     C->>K: observe InferenceService Ready?

@@ -27,10 +27,11 @@ internal/service/       business operations, tenant-scoped; Transition() is the 
                         teams.go: teams, roles, invites, members, and who sees which workload (ADR-0029)
                         quotas.go, usage.go: GPU limits per team, person, and account, and usage reports (ADR-0030)
                         activity.go: the activity log (ADR-0031); endpoint_keys.go: endpoint keys and their rate limits (ADR-0032, ADR-0034);
-                        inference.go: model requests and tokens (ADR-0033)
+                        inference.go: model requests and tokens (ADR-0033); idempotency.go: Idempotency-Key claims and answers (ADR-0037)
 internal/api/           HTTP handlers (stdlib net/http); thin, and calls the service only. teams.go: X-Einsora-Team,
                         teams, members, invites; quotas.go: GPU limits and usage reports; activity.go: what authed records;
-                        endpoint_keys.go: endpoint keys and their rate limits; inference.go: model requests
+                        endpoint_keys.go: endpoint keys and their rate limits; inference.go: model requests;
+                        idempotency.go: Idempotency-Key on launch, stop, and start, refused elsewhere (ADR-0037)
 internal/webui/         the dashboard built into the binary (make web-embed copies web/dist), with its security headers
 internal/access/        the access proxy (ADR-0017): opens a running workload at w-<id>.localhost with a one-time ticket,
                         or at w-<id>.<EINSORA_ACCESS_URL's host> for other computers, with the API's transport rules (ADR-0036);
@@ -51,7 +52,7 @@ internal/cluster/       Backend interface (runtime-neutral: Capacity, Run, Park,
   agents/               the agent backend (the hub): agents sync with it; desired state comes from the store;
                         Target: where the access proxy reaches a workload (its socket here, or its machine's relay);
                         Reachable: whether a remote workload's relay is up, for its timeline
-internal/controller/    reconcile loop: admit → observe → park → remove; placement.go decides where workloads run
+internal/controller/    reconcile loop: admit (own class, then fallbacks; ADR-0037) → observe → park → remove; placement.go decides where workloads run
 internal/agent/         the node agent: syncs with the control plane and runs workloads through drivers
   protocol/             the Sync messages, status codes, and the fixed reasons they map to
   transport/            bounded HTTPS/mTLS protocol.Conn and hub adapter (ADR-0026); registration/region/revocation authorization required;
@@ -66,7 +67,7 @@ internal/agent/         the node agent: syncs with the control plane and runs wo
   drivers/docker/       docker (Linux): owner-only JupyterLab, NVIDIA vLLM, and llama.cpp (NVIDIA or CPU) through a local rootful Engine
   drivers/logfile/      private output windows, durable retained offsets, and filesystem block reclamation (ADR-0025)
   drivers/pythonruntime/ shared embedded Python model policy and workers (regenerate with ml/scripts/bundle_native.py)
-internal/metering/      usage accounting: events → metered intervals → hourly usage records (no money)
+internal/metering/      usage accounting: events → metered intervals → hourly usage records per attempt (no money)
 internal/output/        workload output (ADR-0024): stores what agents ship, credentials removed, and trims and expires it, counting what's removed
 internal/devseed/       dev tenants (acme and globex untrusted, internal trusted)
 internal/testutil/      fixtures: real catalog, seeded store, manual clock, self-signed server certificates
@@ -121,7 +122,7 @@ has the full list. Until it lands:
 
 - **Profiles and agents (ADR-0012, ADR-0013, ADR-0016):** don't assume Kubernetes, Postgres, or Linux outside their own packages. Everything above `cluster.Backend` and `store.Store` must work with the agent backend and SQLite. Networked agents with pinned enrollment, mutual TLS, persisted credentials and manual renewal are implemented (Phase 2, ADR-0027); dashboard enrollment and automatic renewal (ADR-0028) are built, and the relay to remote workloads (ADR-0035), and opening workloads from other computers (ADR-0036); mixed-machine verification remains.
 - **Regions (ADR-0009):** don't write code that assumes one region. Every workload, machine, and usage record carries one; the controller reconciles `Options.Region` only; regional queries (`WorkloadsInStates`, `GPUsAllocated`) take a `region` parameter.
-- **Fallbacks (ADR-0010):** don't treat the requested class (`gpu_class`) as the class that runs. Capacity, usage accounting, and display use `placed_class`, which the controller's `place` step records at admission, as `controller/placement.go` chose. `service.Transition` refuses provisioning or a metered state for an unplaced workload.
+- **Fallbacks (ADR-0010, ADR-0037; built):** don't treat the requested class (`gpu_class`) as the class that runs. Capacity, usage accounting, and display use `placed_class`, which the controller's `place` step records at admission, as `controller/placement.go` chose; quotas count `Workload.QuotaClass()`. A fallback is placed only through `admitFallback`, after `service.CheckQuota` for its class, and stores refuse a class the workload didn't accept (`Workload.CheckClass`). Events carry the attempt and placement (`service.Transition` and `Note` fill them from the workload), and metering accounts each interval by its opening event's, so keep `Attempt` and the placement on `w` current before writing an event. `service.Transition` refuses provisioning or a metered state for an unplaced workload. Moving back from a fallback is planned.
 - **Sharing (ADR-0014):** invite lists will join `Machine.CanHost`, and per-machine trust the placement in `controller/placement.go`. Keep placement logic there, in one place.
 
 ## Commands

@@ -6,6 +6,10 @@
 - **Builds on:** ADR-0006 (account for allocation), ADR-0011 (free for everyone), ADR-0017 (the
   access proxy), ADR-0029 (teams, roles, and invites)
 
+> **Updated 2026-12-06 ([ADR-0037](0037-fallback-placement-and-safe-retries.md)):** with fallbacks, a
+> workload holding capacity counts against the limits of the class it runs on, and a waiting one against
+> the class it asked for. A fallback is used only if those limits allow it.
+
 ## Context
 
 ADR-0029 put many people in one team, but left its quota shared: in a class, one student could hold

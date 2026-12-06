@@ -23,7 +23,7 @@ func Transition(ctx context.Context, q store.Queries, w *domain.Workload, to dom
 	if err := q.UpdateWorkloadState(ctx, w.ID, w.State, to, at); err != nil {
 		return err
 	}
-	if err := q.AppendEvent(ctx, domain.Event{WorkloadID: w.ID, From: w.State, To: to, Reason: CleanReason(reason), At: at}); err != nil {
+	if err := q.AppendEvent(ctx, event(*w, to, reason, at)); err != nil {
 		return err
 	}
 	w.State, w.UpdatedAt = to, at
@@ -34,5 +34,12 @@ func Transition(ctx context.Context, q store.Queries, w *domain.Workload, to dom
 // state change, such as "still waiting" or "retrying". Usage accounting ignores notes, because
 // only changes into or out of a metered state matter to it.
 func Note(ctx context.Context, q store.Queries, w domain.Workload, reason string, at time.Time) error {
-	return q.AppendEvent(ctx, domain.Event{WorkloadID: w.ID, From: w.State, To: w.State, Reason: CleanReason(reason), At: at.UTC()})
+	return q.AppendEvent(ctx, event(w, w.State, reason, at.UTC()))
+}
+
+// event is a timeline entry for w moving to to (or staying, for a note). It records the attempt
+// and placement w has, so usage accounting knows what ran in each interval (ADR-0037).
+func event(w domain.Workload, to domain.State, reason string, at time.Time) domain.Event {
+	return domain.Event{WorkloadID: w.ID, From: w.State, To: to, Reason: CleanReason(reason), At: at,
+		Attempt: w.Attempt, PlacedClass: w.PlacedClass, MachineID: w.MachineID}
 }

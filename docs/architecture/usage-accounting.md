@@ -39,10 +39,11 @@ flowchart LR
 - **Metered state:** `running` only (`State.Metered`). Time spent provisioning, downloading, or booting isn't counted.
 - **Granularity:** per second, rounded down within each hour segment, stored as one row per workload per UTC hour. GPU-seconds equal `seconds × gpu_count`.
 - **Closed hours only:** an hour is recorded once `now − 5 min` has passed its end, to let in-flight transitions settle.
-- **Idempotent:** rows are insert-if-absent on `(workload_id, period_start)` and never updated, so re-running is safe.
+- **Idempotent:** rows are insert-if-absent on `(workload_id, period_start, attempt)` and never updated, so re-running is safe.
 - **Lookback:** each pass re-examines the last 48 h. Older hours are final.
 - **Immutable inputs:** `workload_events` rejects `UPDATE` and `DELETE` with a trigger.
-- **Account for what ran** (ADR-0010, rule 9): each usage record holds the class the workload actually ran on (its `placed_class`, stored in `usage_records.gpu_class`), its region, and its machine, so a CPU fallback counts as CPU time. A workload can't reach `running` before it's placed. A workload without a recorded placement is never accounted with an empty class: metering skips it and retries once the controller records one. *Known gap (Phase 2):* metering reads the workload's current placement, so if a restart re-places it on another class or machine, hours not yet recorded are accounted there instead (which would also tell that machine's host about a guest that never ran on it). The fix is to take each interval's class and machine from its admission event.
+- **Account for what ran** (ADR-0010, rule 9): each usage record holds the class the workload actually ran on (its `placed_class`, stored in `usage_records.gpu_class`), its region, and its machine, so a CPU fallback counts as CPU time. A workload can't reach `running` before it's placed. A workload without a recorded placement is never accounted with an empty class: metering skips it and retries once the controller records one.
+- **Each placement on its own** ([ADR-0037](../adr/0037-fallback-placement-and-safe-retries.md)): every timeline event records the workload's attempt, placed class, and machine then, and each metered interval is accounted under those of the event that opened it, in a record per hour and attempt. So an hour split between a fallback and the class it asked for is two records, each for what ran, and hours are never moved to a machine they didn't run on. Events and records from before migration 00017 count as attempt 0, as their records were, so nothing is counted twice; their hours are on the class the workload asked for (nothing ran on another before fallbacks) and its current machine, as before.
 
 ## Limits and reports
 
@@ -58,7 +59,9 @@ provisioning, running, stopping), not hours. The strictest of three applies:
 
 A launch is checked under the team's quota lock (`LockQuota`), so concurrent launches can't both pass.
 Starting a stopped workload counts against the account that made it (`workloads.user_id`). Workloads
-without an account count only toward the team's quota.
+without an account count only toward the team's quota. A workload counts under the class it asked for
+while it waits, and under the class it runs on once placed: a fallback is used only if that class's
+limits allow it, checked under the same lock ([ADR-0037](../adr/0037-fallback-placement-and-safe-retries.md)).
 
 **Reports** sum `usage_records` over whole UTC days, by the account that made each workload, the class
 that ran, and the region: workloads, hours, and GPU-hours (`UsageTotals`). A member sees their own
@@ -86,5 +89,4 @@ Quotas still come from allocation (rule 5).
 
 - **Controller downtime:** a workload that dies while the controller is down stays `running` until it's noticed. The fix is to reconcile against runtime condition timestamps.
 - **Clock skew:** timestamps come from the controller's clock. The Datacenter profile runs chrony on every node (the base Ansible role does), and agents report their clock offset (planned).
-- **Placement per interval:** a usage record takes the workload's current class and machine. A workload placed again elsewhere after a stop (an endpoint on another machine, or a fallback, Phase 2) would have earlier hours recorded against the new placement if they're accounted after it moved. The fix is to take each interval's placement from its admission event.
 - **Fair-share policy:** the weighting (decay window, per-team shares) is still to be designed (Phase 4).

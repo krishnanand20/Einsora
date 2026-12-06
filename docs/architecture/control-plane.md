@@ -163,6 +163,9 @@ vocabulary, never from raw runtime messages, and `service.CleanReason` cleans ev
 | queued (trusted tenant) | `waiting for l40s-48gb capacity: requested 2 GPU(s), 0 free` |
 | queued (untrusted tenant) | `waiting for l40s-48gb capacity: requested 2 GPU(s), not enough free right now` |
 | admitted | `admitted: 2 × l40s-48gb`, for an endpoint `admitted: 1 × l40s-48gb, served by vllm`, and on agents `admitted: 1 × apple-silicon-32gb on studio with macos-native` |
+| queued, with fallbacks to wait for | `waiting for l40s-48gb capacity: requested 1 GPU(s), not enough free right now; it accepts a100-80gb or cpu-4c-16g after waiting 10m0s` |
+| admitted on a fallback | `admitted: 1 × a100-80gb; on a fallback it accepted, as l40s-48gb had no room for 10m0s`, after any fallbacks it skipped (`; cpu-4c-16g has no room`) |
+| no fallback could be used (note) | `none of its fallbacks can be used yet: a100-80gb has no room; cpu-4c-16g would take the team or its creator past their cpu-4c-16g limit; still waiting for l40s-48gb or one of them` |
 | queued (no machine) | `waiting for a machine that can run apple-silicon-32gb to come online`, `waiting for a machine with a driver that runs notebooks on cpu-4c-16g: none here has one yet`, or `waiting for its machine to come online: its disk is there` |
 | machine offline (note) | `its machine is offline; waiting for it to reconnect` |
 | what an agent reports | A fixed reason per code: `starting on its machine`, `waiting for its machine's GPU to be free`, `it ran out of memory`, and so on; an unknown code reads `its machine reported a problem` |
@@ -172,7 +175,7 @@ vocabulary, never from raw runtime messages, and `service.CleanReason` cleans ev
 
 ## Admission and placement
 
-- **Quota** (API, at create and start): GPUs held plus the request must not exceed the tenant's quota for that class. The quota row is locked, so concurrent creates serialize.
+- **Quota** (API, at create and start): GPUs held plus the request must not exceed the tenant's quota for that class. The quota row is locked, so concurrent creates serialize. A workload holding capacity counts under the class it runs on, and a waiting one under the class it asked for; the controller checks a fallback's class's limits before placing it there, under the same lock (ADR-0037).
 - **Capacity** (controller): what the backend reports, minus what the store says is held.
 - **Placement** (controller, `internal/controller/placement.go`, the one place it's decided): on a cluster, the requested class. On agents, a machine and a driver:
   - the machine is the tenant's own, until sharing lets a user choose another's (Phase 4), and it's in the workload's region (`Machine.CanHost`);
@@ -188,7 +191,8 @@ vocabulary, never from raw runtime messages, and `service.CleanReason` cleans ev
 - **The agent backend runs with SQLite** (Solo) until agents join over the network (Phase 2): with Postgres, controllers on several hosts could share a region while each sees only its own machine.
 - **Agents keep syncing while they work:** applying runs beside the sync loop, and each driver call has a time limit, so a long image pull never makes a busy machine look offline. Anything worth reporting (a desired state applied, a workload's status changing, checked every 2 seconds) cuts the waiting sync short, so the controller hears it at once rather than when the long poll ends. A report that doesn't fit the machine is refused: the machine isn't offered for placement until a good one arrives, but it still gets its desired state.
 - **Order:** FIFO with backfill. *Known gap:* large requests can starve, so aging is planned.
-- *Planned:* **fallbacks** (ADR-0010), **invite lists** (ADR-0014; an invite-only machine counts as private until then), and **fair share** from usage accounting.
+- **Fallbacks** ([ADR-0037](../adr/0037-fallback-placement-and-safe-retries.md)): after every waiting workload has tried its own class, those that didn't fit try their fallbacks, in order, once they've waited `fallback_after` (see [Regions and fallback placement](#regions-and-fallback-placement)).
+- *Planned:* **invite lists** (ADR-0014; an invite-only machine counts as private until then), and **fair share** from usage accounting.
 - **Backstop:** in the Datacenter profile, each tenant namespace also has a GPU `ResourceQuota`.
 
 ## Reconcile loop
@@ -241,10 +245,10 @@ anyone else naming another team gets a 404.
 | `GET /v1/agent-enrollments`, `DELETE /v1/agent-enrollments/{id}` | Admins: list/revoke the team's enrollments; the list also says whether enrollment is enabled and its configured region; no token hashes or raw tokens in lists | `einsora enroll-token -list / -revoke` (local operator) |
 | `POST /v1/machines/{id}/revoke-agent` | Admins: revoke its machine certificate and cancel pending renewal tokens | `einsora enroll-token -revoke-machine` (local operator) |
 | `GET /v1/workloads` | The caller's workloads (a member's own; an admin's whole team); `include_deleted=true` adds deleted ones | `einsora workloads [-all]` |
-| `POST /v1/workloads` | Launch: `name`, `kind`, `image_id`, `gpu_class`, `gpu_count`, and optionally `region`, `model_uri` (endpoints), and `ssh_public_key` (VMs). **201**, pending. | `einsora launch` |
+| `POST /v1/workloads` | Launch: `name`, `kind`, `image_id`, `gpu_class`, `gpu_count`, and optionally `region`, `model_uri` (endpoints), `ssh_public_key` (VMs), and `fallback` (up to 4 other classes, in order) with `fallback_after` (such as `10m`; at most `24h`). **201**, pending. Takes an `Idempotency-Key` | `einsora launch [-fallback a,b -fallback-after 10m]` |
 | `GET /v1/workloads/{id}` | One workload; `include_deleted=true` finds a deleted one | (`einsora workloads`) |
-| `POST /v1/workloads/{id}/stop` | Release a provisioning or running workload's GPUs; a notebook or VM keeps its disk. **202** | `einsora stop` |
-| `POST /v1/workloads/{id}/start` | Queue a stopped or failed workload again; it must fit the quota. **202** | `einsora start` |
+| `POST /v1/workloads/{id}/stop` | Release a provisioning or running workload's GPUs; a notebook or VM keeps its disk. **202**. Takes an `Idempotency-Key` | `einsora stop` |
+| `POST /v1/workloads/{id}/start` | Queue a stopped or failed workload again; it must fit the quota. **202**. Takes an `Idempotency-Key` | `einsora start` |
 | `DELETE /v1/workloads/{id}` | Remove it, with what it stored; its timeline and export stay. **202** | `einsora delete` |
 | `GET /v1/workloads/{id}/events` | Its timeline | `einsora events` |
 | `GET /v1/workloads/{id}/logs` | Its output after the chunk `after`, with `notes`; `follow=true` waits up to 20 seconds for more ([ADR-0024](../adr/0024-workload-output.md)) | `einsora logs [-f]` |
@@ -263,7 +267,7 @@ anyone else naming another team gets a 404.
 | `GET /v1/workloads/{id}/keys`, `POST /v1/workloads/{id}/keys`, `PATCH /v1/workloads/{id}/keys/{key}`, `DELETE /v1/workloads/{id}/keys/{key}` | An endpoint's keys: list (never their values), make one (`name`, `expires_in_days`: 0 never, at most 366; `requests_per_minute`: 0 none, at most 100,000; **201**, the key shown once), change a key's `requests_per_minute`, and revoke one. Anyone who may see the endpoint. A key calls only that endpoint's model API, through the access proxy ([ADR-0032](../adr/0032-endpoint-api-keys.md)); over its rate limit, `429` with `Retry-After` ([ADR-0034](../adr/0034-rate-limits-per-endpoint-key.md)) | `einsora keys [create, limit, revoke]` |
 | `GET /v1/activity`, `GET /v1/activity/export` | The team's activity log, newest first (`limit`, `before`, and `user` for admins): every changing action, refused ones too, with its request ID. A member gets their own. The export is a period's whole log as one JSON file (`from`, `to`), and is recorded too ([ADR-0031](../adr/0031-activity-log.md)) | `einsora activity [export]` |
 | `POST /v1/invites/preview`, `POST /v1/invites/accept` | Without an account: the team, email, and role a `token` is for; and accepting it with a `password`, which creates the account and signs in (**201**, session cookie). CSRF header required, and limited like sign-in | (the dashboard's `/invite` page) |
-| `GET /healthz`, `GET /readyz` | Alive, and ready (the store answers) | |
+| `GET /healthz`, `GET /readyz` | Alive, and ready (the store answers; otherwise 503 with `Retry-After`) | |
 
 CLI commands take a workload's name or ID: a name is looked up among the caller's workloads (`GET
 /v1/workloads`), and one shared by several is refused with their IDs. `-json` prints what the API returned.
@@ -271,7 +275,7 @@ CLI commands take a workload's name or ID: a name is looked up among the caller'
 ## API conventions
 
 - Versioned under `/v1`. JSON only, and unknown fields are rejected.
-- Errors look like `{"error": {"code", "message", "request_id"}}`. The codes are `invalid_request` (400), `unauthenticated` (401), `forbidden` (403), `not_found` (404), and `conflict`, `quota_exceeded`, `invalid_transition` (409).
+- Errors look like `{"error": {"code", "message", "request_id"}}`. The codes are `invalid_request` (400), `unauthenticated` (401), `forbidden` (403), `not_found` (404), `conflict`, `quota_exceeded`, `invalid_transition`, `idempotency_key_in_use` (409), `idempotency_key_reused` (422), and `too_many_requests` (429, with `Retry-After`).
 - Every response carries `X-Request-ID`, which the server always generates. The ID is on every log line for that request, along with the tenant and subject once the request is authenticated. A caller's own `X-Request-ID` is logged as `client_request_id` if it's safe (`[A-Za-z0-9._-]`, at most 64 characters), and dropped otherwise.
 - `GET /v1/workloads` and `GET /v1/workloads/{id}` take `include_deleted=true` to include deleted workloads, whose history stays available.
 - `POST /v1/workloads/{id}/access` returns a one-time link that opens a running notebook through the access proxy (above). It's the only API that hands out a way into a workload, and it never returns the workload's own token.
@@ -279,16 +283,16 @@ CLI commands take a workload's name or ID: a name is looked up among the caller'
 - Async actions return **202** and the current state.
 - Another tenant's object is always **404**.
 - IDs are UUIDv7. Runtime object names derive from IDs, never from user input.
-- Workload responses include `created_by` (who launched it), `region` and, once admitted, `placed_class`, and on agents `machine_id` and `driver`. `gpu_class` is the class requested; the two differ only after an opt-in fallback.
+- Workload responses include `created_by` (who launched it), `region` and, once admitted, `placed_class`, and on agents `machine_id` and `driver`. `gpu_class` is the class requested; the two differ only after an opt-in fallback. A workload with fallbacks shows `fallback` and `fallback_after` (such as `10m0s`).
+- Timeline events include the `attempt`, `placed_class`, and `machine_id` the workload had then, and usage records in an export their `attempt`: what usage accounting counted ([ADR-0037](../adr/0037-fallback-placement-and-safe-retries.md)).
 - Create takes an optional `region`, checked against the catalog's regions (the first is the default). The class must be offered there, and the image must have a runtime for the class's accelerator.
 - `GET /v1/catalog` lists regions, the classes the tenant may use, and images. Each image runtime shows its accelerators and, for an endpoint, its `server` and the `model_format` it loads (`safetensors` or `gguf`), never a runtime's internal refs. An endpoint's `model_uri` is `hf://org/model`, or `hf://org/model-GGUF:TAG` to name one GGUF quantization, or `s3://bucket/prefix`.
 - `GET /v1/machines` and `GET /v1/machines/{id}` list the caller's own machines: name, region, system, CPUs,
   memory, GPUs, sharing level, how many of the caller's workloads hold each, and `status` (online if its
   agent was seen in the last 3 minutes, from the store's `last_seen_at`: the API never asks a machine).
   Read-only: machines register through their agent. Another tenant's machine is a 404.
-- *Planned:*
-  - Create takes `fallback` and `fallback_after`.
-  - `POST` accepts `Idempotency-Key` (the `idempotency_keys` table exists), and every 503 carries `Retry-After`.
+- **`Idempotency-Key`** ([ADR-0037](../adr/0037-fallback-placement-and-safe-retries.md), the IETF draft): launch, stop, and start take one (1 to 255 visible ASCII characters, quoted or not); every other route refuses it with 400, because their answers hold secrets or aren't kept. A key is its team's and sender's. The same key and request within 24 hours get the first answer with `Idempotent-Replayed: true`, and nothing runs again; a different request with it is 422, and one still running 409 with `Retry-After: 1`. A kept answer goes only to someone who can still see its workload; after a change of role or account, it's 404. Only answers below 400 are kept, so a failed request can be sent again with its key; one claimed by a request that never answered frees itself after 2 minutes, and the request that takes it over answers for it: the first, if it ends late, neither answers for it nor releases it.
+- **Every 503 carries `Retry-After`**: `readyz`, the access proxy, endpoints, and the agent listener. The CLI sends a request again on 502, 503, 504, 429, or a lost connection, waiting a random time up to a doubling bound (0.5 s to 8 s, 4 attempts) and never less than `Retry-After` (giving up at once if that's over 10 seconds), but only reads, `PUT`, `DELETE`, and requests with a key; `launch`, `stop`, and `start` send one.
 
 ## Failure modes
 
@@ -296,7 +300,7 @@ CLI commands take a workload's name or ID: a name is looked up among the caller'
 |---|---|---|
 | Two controllers for one region | Only one reconciles: each takes the lease `controller:<region>` in the store (three intervals, at least 30 seconds), and another stands by until it's free. The leader renews it in the background every third of that time, so a long pass never lets it lapse; if another holds it, or renewing fails for two thirds of its time, the leader cancels what it's doing and stops, so its supervisor restarts it as a standby. A clean stop releases the lease once the in-process agent has stopped too, so a standby takes over at once. With the agent backend, the in-process agent runs only in the leader, an OS lock on its state directory keeps it to one agent per machine whatever the timing, and machines get their reconnect window from when the leader starts leading. Leases use each controller's clock, so controllers sharing Postgres need synchronized clocks (chrony). | Built |
 | Controller down | New work stays `pending`; running workloads are unaffected | A workload that dies meanwhile stays `running` in the records until the controller returns. Usage accounting corrects for it later (Phase 3). |
-| Store down | API not ready (503); the controller pauses; workloads keep running | |
+| Store down | API not ready (503, with `Retry-After`); the controller pauses; workloads keep running | |
 | Runtime unreachable (the Kubernetes API; for agents, see "Agent offline") | Admission and observation stop for that runtime | Each affected workload gets one note in its timeline (`couldn't check for free GPUs`, `couldn't read its status`). A provisioning workload still fails at the provisioning timeout. |
 | A GPU class or image removed from the catalog | Waiting workloads fail with `can't start: … is no longer offered by this installation` | *Known gap:* a running or stopping workload of that class can't be parked, because releasing it rebuilds its objects from the catalog. Its timeline says so, and the operator has to restore the entry. Planned: release from what the runtime already has. |
 | Agent offline (laptop closed, machine asleep) | It isn't offered for placement. Its workloads' status reads as unknown, noted once in their timelines (`its machine is offline; waiting for it to reconnect`). After 10 minutes offline, a provisioning or running workload fails (`its machine has been offline for over 10m0s`) and a stopping one is stopped, so neither stays accounted or holds quota; the machine stops them when it returns. VMs and notebooks that ran there wait for it (`waiting for its machine to come online: its disk is there`). | Built |
@@ -309,10 +313,10 @@ CLI commands take a workload's name or ID: a name is looked up among the caller'
 
 ## Regions and fallback placement
 
-*Built:* every workload, machine, and usage record has a `region`; create takes one; each controller reconciles one region (`EINSORA_REGION`) and never sees, counts, or admits another's workloads. Workloads record `placed_class` and `machine_id` at admission, in the same transaction as the move to provisioning; capacity is counted per region by placed class (or by requested class for a workload holding GPUs without a recorded placement, so it's never under-counted), and usage is accounted by placed class. A machine hosts only workloads in its own region, and only its owner's unless it's in a community pool (`Machine.CanHost`). *Planned:* fallback placement (roadmap).
+*Built:* every workload, machine, and usage record has a `region`; create takes one; each controller reconciles one region (`EINSORA_REGION`) and never sees, counts, or admits another's workloads. Workloads record `placed_class` and `machine_id` at admission, in the same transaction as the move to provisioning; capacity is counted per region by placed class (or by requested class for a workload holding GPUs without a recorded placement, so it's never under-counted), and usage is accounted by placed class. A machine hosts only workloads in its own region, and only its owner's unless it's in a community pool (`Machine.CanHost`). Fallback placement is built too ([ADR-0037](../adr/0037-fallback-placement-and-safe-retries.md)).
 
 - **Regions** ([ADR-0009](../adr/0009-regions-global-control-plane-regional-cells.md)): every workload gets an immutable `region`, and Solo has one region, `local`. In a datacenter, one controller runs per region (`EINSORA_REGION`).
-- **Fallback placement** ([ADR-0010](../adr/0010-fallbacks-cpu-placement-and-inference-failover.md)): `fallback` is an ordered list of other classes or `cpu`, tried after `fallback_after`. The workload records the requested class (`gpu_class`) and `placed_class`. Freed GPUs go to requested-class waiters first. Placement happens in one place, the controller's `place` step.
+- **Fallback placement** ([ADR-0010](../adr/0010-fallbacks-cpu-placement-and-inference-failover.md), [ADR-0037](../adr/0037-fallback-placement-and-safe-retries.md)): `fallback` is an ordered list of up to 4 other classes (CPU classes are named, such as `cpu-4c-16g`), each one the workload could launch on (an endpoint's must load the same model format), tried once it has waited `fallback_after` since it began waiting. Admission gives every waiting workload its own class first, then tries fallbacks in a second round, so freed GPUs go to requested-class waiters first. For each fallback in order: the launch rules, then the team's and the creator's limits for that class (checked again in the transaction that places it), then room; the first that passes is used, and its admission says so and why (`on a fallback it accepted, as l40s-48gb had no room for 10m0s`). If none passes, one note says why for each (`has no room`, `would take the team or its creator past their … limit`), without counts. The stores refuse to place a workload on a class it neither asked for nor listed. A workload on a fallback stays there until it stops: moving back is planned. Placement happens in one place, the controller's `place` step.
 - **Inference failover** happens per request in the inference gateway, not in the controller.
 
 ## Next resources

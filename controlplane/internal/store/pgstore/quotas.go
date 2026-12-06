@@ -17,8 +17,10 @@ func (q *queries) GPUsHeldBy(ctx context.Context, tenantID, userID uuid.UUID, gp
 	var n int
 	err := q.db.QueryRow(ctx, `
 		SELECT COALESCE(SUM(gpu_count), 0) FROM workloads
-		WHERE tenant_id = $1 AND user_id = $2 AND gpu_class = $3 AND state = ANY($4)`,
-		tenantID, userID, gpuClass, store.StatesAsStrings(domain.StatesWhere(domain.State.HoldsQuota))).Scan(&n)
+		WHERE tenant_id = $1 AND user_id = $2 AND state = ANY($4)
+		  AND (CASE WHEN state = ANY($5) THEN COALESCE(placed_class, gpu_class) ELSE gpu_class END) = $3`,
+		tenantID, userID, gpuClass, store.StatesAsStrings(domain.StatesWhere(domain.State.HoldsQuota)),
+		store.StatesAsStrings(domain.StatesWhere(domain.State.HoldsCapacity))).Scan(&n)
 	return n, err
 }
 

@@ -333,7 +333,14 @@ func (s *Server) proxy(dial func(context.Context) (net.Conn, error), token strin
 }
 
 // page is a short message for the browser.
+// retryUnavailable is Retry-After, in seconds, on every 503: a workload's machine may be
+// reconnecting its relay.
+const retryUnavailable = "5"
+
 func page(w http.ResponseWriter, code int, msg string) {
+	if code == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", retryUnavailable)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)

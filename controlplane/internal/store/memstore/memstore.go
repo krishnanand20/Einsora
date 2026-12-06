@@ -29,6 +29,7 @@ type quotaKey struct {
 type usageKey struct {
 	workload uuid.UUID
 	period   time.Time
+	attempt  int64
 }
 
 type outputKey struct {
@@ -48,6 +49,7 @@ type data struct {
 	machines       map[uuid.UUID]domain.Machine
 	leases         map[string]lease
 	tickets        map[string]domain.AccessTicket
+	idempotency    map[idempotencyKey]domain.IdempotencyRecord
 	quotas         map[quotaKey]domain.Quota
 	accountQuota   map[accountQuotaKey]domain.AccountQuota
 	workloads      map[uuid.UUID]domain.Workload
@@ -76,6 +78,7 @@ func New() *Store {
 		machines:     map[uuid.UUID]domain.Machine{},
 		leases:       map[string]lease{},
 		tickets:      map[string]domain.AccessTicket{},
+		idempotency:  map[idempotencyKey]domain.IdempotencyRecord{},
 		quotas:       map[quotaKey]domain.Quota{},
 		accountQuota: map[accountQuotaKey]domain.AccountQuota{},
 		workloads:    map[uuid.UUID]domain.Workload{},
@@ -117,6 +120,7 @@ func (d *data) clone() data {
 	}
 	c.leases = maps.Clone(d.leases)
 	c.tickets = maps.Clone(d.tickets)
+	c.idempotency = maps.Clone(d.idempotency)
 	c.quotas = maps.Clone(d.quotas) // MaxPerPerson pointers are never written through: SetQuota copies
 	c.accountQuota = maps.Clone(d.accountQuota)
 	c.workloads = make(map[uuid.UUID]domain.Workload, len(d.workloads))
@@ -153,6 +157,66 @@ func (q *queries) UseAccessTicket(_ context.Context, hash string, now time.Time)
 	t.UsedAt = now
 	q.d.tickets[hash] = t
 	return t, nil
+}
+
+type idempotencyKey struct {
+	tenant       uuid.UUID
+	subject, key string
+}
+
+func (q *queries) GetIdempotencyKey(_ context.Context, tenantID uuid.UUID, subject, key string) (domain.IdempotencyRecord, error) {
+	r, ok := q.d.idempotency[idempotencyKey{tenantID, subject, key}]
+	if !ok {
+		return domain.IdempotencyRecord{}, store.NotFound("idempotency key")
+	}
+	r.Body = slices.Clone(r.Body)
+	return r, nil
+}
+
+func (q *queries) InsertIdempotencyKey(_ context.Context, r domain.IdempotencyRecord) error {
+	if _, ok := q.d.tenants[r.TenantID]; !ok {
+		return store.NotFound("tenant")
+	}
+	if len(r.Key) < 1 || len(r.Key) > 255 {
+		return domain.Errorf(domain.CodeInvalid, "an idempotency key is 1 to 255 bytes")
+	}
+	k := idempotencyKey{r.TenantID, r.Subject, r.Key}
+	if _, dup := q.d.idempotency[k]; dup {
+		return domain.Errorf(domain.CodeConflict, "idempotency key already exists")
+	}
+	r.Body = slices.Clone(r.Body)
+	q.d.idempotency[k] = r
+	return nil
+}
+
+func (q *queries) CompleteIdempotencyKey(_ context.Context, tenantID uuid.UUID, subject, key string, createdAt time.Time, status int, body []byte) error {
+	k := idempotencyKey{tenantID, subject, key}
+	r, ok := q.d.idempotency[k]
+	if !ok || !r.Pending() || !r.CreatedAt.Equal(createdAt) {
+		return store.NotFound("idempotency key")
+	}
+	r.Status, r.Body = status, slices.Clone(body)
+	q.d.idempotency[k] = r
+	return nil
+}
+
+func (q *queries) DeleteIdempotencyKey(_ context.Context, tenantID uuid.UUID, subject, key string, createdAt time.Time) error {
+	k := idempotencyKey{tenantID, subject, key}
+	if r, ok := q.d.idempotency[k]; ok && r.CreatedAt.Equal(createdAt) {
+		delete(q.d.idempotency, k)
+	}
+	return nil
+}
+
+func (q *queries) DeleteIdempotencyKeysBefore(_ context.Context, before time.Time) (int, error) {
+	n := 0
+	for k, r := range q.d.idempotency {
+		if r.CreatedAt.Before(before) {
+			delete(q.d.idempotency, k)
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (q *queries) DeleteExpiredAccessTickets(_ context.Context, now time.Time) error {
@@ -266,7 +330,7 @@ func (q *queries) LockQuota(_ context.Context, tenantID uuid.UUID, gpuClass stri
 func (q *queries) GPUsHeld(_ context.Context, tenantID uuid.UUID, gpuClass string) (int, error) {
 	n := 0
 	for _, w := range q.d.workloads {
-		if w.TenantID == tenantID && w.GPUClass == gpuClass && w.State.HoldsQuota() {
+		if w.TenantID == tenantID && w.QuotaClass() == gpuClass && w.State.HoldsQuota() {
 			n += w.GPUCount
 		}
 	}
@@ -598,6 +662,9 @@ func (q *queries) SetPlacement(_ context.Context, id uuid.UUID, placedClass stri
 	if !ok {
 		return store.NotFound("workload")
 	}
+	if err := w.CheckClass(placedClass); err != nil {
+		return err
+	}
 	if machineID == uuid.Nil && driver != "" {
 		return domain.ErrDriverWithoutMachine
 	}
@@ -667,7 +734,7 @@ func (q *queries) InsertUsageIfAbsent(_ context.Context, r domain.UsageRecord) (
 	if !r.Region.Valid() {
 		return false, store.InvalidRegion("usage record", r.Region)
 	}
-	k := usageKey{r.WorkloadID, r.PeriodStart.UTC()}
+	k := usageKey{r.WorkloadID, r.PeriodStart.UTC(), r.Attempt}
 	if _, ok := q.d.usage[k]; ok {
 		return false, nil
 	}
@@ -682,7 +749,9 @@ func (q *queries) UsageForWorkload(_ context.Context, tenantID, workloadID uuid.
 			out = append(out, r)
 		}
 	}
-	slices.SortFunc(out, func(a, b domain.UsageRecord) int { return a.PeriodStart.Compare(b.PeriodStart) })
+	slices.SortFunc(out, func(a, b domain.UsageRecord) int {
+		return cmp.Or(a.PeriodStart.Compare(b.PeriodStart), cmp.Compare(a.Attempt, b.Attempt))
+	})
 	return out, nil
 }
 
@@ -694,7 +763,8 @@ func (q *queries) Usage(_ context.Context, tenantID uuid.UUID, from, to time.Tim
 		}
 	}
 	slices.SortFunc(out, func(a, b domain.UsageRecord) int {
-		return cmp.Or(a.PeriodStart.Compare(b.PeriodStart), cmp.Compare(a.WorkloadID.String(), b.WorkloadID.String()))
+		return cmp.Or(a.PeriodStart.Compare(b.PeriodStart), cmp.Compare(a.WorkloadID.String(), b.WorkloadID.String()),
+			cmp.Compare(a.Attempt, b.Attempt))
 	})
 	return out, nil
 }

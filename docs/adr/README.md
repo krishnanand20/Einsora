@@ -38,6 +38,7 @@ identifiers to Einsora's.
 | [0034](0034-rate-limits-per-endpoint-key.md) | **Rate limits per endpoint key:** an optional limit in requests a minute per key, a token bucket at the gateway; over it, `429` with `Retry-After` and `x-ratelimit-*` headers, counted as limited | Proposed (built; failover next) |
 | [0035](0035-relay-to-other-machines.md) | **A relay to workloads on other machines:** each remote agent keeps an outbound connection, upgraded to HTTP/2 with the roles reversed, through which the access proxy opens connections to that machine's ready workloads, and nothing else there | Proposed (built) |
 | [0036](0036-opening-workloads-from-other-computers.md) | **Opening workloads from other computers:** `EINSORA_ACCESS_URL` puts workloads at `w-<id>.<a domain of yours>`, over HTTPS from the proxy's own wildcard certificate (read again when renewed) or a trusted proxy; `__Host-` sessions, same-site pages treated as foreign, and the dashboard's session refused from other sites | Proposed (built) |
+| [0037](0037-fallback-placement-and-safe-retries.md) | **Fallback placement and safe retries:** fallbacks are named classes, tried after the requested ones in a second round, within the limits of the class they run on; usage per placement; `Idempotency-Key` on launch, stop, and start; `Retry-After` on every 503; the CLI retries what's safe | Proposed (built) |
 | [0001](0001-kubernetes-kubevirt-gpu-operator.md) | Kubernetes, KubeVirt, and the GPU Operator | Accepted; Datacenter profile only (0012) |
 | [0002](0002-k3s-single-node-first.md) | k3s with embedded etcd | Accepted; Datacenter profile only (0012) |
 | [0003](0003-language-split.md) | Go for the core platform, Python for the ML layer, TypeScript for the dashboard | Accepted |
@@ -47,6 +48,6 @@ identifiers to Einsora's.
 | [0007](0007-gateway-api-on-cilium.md) | Gateway API on Cilium | Accepted; Datacenter profile only (0012) |
 | [0008](0008-postgres-intent-kubernetes-runtime.md) | The store owns intent, the runtime owns runtime state, a controller reconciles | Accepted; generalized by 0012 and 0013 |
 | [0009](0009-regions-global-control-plane-regional-cells.md) | Regions: one control plane, independent regional cells | Accepted; reframed for self-hosting by 0011 and 0012 (regions in the data model, catalog, API, and controller) |
-| [0010](0010-fallbacks-cpu-placement-and-inference-failover.md) | Fallbacks: CPU placement and inference failover | Accepted; "billed" reads as "accounted" (0011) (placed class recorded and accounted; fallback placement planned) |
+| [0010](0010-fallbacks-cpu-placement-and-inference-failover.md) | Fallbacks: CPU placement and inference failover | Accepted; "billed" reads as "accounted" (0011); placement fallback, `Idempotency-Key`, and `Retry-After` as 0037 built them (inference failover planned) |
 
 Statuses run Proposed → Accepted → (Superseded by NNNN | Deprecated). Never delete an ADR; supersede it.

@@ -30,6 +30,9 @@ func (s *Server) WithAPITokens(tokens TokenResolver) *Server {
 }
 
 func endpointError(w http.ResponseWriter, status int, code, message, requestID string) {
+	if status == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", retryUnavailable) // OpenAI's SDKs wait this long before retrying
+	}
 	w.Header().Set("X-Request-ID", requestID)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

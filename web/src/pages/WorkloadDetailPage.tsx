@@ -5,7 +5,7 @@ import { Link, useParams } from "react-router";
 import { api } from "../api/client";
 import { machineName } from "../machines";
 import { mergeOutput, type OutputView, outputText } from "../output";
-import { canOpen, classShown, describeChange, isSettling } from "../workloads";
+import { canOpen, classShown, describeChange, fallbackShown, isSettling } from "../workloads";
 import { EndpointKeys } from "./EndpointKeys";
 
 /** How many pages of output one refresh reads at most; the next refresh reads on. */
@@ -129,7 +129,8 @@ export function WorkloadDetailPage() {
         </div>
       )}
       <p className="muted">
-        {w.kind} · <span className={`state state-${w.state}`}>{w.state}</span> · {classShown(w)} · region {w.region}
+        {w.kind} · <span className={`state state-${w.state}`}>{w.state}</span> · {classShown(w)}
+        {fallbackShown(w) && <> ({fallbackShown(w)})</>} · region {w.region}
         {w.machine_id && (
           <>
             {" "}

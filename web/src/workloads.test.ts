@@ -7,6 +7,8 @@ import {
   canOpen,
   classShown,
   describeChange,
+  fallbackClasses,
+  fallbackShown,
   isSettling,
   launchableClasses,
   modelField,
@@ -144,6 +146,41 @@ describe("launchableClasses", () => {
     expect(modelField("gguf").label).toContain("quantization");
     expect(modelField("safetensors").label).toBe("Model (safetensors)");
     expect(modelField(undefined).label).toBe("Model (safetensors)");
+  });
+});
+
+describe("fallbacks", () => {
+  const cls = (id: string, accelerator: GpuClass["accelerator"]): GpuClass => ({
+    id,
+    display_name: id,
+    accelerator,
+    vram_gb: 1,
+    supports_vm: false,
+    regions: ["local"],
+  });
+  const [nvidia, apple, cpu] = [cls("l40s", "nvidia"), cls("mac", "apple"), cls("cpu", "cpu")];
+  const image = (kind: CatalogImage["kind"]): CatalogImage => ({
+    id: "img",
+    display_name: "img",
+    kind,
+    description: "",
+    runtimes: [
+      { accelerators: ["nvidia"], server: "vllm", model_format: "safetensors" },
+      { accelerators: ["apple"], server: "mlx", model_format: "safetensors" },
+      { accelerators: ["cpu"], server: "llama.cpp", model_format: "gguf" },
+    ],
+  });
+
+  it("offers the other classes, and for an endpoint only those that load its model's format", () => {
+    expect(fallbackClasses([nvidia, apple, cpu], image("notebook"), nvidia).map((g) => g.id)).toEqual(["mac", "cpu"]);
+    expect(fallbackClasses([nvidia, apple, cpu], image("endpoint"), nvidia).map((g) => g.id)).toEqual(["mac"]);
+    expect(fallbackClasses([nvidia], image("notebook"), undefined)).toEqual([]);
+  });
+
+  it("says what a workload accepts, in order", () => {
+    expect(fallbackShown({})).toBe("");
+    expect(fallbackShown({ fallback: ["a100", "cpu"], fallback_after: "10m0s" })).toBe("if busy, a100, then cpu after 10m0s");
+    expect(fallbackShown({ fallback: ["a100"], fallback_after: "0s" })).toBe("if busy, a100 at once");
   });
 });
 

@@ -33,6 +33,9 @@ export interface Workload {
   /** On node agents: the machine that runs it, and the driver (ADR-0016). */
   machine_id?: string;
   driver?: string;
+  /** Other classes it accepts, in order, once it has waited fallback_after (such as "10m0s") for gpu_class (ADR-0037). */
+  fallback?: string[];
+  fallback_after?: string;
 }
 
 export interface CreateWorkload {
@@ -45,6 +48,10 @@ export interface CreateWorkload {
   model_uri?: string;
   /** Where it runs and its data stays (ADR-0009); omitted means the catalog's first region. */
   region?: string;
+  /** Other classes it may run on if gpu_class has no room, in order (ADR-0037); at most 4. */
+  fallback?: string[];
+  /** How long to wait for gpu_class first, such as "10m"; omitted means at once. */
+  fallback_after?: string;
 }
 
 export type Accelerator = "nvidia" | "apple" | "amd" | "cpu";
@@ -99,6 +106,10 @@ export interface WorkloadEvent {
   to: WorkloadState;
   reason: string;
   at: string;
+  /** The attempt and placement it had then (ADR-0037); absent before its first admission. */
+  attempt?: number;
+  placed_class?: string;
+  machine_id?: string;
 }
 
 /**

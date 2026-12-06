@@ -103,9 +103,15 @@ type failure struct {
 	} `json:"error"`
 }
 
+// retryUnavailable is Retry-After, in seconds, on every 503: when to ask again.
+const retryUnavailable = "5"
+
 func fail(w http.ResponseWriter, status int, code, id string) {
 	body := failure{}
 	body.Error.Code, body.Error.Message, body.Error.RequestID = code, "agent request could not be completed", id
+	if status == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", retryUnavailable)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)

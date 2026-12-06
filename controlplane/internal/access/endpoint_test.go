@@ -134,8 +134,9 @@ func TestEndpointRejectsCookiesWrongRoutesAndStoppedWorkloads(t *testing.T) {
 	if _, err := svc.StopWorkload(context.Background(), domain.Principal{TenantSlug: "internal", Subject: "owner"}, f.workload); err != nil {
 		t.Fatal(err)
 	}
-	if response := f.do("GET", f.host(f.workload), "/v1/models", nil, header); response.Code != http.StatusServiceUnavailable {
-		t.Errorf("stopped endpoint: %d; want 503", response.Code)
+	if response := f.do("GET", f.host(f.workload), "/v1/models", nil, header); response.Code != http.StatusServiceUnavailable ||
+		response.Header().Get("Retry-After") != "5" {
+		t.Errorf("stopped endpoint: %d, Retry-After %q; want 503 and when to retry", response.Code, response.Header().Get("Retry-After"))
 	}
 }
 

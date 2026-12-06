@@ -744,3 +744,14 @@ func TestWaitingSyncsHaveACeiling(t *testing.T) {
 		t.Error("the syncs took the room for output and relays")
 	}
 }
+
+// A 503 says when to ask again; other failures don't.
+func TestUnavailableSaysWhenToRetry(t *testing.T) {
+	for status, want := range map[int]string{http.StatusServiceUnavailable: retryUnavailable, http.StatusBadRequest: ""} {
+		rec := httptest.NewRecorder()
+		fail(rec, status, "x", "id")
+		if got := rec.Header().Get("Retry-After"); got != want {
+			t.Errorf("%d: Retry-After = %q, want %q", status, got, want)
+		}
+	}
+}

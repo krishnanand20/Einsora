@@ -17,6 +17,9 @@ const (
 	CodeQuotaExceeded     Code = "quota_exceeded"
 	CodeInvalidTransition Code = "invalid_transition"
 	CodeTooManyRequests   Code = "too_many_requests"
+	// Idempotency-Key (ADR-0037): still running (409), or used for a different request (422).
+	CodeIdempotencyKeyInUse  Code = "idempotency_key_in_use"
+	CodeIdempotencyKeyReused Code = "idempotency_key_reused"
 )
 
 // Error is an expected failure whose message is safe to show the caller.

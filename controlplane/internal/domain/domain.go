@@ -107,7 +107,7 @@ type Workload struct {
 	MachineID     uuid.UUID     // the agent machine it runs on; uuid.Nil until placed on one
 	Driver        string        // the agent driver that runs it (ADR-0016); empty on Kubernetes
 	Attempt       int64         // how many times it's been admitted; each admission is a new attempt (ADR-0016)
-	Fallback      []string      // other classes, or "cpu", the user accepts, in order; empty means wait
+	Fallback      []string      // other classes (CPU classes among them) the user accepts, in order; empty means wait
 	FallbackAfter time.Duration // how long to wait for GPUClass before trying Fallback
 }
 
@@ -125,6 +125,11 @@ type Event struct {
 	To         State
 	Reason     string
 	At         time.Time
+	// The workload's attempt and placement when it was written (ADR-0037): usage is accounted for
+	// what each attempt ran on. 0 and empty for events from before they were recorded.
+	Attempt     int64
+	PlacedClass string
+	MachineID   uuid.UUID
 }
 
 // OutputStream is where a piece of a workload's output came from (ADR-0024): its stdout or stderr,
@@ -179,6 +184,9 @@ type UsageRecord struct {
 	Seconds     int64
 	Region      Region
 	MachineID   uuid.UUID // uuid.Nil when it didn't run on an agent machine
+	// Attempt is the admission it was accounted for (ADR-0037): an hour split between two
+	// placements has a record for each. 0 for records from before attempts were accounted.
+	Attempt int64
 }
 
 // GPUSeconds is the quantity used for quotas, fair share, and reports.

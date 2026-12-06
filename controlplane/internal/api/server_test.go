@@ -1,7 +1,10 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -51,6 +54,20 @@ func TestHealth(t *testing.T) {
 	}
 }
 
+// A server that isn't ready says when to ask again.
+func TestNotReadySaysWhenToRetry(t *testing.T) {
+	st := testutil.SeededStore(t)
+	svc := service.New(st, testutil.Catalog(t), nil)
+	notReady := func(context.Context) error { return errors.New("store unreachable") }
+	h := api.New(svc, auth.Dev{}, slog.New(slog.DiscardHandler), notReady).Handler()
+	req := httptest.NewRequest("GET", "/readyz", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "5" {
+		t.Errorf("readyz = %d, Retry-After %q; want 503 and 5", rec.Code, rec.Header().Get("Retry-After"))
+	}
+}
+
 func TestAuthErrors(t *testing.T) {
 	h := newHandler(t)
 	if code, body := call(t, h, "GET", "/v1/workloads", "", ""); code != 401 || errCode(body) != "unauthenticated" {
@@ -92,6 +109,24 @@ func TestWorkloadCRUDAndTenantIsolation(t *testing.T) {
 	}
 	if code, body := call(t, h, "DELETE", "/v1/workloads/"+id, "acme", ""); code != 202 || body["state"] != "deleting" {
 		t.Errorf("delete: %d %v", code, body)
+	}
+}
+
+// Fallbacks (ADR-0037) are part of the launch, and the workload says what it accepts.
+func TestWorkloadFallbacks(t *testing.T) {
+	h := newHandler(t)
+	body := strings.Replace(endpointBody, `"name":"llm"`, `"name":"llm","fallback":["a100-80gb"],"fallback_after":"10m"`, 1)
+	code, created := call(t, h, "POST", "/v1/workloads", "acme", body)
+	if code != http.StatusCreated || fmt.Sprint(created["fallback"]) != "[a100-80gb]" || created["fallback_after"] != "10m0s" {
+		t.Fatalf("create with fallbacks: %d %v", code, created)
+	}
+	if code, created := call(t, h, "POST", "/v1/workloads", "acme", strings.Replace(endpointBody, `"llm"`, `"plain"`, 1)); code != http.StatusCreated ||
+		created["fallback"] != nil || created["fallback_after"] != nil {
+		t.Errorf("create without fallbacks: %d %v; want neither field", code, created)
+	}
+	bad := strings.Replace(endpointBody, `"name":"llm"`, `"name":"bad","fallback":["a100-80gb"],"fallback_after":"forever"`, 1)
+	if code, resp := call(t, h, "POST", "/v1/workloads", "acme", bad); code != 400 || errCode(resp) != "invalid_request" {
+		t.Errorf("bad fallback_after: %d %v", code, resp)
 	}
 }
 

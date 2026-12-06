@@ -22,7 +22,7 @@ type accountQuotaKey struct {
 func (q *queries) GPUsHeldBy(_ context.Context, tenantID, userID uuid.UUID, gpuClass string) (int, error) {
 	n := 0
 	for _, w := range q.d.workloads {
-		if w.TenantID == tenantID && w.UserID == userID && w.GPUClass == gpuClass && w.State.HoldsQuota() {
+		if w.TenantID == tenantID && w.UserID == userID && w.QuotaClass() == gpuClass && w.State.HoldsQuota() {
 			n += w.GPUCount
 		}
 	}

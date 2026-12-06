@@ -11,12 +11,16 @@ import (
 
 // Per-person quotas and usage totals (ADR-0030).
 
+// quotaClassIs matches workloads whose domain.Workload.QuotaClass is the last argument, given the
+// states that hold capacity before it: the class held once admitted, the class asked for before.
+const quotaClassIs = `(CASE WHEN state IN (SELECT value FROM json_each(?)) THEN COALESCE(placed_class, gpu_class) ELSE gpu_class END) = ?`
+
 func (q *queries) GPUsHeldBy(ctx context.Context, tenantID, userID uuid.UUID, gpuClass string) (int, error) {
 	var n int
 	err := q.db.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(gpu_count), 0) FROM workloads
-		WHERE tenant_id = ? AND user_id = ? AND gpu_class = ? AND state IN (SELECT value FROM json_each(?))`,
-		tenantID, userID, gpuClass, statesJSON(domain.StatesWhere(domain.State.HoldsQuota))).Scan(&n)
+		WHERE tenant_id = ? AND user_id = ? AND state IN (SELECT value FROM json_each(?)) AND `+quotaClassIs+``,
+		tenantID, userID, statesJSON(domain.StatesWhere(domain.State.HoldsQuota)), statesJSON(domain.StatesWhere(domain.State.HoldsCapacity)), gpuClass).Scan(&n)
 	return n, err
 }
 

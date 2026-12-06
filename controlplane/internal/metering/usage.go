@@ -6,16 +6,33 @@ package metering
 import (
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 )
 
-type Interval struct{ Start, End time.Time }
+// Interval is a period a workload spent in a metered state.
+type Interval struct {
+	Start, End time.Time
+	// Placement is what ran: the attempt and placement recorded by the event that opened the
+	// interval (ADR-0037). A workload is placed again only after leaving the metered state, so it
+	// can't change within an interval. Its Class is empty for intervals opened before events
+	// recorded placement (migration 00017), and their attempt is 0.
+	Placement Placement
+}
+
+// Placement is one admission of a workload: its attempt, and the class and machine it ran on.
+type Placement struct {
+	Attempt   int64
+	Class     string
+	MachineID uuid.UUID // uuid.Nil when it didn't run on an agent machine
+}
 
 // MeteredIntervals turns a workload's time-ordered events into the periods it spent in a
 // metered state, clipped to until. An interval still open at until ends there.
 func MeteredIntervals(events []domain.Event, until time.Time) []Interval {
 	var out []Interval
-	var start time.Time
+	var opened Interval
 	open := false
 	for _, e := range events {
 		if !e.At.Before(until) {
@@ -26,14 +43,38 @@ func MeteredIntervals(events []domain.Event, until time.Time) []Interval {
 		}
 		switch metered := e.To.Metered(); {
 		case metered && !open:
-			start, open = e.At, true
+			opened = Interval{Start: e.At, Placement: Placement{Attempt: e.Attempt, Class: e.PlacedClass, MachineID: e.MachineID}}
+			open = true
 		case !metered && open:
-			out = append(out, Interval{start, e.At})
+			opened.End = e.At
+			out = append(out, opened)
 			open = false
 		}
 	}
-	if open && start.Before(until) {
-		out = append(out, Interval{start, until})
+	if open && opened.Start.Before(until) {
+		opened.End = until
+		out = append(out, opened)
+	}
+	return out
+}
+
+// ByAttempt groups intervals by the attempt that ran them, so each hour gets a record per
+// attempt (an hour split between two placements is two records, each for what ran). Intervals
+// without a recorded placement take legacy's class and machine.
+func ByAttempt(intervals []Interval, legacy Placement) map[Placement][]Interval {
+	out := map[Placement][]Interval{}
+	first := map[int64]Placement{} // one placement per attempt, so records never collide
+	for _, iv := range intervals {
+		p := iv.Placement
+		if p.Class == "" {
+			p = Placement{Attempt: p.Attempt, Class: legacy.Class, MachineID: legacy.MachineID}
+		}
+		if seen, ok := first[p.Attempt]; ok {
+			p = seen
+		} else {
+			first[p.Attempt] = p
+		}
+		out[p] = append(out[p], iv)
 	}
 	return out
 }

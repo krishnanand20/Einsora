@@ -45,6 +45,8 @@ for it.
   operator's log says "activity not recorded" with the request ID.
 - Failed sign-ins are only in the operator's log: recording them in a team would reveal which emails
   have accounts.
+- **A request sent again** with the same `Idempotency-Key` ([ADR-0037](../adr/0037-fallback-placement-and-safe-retries.md))
+  is recorded too, as one: its detail says it was answered as the first time and nothing ran again.
 - It's kept until retention is configurable (Phase 3).
 
 ## Workload output
@@ -104,6 +106,9 @@ state as it was (`still pending`). Reasons are written for you, from a fixed voc
 | Something retrying can't fix | `can't start: GPU class "x" is no longer offered by this installation` |
 | A model server that isn't ready | `model server not ready (RevisionFailed)` |
 | Placed on a machine (node agents) | `admitted: 1 × apple-silicon-32gb on studio with macos-native`: the class, the machine, and the driver |
+| Waiting, with fallbacks it accepts later ([ADR-0037](../adr/0037-fallback-placement-and-safe-retries.md)) | `waiting for l40s-48gb capacity: …; it accepts a100-80gb or cpu-4c-16g after waiting 10m0s` |
+| Placed on a fallback you listed | `admitted: 1 × a100-80gb; on a fallback it accepted, as l40s-48gb had no room for 10m0s`, naming any earlier fallback it skipped and why |
+| No fallback could be used yet (a note, once until the reasons change) | `none of its fallbacks can be used yet: a100-80gb has no room; cpu-4c-16g would take the team or its creator past their cpu-4c-16g limit; still waiting for l40s-48gb or one of them`. Limits are named, never how much of them others use. |
 | Waiting for a machine | `waiting for a machine that can run apple-silicon-32gb to come online`; when the tenant's machines are online but none has a driver for it, `waiting for a machine with a driver that runs notebooks on cpu-4c-16g: none here has one yet`; or for a VM or notebook that ran before, `waiting for its machine to come online: its disk is there` |
 | The machine is offline (a note) | `its machine is offline; waiting for it to reconnect` |
 | A running workload on another machine can't be reached, because that machine's relay has been down for 20 seconds; then it's back (notes, once each per outage; a shorter drop, the usual reconnect, isn't noted) | `can't be opened or called right now: its machine's relay connection is down; waiting for it to reconnect`, then `can be opened and called again: its machine's relay connection is back` |
@@ -127,8 +132,8 @@ browser, with whatever permissions it uses.
 | `workload` | The workload as the API shows it, including its state (even `deleted`) |
 | `last_placed_class` | The stored placement. A workload that's waiting again hides it in `workload` (it isn't where the next run will go), so it's kept here. |
 | `created_by`, `params` | Who created it, and every input it was created with |
-| `events` | The complete timeline, oldest first |
-| `usage` | Every hourly usage record: seconds, GPU-seconds, the class that actually ran, and region (usage accounting; never money) |
+| `events` | The complete timeline, oldest first, each with the `attempt`, `placed_class`, and `machine_id` the workload had then |
+| `usage` | Every hourly usage record: seconds, GPU-seconds, the class that actually ran, region, machine, and `attempt` (an hour split between two placements is two records; usage accounting, never money) |
 | `output_logs` | All of the workload's kept output: `items` (id, stream, time received, text, and redactions), each stream's `stored_bytes`, `lost_bytes`, `trimmed_bytes`, and `expired_bytes`, `available` (whether its output is collected), and `notes` saying what isn't collected or was removed |
 | `redactions` | Every value that was removed, and why. Empty when nothing was redacted. |
 

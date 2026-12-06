@@ -1,8 +1,10 @@
 # 0010. Fallbacks: CPU placement when GPUs are unavailable, and inference failover
 
-- **Status:** Accepted (data model in code: `placed_class` is recorded at admission, and capacity and usage accounting use it. Fallback placement, CPU classes, and gateway failover are planned; see the roadmap)
+- **Status:** Accepted (placement fallback, CPU classes, `Idempotency-Key`, and `Retry-After` built, as [ADR-0037](0037-fallback-placement-and-safe-retries.md) settled them; moving back from a fallback and gateway failover are planned; see the roadmap)
 - **Date:** 2026-10-23
 
+> **Updated 2026-12-06 ([ADR-0037](0037-fallback-placement-and-safe-retries.md)):** placement fallback is built. A fallback names a class, CPU classes included (`cpu-4c-16g`, not `cpu`); fallbacks are tried after every workload has had its own class, and count against the limits of the class they run on. Usage is accounted per placement. A workload on a fallback isn't moved back yet. Part C is built as ADR-0037 describes.
+>
 > **Updated 2026-10-23 ([ADR-0011](0011-free-for-everyone.md)):** Tensora is free. Wherever this record says *billed*, *priced*, or *paid*, read **accounted**, and read *customer* as **user**. There are no prices or invoices. Fallbacks apply in every profile, including on Macs (Metal GPU, then CPU).
 
 ## Context

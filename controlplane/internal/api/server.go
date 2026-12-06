@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -99,7 +100,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("DELETE /v1/workloads/{id}/keys/{key}", s.authed(s.revokeEndpointKey))
 	}
 
-	return http.MaxBytesHandler(withRequestID(s.logRequests(mux)), maxBodyBytes)
+	return http.MaxBytesHandler(withRequestID(s.logRequests(s.refuseIdempotencyKeys(mux))), maxBodyBytes)
 }
 
 type handlerFunc func(w http.ResponseWriter, r *http.Request, p domain.Principal) error
@@ -123,7 +124,11 @@ func (s *Server) authed(h handlerFunc) http.Handler {
 			info := requestInfoFrom(r.Context())
 			info.tenant, info.subject = acting.TenantSlug, acting.Subject
 			s.log.DebugContext(r.Context(), "request authenticated", info.logAttrs()...)
-			err = h(w, r, acting)
+			run := h
+			if idempotentRoutes[r.Pattern] {
+				run = s.idempotent(h)
+			}
+			err = run(w, r, acting)
 		} else {
 			// Refused: recorded in the caller's own team, saying which team it named.
 			acting = p
@@ -143,6 +148,7 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if err := s.ready(ctx); err != nil {
 		s.log.WarnContext(ctx, "not ready", "err", err)
+		w.Header().Set("Retry-After", "5")
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
 		return
 	}
@@ -185,6 +191,9 @@ func (s *Server) createWorkload(w http.ResponseWriter, r *http.Request, p domain
 	wl, err := s.svc.CreateWorkload(r.Context(), p, in)
 	if err != nil {
 		return err
+	}
+	if len(wl.Fallback) > 0 { // checked against the catalog
+		what += fmt.Sprintf(", or %s after %s", strings.Join(wl.Fallback, " or "), wl.FallbackAfter)
 	}
 	noteActivity(r, wl.ID.String(), what+" in "+string(wl.Region))
 	writeJSON(w, http.StatusCreated, toWorkloadView(wl))

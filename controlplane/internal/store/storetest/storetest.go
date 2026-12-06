@@ -35,6 +35,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("ActivityLog", func(t *testing.T) { testActivity(t, newStore(t)) })
 	t.Run("EndpointKeys", func(t *testing.T) { testEndpointKeys(t, newStore(t)) })
 	t.Run("InferenceUsage", func(t *testing.T) { testInferenceUsage(t, newStore(t)) })
+	t.Run("IdempotencyKeys", func(t *testing.T) { testIdempotencyKeys(t, newStore(t)) })
 }
 
 // A ticket opens its workload once, before it expires; a ticket for another tenant's workload is
@@ -166,8 +167,8 @@ var (
 			"attempt", "created_at", "created_by", "driver", "fallback", "fallback_after_s", "gpu_class", "gpu_count", "id",
 			"image_id", "kind", "machine_id", "name", "params", "placed_class", "region", "state", "tenant_id", "updated_at", "user_id",
 		},
-		"workload_events":     {"at", "from_state", "id", "reason", "to_state", "workload_id"},
-		"usage_records":       {"created_at", "gpu_class", "gpu_count", "machine_id", "period_start", "region", "seconds", "tenant_id", "workload_id"},
+		"workload_events":     {"at", "attempt", "from_state", "id", "machine_id", "placed_class", "reason", "to_state", "workload_id"},
+		"usage_records":       {"attempt", "created_at", "gpu_class", "gpu_count", "machine_id", "period_start", "region", "seconds", "tenant_id", "workload_id"},
 		"idempotency_keys":    {"created_at", "idempotency_key", "request_hash", "response_body", "response_status", "subject", "tenant_id"},
 		"leases":              {"expires_at", "holder", "name"},
 		"workload_output":     {"at", "content", "id", "redactions", "seq", "stream", "workload_id"},
@@ -401,6 +402,50 @@ func testEventsAndUsage(t *testing.T, st store.Store) {
 		}
 		return nil
 	})
+
+	// Each event records the attempt and placement the workload had then (ADR-0037), and usage is
+	// accounted per attempt: an hour split between two placements is two records, each for what ran.
+	machine := uuid.New() // events don't reference machines: a machine can leave, its history stays
+	tx(t, st, func(q store.Queries) error {
+		return q.AppendEvent(ctx, domain.Event{WorkloadID: w.ID, From: domain.StateRunning, To: domain.StateRunning,
+			Reason: "note", At: t0.Add(4 * time.Minute), Attempt: 2, PlacedClass: "a100-80gb", MachineID: machine})
+	})
+	tx(t, st, func(q store.Queries) error {
+		for name, list := range map[string]func() ([]domain.Event, error){
+			"Events":            func() ([]domain.Event, error) { return q.Events(ctx, w.ID) },
+			"EventsForWorkload": func() ([]domain.Event, error) { return q.EventsForWorkload(ctx, a.ID, w.ID) },
+		} {
+			evs, err := list()
+			if err != nil || len(evs) != 5 {
+				t.Errorf("%s = %+v, %v; want 5", name, evs, err)
+				continue
+			}
+			if e := evs[4]; e.Attempt != 2 || e.PlacedClass != "a100-80gb" || e.MachineID != machine {
+				t.Errorf("%s: placed event = %+v; want its attempt, class, and machine", name, e)
+			}
+			if e := evs[0]; e.Attempt != 0 || e.PlacedClass != "" || e.MachineID != uuid.Nil {
+				t.Errorf("%s: unplaced event = %+v; want no attempt or placement", name, e)
+			}
+		}
+		rec := domain.UsageRecord{WorkloadID: w.ID, PeriodStart: t0, TenantID: a.ID, GPUClass: "a100-80gb",
+			GPUCount: 2, Seconds: 600, Region: domain.RegionLocal, Attempt: 2}
+		if ok, err := q.InsertUsageIfAbsent(ctx, rec); !ok || err != nil {
+			t.Errorf("another attempt in the same hour = %v, %v; want its own record", ok, err)
+		}
+		rec.Seconds = 1
+		if ok, err := q.InsertUsageIfAbsent(ctx, rec); ok || err != nil {
+			t.Errorf("the same attempt again = %v, %v; want no-op", ok, err)
+		}
+		got, err := q.UsageForWorkload(ctx, a.ID, w.ID)
+		if err != nil || len(got) != 2 || got[0].Attempt != 0 || got[0].GPUClass != "l40s-48gb" || got[0].Seconds != 3600 ||
+			got[1].Attempt != 2 || got[1].GPUClass != "a100-80gb" || got[1].Seconds != 600 {
+			t.Errorf("usage per attempt = %+v, %v; want both, in attempt order", got, err)
+		}
+		if all, err := q.Usage(ctx, a.ID, t0, t0.Add(time.Hour)); err != nil || len(all) != 2 || all[1].Attempt != 2 {
+			t.Errorf("Usage with two attempts in an hour = %+v, %v", all, err)
+		}
+		return nil
+	})
 }
 
 func testErrorsAndCrossTenant(t *testing.T, st store.Store) {
@@ -557,6 +602,22 @@ func testMachinesAndPlacement(t *testing.T, st store.Store) {
 			!slices.Equal(got.Fallback, w.Fallback) || got.FallbackAfter != 10*time.Minute {
 			t.Errorf("unplaced workload round trip = %+v, %v", got, err)
 		}
+		// Waiting, it holds quota for the class it asked for.
+		if held, err := q.GPUsHeld(ctx, a.ID, "l40s-48gb"); err != nil || held != 1 {
+			t.Errorf("GPUsHeld(requested) while waiting = %d, %v; want 1", held, err)
+		}
+		if held, err := q.GPUsHeld(ctx, a.ID, "a100-80gb"); err != nil || held != 0 {
+			t.Errorf("GPUsHeld(fallback) while waiting = %d, %v; want 0", held, err)
+		}
+		return nil
+	})
+	// A workload runs only on the class it asked for or one of its fallbacks (rule 10).
+	if code, _ := domain.CodeOf(st.InTx(ctx, func(q store.Queries) error {
+		return q.SetPlacement(ctx, w.ID, "rtx4090-24gb", m.ID, domain.DriverMacOSNative)
+	})); code != domain.CodeInvalid {
+		t.Errorf("SetPlacement on a class it didn't accept: code = %q, want invalid", code)
+	}
+	tx(t, st, func(q store.Queries) error {
 		if err := q.SetPlacement(ctx, w.ID, "a100-80gb", m.ID, domain.DriverMacOSNative); err != nil {
 			return err
 		}
@@ -575,6 +636,12 @@ func testMachinesAndPlacement(t *testing.T, st store.Store) {
 		}
 		if alloc, err := q.GPUsAllocated(ctx, "eu-fra-1"); err != nil || alloc["a100-80gb"] != 1 || alloc["l40s-48gb"] != 0 {
 			t.Errorf("GPUsAllocated = %v, %v; want the placed class counted, not the requested one", alloc, err)
+		}
+		// Placed on a fallback, it holds quota for the class it runs on, not the one it asked for.
+		for class, want := range map[string]int{"a100-80gb": 1, "l40s-48gb": 0} {
+			if held, err := q.GPUsHeld(ctx, a.ID, class); err != nil || held != want {
+				t.Errorf("GPUsHeld(%s) placed on a fallback = %d, %v; want %d", class, held, err, want)
+			}
 		}
 		// Regions are separate: the local controller neither sees nor counts eu-fra-1's workloads.
 		if alloc, err := q.GPUsAllocated(ctx, domain.RegionLocal); err != nil || len(alloc) != 0 {

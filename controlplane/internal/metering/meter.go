@@ -70,24 +70,29 @@ func (m *Meter) MeterOnce(ctx context.Context) (int, error) {
 			if err != nil {
 				return err
 			}
-			for hour, secs := range SplitHourly(MeteredIntervals(events, closed)) {
-				if hour.Before(since) || secs == 0 {
-					continue
-				}
-				// Accounted for what actually ran and where (ADR-0010, rule 9). Metered time always
-				// follows admission, which records the placement.
-				// TODO(phase-2): with fallback, a workload can be re-placed on another class or machine
-				// after a restart; take each interval's placement from its admission event instead.
-				ok, err := q.InsertUsageIfAbsent(ctx, domain.UsageRecord{
-					WorkloadID: w.ID, PeriodStart: hour, TenantID: w.TenantID,
-					GPUClass: w.PlacedClass, GPUCount: w.GPUCount, Seconds: secs,
-					Region: w.Region, MachineID: w.MachineID,
-				})
-				if err != nil {
-					return err
-				}
-				if ok {
-					written++
+			// Accounted for what actually ran and where (ADR-0010, rule 9): each interval under the
+			// attempt and placement its opening event recorded, since a fallback or a restart can
+			// place a workload on another class or machine (ADR-0037).
+			// Events from before migration 00017 recorded no placement. Fallbacks came with it, so
+			// they ran on the class asked for, even if the workload is on a fallback by now; and on
+			// its machine, as they were accounted before.
+			legacy := Placement{Attempt: 0, Class: w.GPUClass, MachineID: w.MachineID}
+			for p, intervals := range ByAttempt(MeteredIntervals(events, closed), legacy) {
+				for hour, secs := range SplitHourly(intervals) {
+					if hour.Before(since) || secs == 0 {
+						continue
+					}
+					ok, err := q.InsertUsageIfAbsent(ctx, domain.UsageRecord{
+						WorkloadID: w.ID, PeriodStart: hour, TenantID: w.TenantID,
+						GPUClass: p.Class, GPUCount: w.GPUCount, Seconds: secs,
+						Region: w.Region, MachineID: p.MachineID, Attempt: p.Attempt,
+					})
+					if err != nil {
+						return err
+					}
+					if ok {
+						written++
+					}
 				}
 			}
 		}

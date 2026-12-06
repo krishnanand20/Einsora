@@ -2,8 +2,10 @@ package service_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -50,6 +52,21 @@ func TestCreateRecordsIntentAndCreationEvent(t *testing.T) {
 	})
 }
 
+// Fallbacks are kept as asked, in order, with the wait (ADR-0037).
+func TestCreateKeepsFallbacks(t *testing.T) {
+	svc, _ := setup(t)
+	in := notebook("nb", 1)
+	in.Fallback, in.FallbackAfter = []string{"a100-80gb", "cpu-4c-16g"}, "90s"
+	w, err := svc.CreateWorkload(context.Background(), testutil.Acme, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.GetWorkload(context.Background(), testutil.Acme, w.ID)
+	if err != nil || !slices.Equal(got.Fallback, in.Fallback) || got.FallbackAfter != 90*time.Second {
+		t.Fatalf("workload = %+v, %v; want its fallbacks and wait", got, err)
+	}
+}
+
 func TestQuotaIsEnforced(t *testing.T) {
 	svc, _ := setup(t)
 	ctx := context.Background()
@@ -86,6 +103,7 @@ func TestUnknownTenantIsForbidden(t *testing.T) {
 func TestInputValidation(t *testing.T) {
 	vm := service.CreateWorkloadInput{Name: "vm", Kind: domain.KindVM, ImageID: "ubuntu-24.04-cuda", GPUClass: "l40s-48gb", GPUCount: 1, SSHPublicKey: testutil.SSHKey}
 	ep := service.CreateWorkloadInput{Name: "ep", Kind: domain.KindEndpoint, ImageID: "openai-endpoint", GPUClass: "l40s-48gb", GPUCount: 1, ModelURI: "hf://Qwen/Qwen2.5-0.5B-Instruct"}
+	nb := notebook("nb", 1)
 	tests := []struct {
 		name   string
 		mutate func(*service.CreateWorkloadInput)
@@ -112,6 +130,24 @@ func TestInputValidation(t *testing.T) {
 		{"unknown gpu", func(in *service.CreateWorkloadInput) { in.GPUClass = "h200" }, ep, testutil.Acme, domain.CodeInvalid},
 		{"internal-only gpu, untrusted tenant", func(in *service.CreateWorkloadInput) { in.GPUClass = "rtx4090-24gb" }, ep, testutil.Acme, domain.CodeInvalid},
 		{"internal-only gpu, trusted tenant", func(in *service.CreateWorkloadInput) { in.GPUClass = "rtx4090-24gb" }, ep, testutil.Internal, ""},
+		// Fallbacks (ADR-0037): other classes it may launch on, in order, and how long to wait first.
+		{"fallbacks", func(in *service.CreateWorkloadInput) { in.Fallback, in.FallbackAfter = []string{"a100-80gb"}, "10m" }, ep, testutil.Acme, ""},
+		{"fallbacks at once", func(in *service.CreateWorkloadInput) { in.Fallback, in.FallbackAfter = []string{"a100-80gb"}, "0s" }, ep, testutil.Acme, ""},
+		{"a cpu fallback", func(in *service.CreateWorkloadInput) { in.Fallback = []string{"cpu-4c-16g"} }, nb, testutil.Acme, ""},
+		{"too many fallbacks", func(in *service.CreateWorkloadInput) {
+			in.Fallback = []string{"a100-80gb", "cpu-2c-8g", "cpu-4c-16g", "cpu-16c-64g", "rtx4090-24gb"}
+		}, nb, testutil.Internal, domain.CodeInvalid},
+		{"fallback repeats the class", func(in *service.CreateWorkloadInput) { in.Fallback = []string{"l40s-48gb"} }, ep, testutil.Acme, domain.CodeInvalid},
+		{"fallback listed twice", func(in *service.CreateWorkloadInput) { in.Fallback = []string{"a100-80gb", "a100-80gb"} }, ep, testutil.Acme, domain.CodeInvalid},
+		{"empty fallback", func(in *service.CreateWorkloadInput) { in.Fallback = []string{""} }, ep, testutil.Acme, domain.CodeInvalid},
+		{"unknown fallback", func(in *service.CreateWorkloadInput) { in.Fallback = []string{"h200"} }, ep, testutil.Acme, domain.CodeInvalid},
+		{"internal-only fallback, untrusted tenant", func(in *service.CreateWorkloadInput) { in.Fallback = []string{"rtx4090-24gb"} }, ep, testutil.Acme, domain.CodeInvalid},
+		{"fallback the image can't run on", func(in *service.CreateWorkloadInput) { in.Fallback = []string{"cpu-4c-16g"} }, ep, testutil.Acme, domain.CodeInvalid},
+		{"fallback_after without a fallback", func(in *service.CreateWorkloadInput) { in.FallbackAfter = "10m" }, ep, testutil.Acme, domain.CodeInvalid},
+		{"fallback_after not a duration", func(in *service.CreateWorkloadInput) { in.Fallback, in.FallbackAfter = []string{"a100-80gb"}, "soon" }, ep, testutil.Acme, domain.CodeInvalid},
+		{"fallback_after in part seconds", func(in *service.CreateWorkloadInput) { in.Fallback, in.FallbackAfter = []string{"a100-80gb"}, "1.5s" }, ep, testutil.Acme, domain.CodeInvalid},
+		{"fallback_after over a day", func(in *service.CreateWorkloadInput) { in.Fallback, in.FallbackAfter = []string{"a100-80gb"}, "25h" }, ep, testutil.Acme, domain.CodeInvalid},
+		{"negative fallback_after", func(in *service.CreateWorkloadInput) { in.Fallback, in.FallbackAfter = []string{"a100-80gb"}, "-1m" }, ep, testutil.Acme, domain.CodeInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -237,6 +273,33 @@ func TestCreateChecksRegionAndRuntime(t *testing.T) {
 		if code, _ := domain.CodeOf(err); code != domain.CodeInvalid || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: err = %v, want invalid_request mentioning %q", name, err, tt.want)
 		}
+	}
+}
+
+// An endpoint has one model, so a fallback must load the same format as the class it asked for.
+func TestEndpointFallbacksLoadTheSameFormat(t *testing.T) {
+	cat := &catalog.Catalog{
+		Regions: []catalog.Region{{ID: "local"}},
+		GPUClasses: []catalog.GPUClass{
+			{ID: "l40s", Accelerator: domain.AcceleratorNVIDIA, VRAMGB: 48, ContainerResource: "nvidia.com/gpu", VCPUsPerGPU: 8, MemoryGiBPerGPU: 64},
+			{ID: "cpu", Accelerator: domain.AcceleratorCPU, VCPUsPerGPU: 4, MemoryGiBPerGPU: 16},
+		},
+		Images: []catalog.Image{{ID: "ep", Kind: domain.KindEndpoint, Runtimes: []catalog.Runtime{
+			{Accelerators: []domain.AcceleratorKind{domain.AcceleratorNVIDIA}, Server: "vllm", ModelFormat: "safetensors", Ref: "vllm"},
+			{Accelerators: []domain.AcceleratorKind{domain.AcceleratorCPU}, Server: "llama.cpp", ModelFormat: "gguf", Ref: "llama"},
+		}}},
+	}
+	if err := cat.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	st := testutil.SeededStore(t)
+	svc := service.New(st, cat, testutil.NewClock(testutil.T0).Now)
+	_, err := svc.CreateWorkload(context.Background(), testutil.Internal, service.CreateWorkloadInput{
+		Name: "ep", Kind: domain.KindEndpoint, ImageID: "ep", GPUClass: "l40s", GPUCount: 1,
+		ModelURI: "hf://Qwen/Qwen2.5-0.5B-Instruct", Fallback: []string{"cpu"},
+	})
+	if code, _ := domain.CodeOf(err); code != domain.CodeInvalid || !strings.Contains(err.Error(), "one format") {
+		t.Fatalf("err = %v; want invalid_request: an endpoint's model has one format", err)
 	}
 }
 
