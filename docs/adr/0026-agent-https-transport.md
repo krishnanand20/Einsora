@@ -33,8 +33,12 @@ unknown/trailing fields, bound wire requests to 2 MiB and responses to 8 MiB, an
 chunk/count/total limits before dispatch. Return server-generated `X-Request-ID` values, generic
 structured errors, and no-store headers. Operator errors are redacted and keyed by machine and
 request ID. Configure bounded headers, body-read time, idle connections, and long-poll writes. Admit at most
-128 requests globally and two requests per machine per route, before authorization store reads
-or body decoding; keep separate room for Sync and Output. Excess requests get 429 with Retry-After.
+two requests per machine per route, and at most 128 requests other than syncs globally, before
+authorization store reads or body decoding; keep separate room for Sync and Output. Every online
+machine waits in a sync almost all the time, so syncs are bounded apart, as long-running requests
+are in Kubernetes: two per machine, and 4,096 in all, far more machines than a Lab has. Counting
+them in the 128 turned away every machine past the 128th
+(found reviewing the listener's limits, 2026-12-06; `TestEveryMachineOfALargeLabWaitsInItsSync`). Excess requests get 429 with Retry-After.
 
 The client requires an HTTPS origin, explicit server roots, and a machine certificate. Verify the
 server hostname and refuse disabled verification, credentials or query strings in the origin,

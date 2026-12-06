@@ -82,7 +82,7 @@ migrate: ## Apply DB migrations to $$EINSORA_DATABASE_URL
 	cd $(CP) && go run ./cmd/einsora migrate
 
 # ---------------------------------------------------------------- test
-.PHONY: test test-cp test-cp-pg test-ml test-web test-packaging release-check
+.PHONY: test test-cp test-cp-pg test-ml test-web test-packaging release-check load-test
 test: test-cp test-ml test-web test-packaging ## Run all tests
 
 test-cp: ## Go tests (in-memory store; Postgres tests skip without EINSORA_TEST_DATABASE_URL)
@@ -91,6 +91,9 @@ test-cp: ## Go tests (in-memory store; Postgres tests skip without EINSORA_TEST_
 test-cp-pg: ## Go tests including Postgres store tests
 	docker compose up -d --wait postgres
 	cd $(CP) && EINSORA_TEST_DATABASE_URL='$(PG_URL)' go test ./...
+
+load-test: ## Load tests: the gateway, API, agent syncs, and relay under many clients, on SQLite (EINSORA_LOAD_SECONDS a phase, 10 by default)
+	cd $(CP) && EINSORA_LOAD=1 go test -count=1 -timeout 30m -run TestLoad -v ./internal/loadtest ./internal/agent/transport
 
 test-ml: ## Python ML layer tests
 	@$(UNHIDE_VENV)

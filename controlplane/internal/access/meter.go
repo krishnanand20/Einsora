@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 	"github.com/krishnanand20/einsora/controlplane/internal/store"
 )
@@ -17,8 +19,8 @@ import (
 // Request and token counts (ADR-0033): the gateway counts every model request it forwards, per
 // endpoint, credential, and UTC hour. Tokens are what the model server reported: a JSON response's
 // usage, or a stream's final usage chunk; a successful response without one is counted as unreported,
-// never guessed. Counting reads a copy of what passes through, and writes in the background, so the
-// response is never held back or changed.
+// never guessed. Counting reads a copy of what passes through, and writes in the background (count),
+// so the response is never held back or changed.
 
 const (
 	// maxMetered bounds what's kept to find a JSON response's usage, or one line of a stream: a usage
@@ -27,8 +29,10 @@ const (
 	// maxTokens is the most tokens one request may report, in either count: a bigger number isn't a
 	// real count, and summing it could overflow the team's report.
 	maxTokens = 1 << 24
-	// countTimeout bounds one count's write.
+	// countTimeout bounds one write of counts.
 	countTimeout = 5 * time.Second
+	// countAttempts is how many times counts are tried before they're logged and dropped.
+	countAttempts = 3
 )
 
 type tokenUsage struct {
@@ -165,9 +169,9 @@ func (m *meteredBody) finish() {
 }
 
 // recordInference counts one request: an error if the model server answered 4xx or 5xx, or broke off
-// its answer; its tokens if it reported them; otherwise unreported. The write happens in the
-// background, so it never holds up the response; if it fails, the operator's log says so.
-func (s *Server) recordInference(p domain.Principal, w domain.Workload, status int, usage *tokenUsage, how ending, requestID string) {
+// its answer; its tokens if it reported them; otherwise unreported. It's written in the background
+// (count), so it never holds up the response.
+func (s *Server) recordInference(p domain.Principal, w domain.Workload, status int, usage *tokenUsage, how ending) {
 	u := domain.InferenceUsage{TenantID: w.TenantID, WorkloadID: w.ID, PeriodStart: s.now().UTC().Truncate(time.Hour),
 		Via: p.Via, CredentialID: p.UserID, UserID: p.UserID, Requests: 1}
 	if p.Via == domain.AuthEndpointKey {
@@ -181,15 +185,133 @@ func (s *Server) recordInference(p domain.Principal, w domain.Workload, status i
 	default:
 		u.PromptTokens, u.CompletionTokens = usage.PromptTokens, usage.CompletionTokens
 	}
-	s.counting.Add(1)
-	go func() {
-		defer s.counting.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), countTimeout)
-		defer cancel()
-		if err := s.store.InTx(ctx, func(q store.Queries) error { return q.AddInferenceUsage(ctx, u) }); err != nil {
-			s.log.Error("model request not counted", "request_id", requestID, "workload", w.ID, "err", err)
+	s.count(u)
+}
+
+// counts adds up model requests (ADR-0033) and requests refused for a key's rate limit (ADR-0034)
+// until they're written. Requests can end far faster than a transaction each could be written, so one
+// writer writes them, each write one transaction with everything counted since the one before (a
+// group commit): when the gateway is quiet, each request is written as it ends; under load, a write
+// takes many. Rows are added up by what a report row is: endpoint, how it was called, credential,
+// and hour.
+type counts struct {
+	mu      sync.Mutex
+	pending map[countKey]domain.InferenceUsage
+	writing bool
+}
+
+type countKey struct {
+	workload, credential uuid.UUID
+	via                  domain.AuthMethod
+	hour                 time.Time
+}
+
+// count adds u to what's waiting to be written, and starts the writer unless it's running.
+func (s *Server) count(u domain.InferenceUsage) {
+	s.counts.mu.Lock()
+	defer s.counts.mu.Unlock()
+	s.counts.add(u)
+	if !s.counts.writing {
+		s.counts.writing = true
+		s.counting.Add(1)
+		go s.writeCounts()
+	}
+}
+
+// add adds u to what's pending; the caller holds mu.
+func (c *counts) add(u domain.InferenceUsage) {
+	if c.pending == nil {
+		c.pending = map[countKey]domain.InferenceUsage{}
+	}
+	k := countKey{workload: u.WorkloadID, credential: u.CredentialID, via: u.Via, hour: u.PeriodStart}
+	if sum, ok := c.pending[k]; ok {
+		sum.Requests += u.Requests
+		sum.Errors += u.Errors
+		sum.PromptTokens += u.PromptTokens
+		sum.CompletionTokens += u.CompletionTokens
+		sum.Unreported += u.Unreported
+		sum.Limited += u.Limited
+		u = sum
+	}
+	c.pending[k] = u
+}
+
+// writeCounts writes what's waiting, one transaction at a time, until nothing is. A write that fails
+// is tried again with whatever was counted meanwhile, a little later each time; the last of
+// countAttempts tries writes each count in its own transaction, so one that can't be written keeps out
+// none of the others. What still fails is logged, each with how many requests, and dropped, so a
+// database that's gone doesn't hold up shutdown (about 18 seconds at most). A count for an endpoint
+// that's gone is logged and skipped, without the rest.
+func (s *Server) writeCounts() {
+	defer s.counting.Done()
+	failed := 0
+	for {
+		s.counts.mu.Lock()
+		batch := s.counts.pending
+		if len(batch) == 0 {
+			s.counts.writing = false
+			s.counts.mu.Unlock()
+			return
 		}
-	}()
+		s.counts.pending = nil
+		s.counts.mu.Unlock()
+		if failed+1 == countAttempts {
+			failed = 0
+			s.writeEachCount(batch)
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), countTimeout)
+		var gone []domain.InferenceUsage
+		err := s.store.InTx(ctx, func(q store.Queries) error {
+			gone = gone[:0]
+			for _, u := range batch {
+				switch err := q.AddInferenceUsage(ctx, u); {
+				case domain.IsNotFound(err):
+					gone = append(gone, u)
+				case err != nil:
+					return err
+				}
+			}
+			return nil
+		})
+		cancel()
+		if err == nil {
+			failed = 0
+			for _, u := range gone {
+				s.log.Warn("model requests not counted: their endpoint is gone", countAttrs(u)...)
+			}
+			continue
+		}
+		failed++
+		s.log.Warn("couldn't count model requests; trying again", "attempt", failed, "err", err)
+		s.counts.mu.Lock()
+		for _, u := range batch {
+			s.counts.add(u)
+		}
+		s.counts.mu.Unlock()
+		time.Sleep(time.Duration(failed) * s.countRetry)
+	}
+}
+
+// writeEachCount writes each count in its own transaction, all within countTimeout, and logs those
+// that fail: the last try, so a count that can't be written costs only itself.
+func (s *Server) writeEachCount(batch map[countKey]domain.InferenceUsage) {
+	ctx, cancel := context.WithTimeout(context.Background(), countTimeout)
+	defer cancel()
+	for _, u := range batch {
+		err := s.store.InTx(ctx, func(q store.Queries) error { return q.AddInferenceUsage(ctx, u) })
+		switch {
+		case domain.IsNotFound(err):
+			s.log.Warn("model requests not counted: their endpoint is gone", countAttrs(u)...)
+		case err != nil:
+			s.log.Error("model requests not counted", append(countAttrs(u), "err", err)...)
+		}
+	}
+}
+
+func countAttrs(u domain.InferenceUsage) []any {
+	return []any{"tenant", u.TenantID, "workload", u.WorkloadID, "via", u.Via, "credential", u.CredentialID, "hour", u.PeriodStart,
+		"requests", u.Requests, "errors", u.Errors, "limited", u.Limited}
 }
 
 // WaitForCounts waits until every model request already answered has been counted: at shutdown, after

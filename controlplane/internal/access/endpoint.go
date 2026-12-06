@@ -137,7 +137,7 @@ func (s *Server) endpoint(w http.ResponseWriter, r *http.Request, id uuid.UUID) 
 		}
 		// Counted once the response ends, with the tokens it reported (ADR-0033).
 		status := resp.StatusCode
-		meter(resp, func(usage *tokenUsage, how ending) { s.recordInference(p, workload, status, usage, how, requestID) })
+		meter(resp, func(usage *tokenUsage, how ending) { s.recordInference(p, workload, status, usage, how) })
 		return nil
 	}
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
@@ -149,7 +149,7 @@ func (s *Server) endpoint(w http.ResponseWriter, r *http.Request, id uuid.UUID) 
 			// work; its request ID is in the operator's log.
 			return
 		}
-		s.recordInference(p, workload, http.StatusBadGateway, nil, endedBroken, requestID)
+		s.recordInference(p, workload, http.StatusBadGateway, nil, endedBroken)
 	}
 	s.log.Info("endpoint request", "request_id", requestID, "tenant", p.TenantSlug, "subject", p.Actor(), "workload", id)
 	proxy.ServeHTTP(w, r)

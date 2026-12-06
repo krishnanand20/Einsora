@@ -168,8 +168,18 @@ func TestRemoteAgentRenewsItsCertificate(t *testing.T) {
 	loopCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- renewCertificate(loopCtx, path, renewed, conn, log, later) }()
+	// The loop replaces the file while it's polled here: a read that catches the old file just as it's
+	// replaced (unlinked, so no longer single-link) is only "not yet".
+	current := func() []byte {
+		raw, err := identityfiles.Read(path)
+		var c agentidentity.Credentials
+		if err != nil || json.Unmarshal(raw, &c) != nil {
+			return nil
+		}
+		return c.Certificate
+	}
 	deadline := time.Now().Add(10 * time.Second)
-	for bytes.Equal(savedCredentials(t, path).Certificate, renewed.Certificate) && time.Now().Before(deadline) {
+	for c := current(); (c == nil || bytes.Equal(c, renewed.Certificate)) && time.Now().Before(deadline); c = current() {
 		time.Sleep(20 * time.Millisecond)
 	}
 	stop()

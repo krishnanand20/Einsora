@@ -34,8 +34,14 @@ completion tokens, and requests that reported none.
   log, with their request ID.
 - **Counting never changes or holds up the response:** the gateway reads a copy of what passes
   through (at most 256 KiB of a JSON response, one line at a time of a stream) and, once the response
-  is done, adds the counts in the background, within 5 seconds; at shutdown it waits for them. If a
-  write fails, the operator's log says so, with the request ID.
+  is done, adds the counts in the background; at shutdown it waits for them. One writer writes them,
+  each write one transaction with every count since the one before (a group commit): when the gateway
+  is quiet, each request is written as it ends; under load, one write takes many. A write that fails
+  is tried again a second later, with what was counted meanwhile; the last try, two seconds after
+  that, writes each count in its own transaction, so one that can't be written keeps out none of the
+  others. What still fails is in the operator's log, each endpoint and credential with how many
+  requests weren't counted; at shutdown, a failing database holds the gateway up about 18 seconds at
+  most. Every request is in the operator's log with its request ID either way.
 - **Reports** include the current hour: a request is counted when it ends. Per endpoint and
   credential over a period (`GET /v1/usage/requests`, `einsora usage
   -requests`, the dashboard's **Usage**): a member sees their own endpoints; a team's admins, the
@@ -48,8 +54,13 @@ completion tokens, and requests that reported none.
 - Hours (allocation) and requests (use) are separate numbers; quotas still come from allocation (rule
   5). Limits on requests per key are [ADR-0034](0034-rate-limits-per-endpoint-key.md), whose refusals
   are counted here too, as *limited*.
-- One write per request, after it ends. A Lab's endpoints answer a few requests a second at most
-  (MLX one at a time, llama.cpp four); a datacenter's regional gateway (Phase 3) would batch.
+- Writes keep up with the gateway: on an Apple M3 Pro with SQLite, about 7,500 requests a second
+  through an endpoint key, every one counted (`make load-test`). A write per request, as first built,
+  managed about 4,900, and under a slow disk left a goroutine per request waiting, each dropped after
+  5 seconds. A Lab's endpoints answer a few requests a second at most (MLX one at a time, llama.cpp
+  four).
+- A crash loses what's waiting to be written: at most what ended during one write, as before, when
+  each request's write was in flight on its own.
 
 ## Alternatives considered
 
@@ -59,4 +70,5 @@ completion tokens, and requests that reported none.
 - **Adding `include_usage` to every streamed request:** exact, but it changes what the client asked
   for and adds a chunk some clients don't expect.
 - **Counting in memory and writing every few seconds:** fewer writes, but a crash would lose the
-  counts in between, without a trace.
+  counts in between, without a trace. The group commit writes as soon as the previous write ends,
+  never on a timer.

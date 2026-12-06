@@ -316,7 +316,7 @@ carry a single canonical machine URI, and a mandatory authorization policy check
 region, and revocation on each request and before returning a long poll. Certificate dates are
 checked again on established connections, after body decoding before dispatch, and at response
 delivery. The client checks the server's dates before connection reuse and after long polls too.
-Global and per-machine concurrency limits leave separate room for Sync and Output; overload gets
+Per-machine concurrency limits leave separate room for Sync and Output, and global limits bound syncs, in which every online machine waits (4,096), apart from everything else (128); overload gets
 429 with Retry-After. Request bodies cannot choose the machine identity.
 
 Strict JSON and wire/output limits protect the adapter; errors carry server-generated request IDs.

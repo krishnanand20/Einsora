@@ -142,6 +142,31 @@ lifecycle, admission, and usage accounting is in [docs/architecture/control-plan
 - new resources: machines (stored, not yet exposed), more users with invites and teams (Phase 2), and sharing settings
 - `POST` accepts `Idempotency-Key`, and 503s carry `Retry-After`
 
+## Load
+
+`make load-test` runs the busiest paths with many clients at once, against SQLite on disk, the Solo
+and Lab store (`internal/loadtest`, and the relay's in `internal/agent/transport`). Each phase runs
+for `EINSORA_LOAD_SECONDS` (10 by default) and fails on any error, any request or token not counted,
+a rate limit that lets through more or less than it should, or goroutines left behind. CI runs it for
+2 seconds a phase. Measured on an Apple M3 Pro (11 cores), 10 seconds a phase:
+
+| Load | Clients | Throughput | p50 | p99 |
+|---|---|---|---|---|
+| Model requests through the gateway, endpoint key | 64 | 7,600/s | 7 ms | 27 ms |
+| Model requests through the gateway, API token | 64 | 9,400/s | 6 ms | 22 ms |
+| Requests over a key's limit (600 a minute) | 64 | 8,700/s; exactly 700 let through | 6 ms | 24 ms |
+| Dashboards polling the API (200 workloads) | 32 | 2,000/s | 14 ms | 51 ms |
+| The same, with the gateway busy on the same database | 32 + 64 | 1,300/s + 2,700/s | 20 ms | 78 ms |
+| Agents syncing, each sync a full round trip | 100 machines | 10,800 syncs/s | 8 ms | 30 ms |
+| Requests through a machine's relay, a stream each | 64 | 24,500/s | 2.5 ms | 4.5 ms |
+| Connections through one relay at once (its limit is 256) | 300 | all in 0.4 s; none failed | | |
+| One stream through a relay, both ways | 1 | 290 MiB/s | | |
+
+The model server in these tests answers at once, so they measure Einsora, not a model: a Lab's
+endpoints answer a few requests a second each. Real agents wait up to 20 seconds in a sync when
+nothing changes, so 100 machines send about 5 syncs a second. SQLite runs one transaction at a time;
+dashboards and the gateway share it, which is what the busy row shows.
+
 ## Build
 
 ```bash

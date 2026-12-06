@@ -54,7 +54,8 @@ type handler struct {
 	now       func() time.Time
 	mu        sync.Mutex
 	active    map[uuid.UUID][3]int // per machine: syncs, other requests, and relay connections being set up
-	total     int
+	total     int                  // requests other than syncs in progress, from every machine (maxWorking)
+	waiting   int                  // syncs in progress, from every machine (maxWaiting)
 }
 
 type Options struct {
@@ -264,19 +265,33 @@ func (h *handler) authorizedNow(w http.ResponseWriter, r *http.Request, id uuid.
 	return true
 }
 
+const (
+	// maxWorking bounds the requests other than syncs in progress at once, from every machine together.
+	maxWorking = 128
+	// maxWaiting bounds the syncs in progress at once, from every machine together: far more machines
+	// than a Lab has, each waiting in its sync.
+	maxWaiting = 4096
+)
+
 // Admission happens before authorization store reads or body decoding. A machine has separate
-// room for Sync, Output, and setting up its relay, so long polls cannot monopolize its output path
-// or other machines. A relay connection leaves its room once set up: it's the hub's then.
+// room for Sync, Output, and setting up its relay, two of each, so long polls cannot monopolize its
+// output path or other machines. Every online machine waits in a sync almost all the time, so syncs
+// are bounded on their own, as long-running requests are in Kubernetes (maxWaiting), apart from the
+// requests that work (maxWorking). A relay connection leaves its room once set up: it's the hub's then.
 func (h *handler) acquire(id uuid.UUID, class int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	counts := h.active[id]
-	if h.total >= 128 || counts[class] >= 2 {
+	if (class == 0 && h.waiting >= maxWaiting) || (class != 0 && h.total >= maxWorking) || counts[class] >= 2 {
 		return false
 	}
 	counts[class]++
 	h.active[id] = counts
-	h.total++
+	if class == 0 {
+		h.waiting++
+	} else {
+		h.total++
+	}
 	return true
 }
 func (h *handler) release(id uuid.UUID, class int) {
@@ -284,7 +299,11 @@ func (h *handler) release(id uuid.UUID, class int) {
 	defer h.mu.Unlock()
 	counts := h.active[id]
 	counts[class]--
-	h.total--
+	if class == 0 {
+		h.waiting--
+	} else {
+		h.total--
+	}
 	if counts[0]+counts[1]+counts[2] == 0 {
 		delete(h.active, id)
 	} else {

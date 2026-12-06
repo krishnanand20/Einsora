@@ -676,3 +676,71 @@ func TestClientRejectsExpiredServerOnReusedConnectionAndLongPoll(t *testing.T) {
 		})
 	}
 }
+
+// Every online machine waits in a sync almost all the time, so syncs are bounded per machine, not
+// in all, as long-running requests are in Kubernetes: a Lab with more machines than the listener's
+// 128 other requests at once still has every machine waiting in its sync, and output still gets
+// through.
+func TestEveryMachineOfALargeLabWaitsInItsSync(t *testing.T) {
+	ca := newAuthority(t)
+	const machines = 200
+	entered := make(chan struct{}, machines)
+	release := make(chan struct{})
+	backend := &stubBackend{syncFn: func(ctx context.Context, _ uuid.UUID, _ protocol.SyncRequest) (protocol.SyncResponse, error) {
+		entered <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return protocol.SyncResponse{}, ctx.Err()
+		}
+		return protocol.SyncResponse{Generation: 7}, nil
+	}}
+	server := ca.serve(t, testHandler(t, backend, allow))
+	results := make(chan error, machines)
+	conns := make([]*Conn, machines)
+	for i := range conns {
+		conn, err := NewConn(server.URL, ca.client(t, uuid.New()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(conn.Close)
+		conns[i] = conn
+		go func() {
+			_, err := conn.Sync(context.Background(), protocol.SyncRequest{Version: protocol.Version})
+			results <- err
+		}()
+	}
+	for waiting := range machines {
+		select {
+		case <-entered:
+		case <-time.After(10 * time.Second):
+			close(release)
+			t.Fatalf("%d of %d machines are waiting in their sync; the rest were turned away", waiting, machines)
+		}
+	}
+	if _, err := conns[0].Output(context.Background(), protocol.OutputRequest{Version: protocol.Version}); err != nil {
+		t.Errorf("output with every machine waiting in its sync: %v", err)
+	}
+	close(release)
+	for range machines {
+		if err := <-results; err != nil {
+			t.Errorf("a sync: %v", err)
+		}
+	}
+}
+
+// Syncs waiting at once are bounded in all, far above a Lab, apart from the requests that work.
+func TestWaitingSyncsHaveACeiling(t *testing.T) {
+	h := &handler{active: map[uuid.UUID][3]int{}}
+	for range maxWaiting {
+		if !h.acquire(uuid.New(), 0) {
+			t.Fatal("a sync refused below the ceiling")
+		}
+	}
+	if h.acquire(uuid.New(), 0) {
+		t.Error("a sync let in past the ceiling")
+	}
+	if !h.acquire(uuid.New(), 1) || !h.acquire(uuid.New(), 2) {
+		t.Error("the syncs took the room for output and relays")
+	}
+}

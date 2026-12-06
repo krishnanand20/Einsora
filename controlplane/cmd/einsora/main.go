@@ -426,7 +426,8 @@ func runAccessProxy(cfg config.Config, log *slog.Logger, st store.Store, hub *ag
 		log = log.With("component", "access")
 		svc := service.New(st, cat, nil)
 		proxy := access.New(st, hub, log, nil).WithAPITokens(svc)
-		srv := &http.Server{Addr: cfg.AccessAddr, Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
+		srv := httpServer(proxy)
+		srv.Addr = cfg.AccessAddr
 		// Sessions end with their account, and expired ones close their connections (ADR-0030).
 		watching, stopWatching := context.WithCancel(ctx)
 		defer stopWatching()
@@ -766,7 +767,7 @@ func serveAPI(ctx context.Context, cfg config.Config, log *slog.Logger, st store
 			return err
 		}
 	}
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	srv := httpServer(handler)
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("api listening", "addr", l.Addr().String())
@@ -780,6 +781,14 @@ func serveAPI(ctx context.Context, cfg config.Config, log *slog.Logger, st store
 		defer cancel()
 		return srv.Shutdown(shutdownCtx)
 	}
+}
+
+// httpServer is how the API and the access proxy serve: a request's headers within 10 seconds and 64
+// KiB, and a connection idle for 2 minutes closed, so idle clients can't hold connections forever.
+// There's no read or write timeout: followed logs, notebook kernels, and model answers stream for as
+// long as they run.
+func httpServer(handler http.Handler) *http.Server {
+	return &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 }
 
 // withDashboard serves the API's paths from api, and everything else from dashboard: the dashboard

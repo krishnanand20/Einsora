@@ -1,7 +1,6 @@
 package access
 
 import (
-	"context"
 	"fmt"
 	"math"
 	"net/http"
@@ -12,7 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
-	"github.com/krishnanand20/einsora/controlplane/internal/store"
 )
 
 // Rate limits per endpoint key (ADR-0034): a key with a limit of N requests a minute has a bucket
@@ -115,70 +113,10 @@ func (r rate) refuse(w http.ResponseWriter, requestID string) {
 		fmt.Sprintf("this endpoint key is limited to %d requests a minute: try again in %d second(s)", r.limit, seconds), requestID)
 }
 
-// refusals adds up requests refused for their key's limit until they're written. They can come far
-// faster than requests a model answers, so one writer writes them, each write one transaction with
-// every refusal since the one before, within countTimeout: one write at a time, however many arrive.
-type refusals struct {
-	mu      sync.Mutex
-	pending map[refusalKey]domain.InferenceUsage
-	writing bool
-}
-
-type refusalKey struct {
-	workload, key uuid.UUID
-	hour          time.Time
-}
-
 // recordLimited counts one request refused for its key's limit (Limited, not Requests: it never
-// reached the model server).
+// reached the model server). Refusals can come far faster than answers; the counter adds them up
+// (count).
 func (s *Server) recordLimited(p domain.Principal, w domain.Workload) {
-	k := refusalKey{workload: w.ID, key: p.KeyID, hour: s.now().UTC().Truncate(time.Hour)}
-	s.refused.mu.Lock()
-	defer s.refused.mu.Unlock()
-	if s.refused.pending == nil {
-		s.refused.pending = map[refusalKey]domain.InferenceUsage{}
-	}
-	u, ok := s.refused.pending[k]
-	if !ok {
-		u = domain.InferenceUsage{TenantID: w.TenantID, WorkloadID: w.ID, PeriodStart: k.hour, Via: domain.AuthEndpointKey,
-			CredentialID: p.KeyID, UserID: p.UserID}
-	}
-	u.Limited++
-	s.refused.pending[k] = u
-	if !s.refused.writing {
-		s.refused.writing = true
-		s.counting.Add(1)
-		go s.writeRefusals()
-	}
-}
-
-func (s *Server) writeRefusals() {
-	defer s.counting.Done()
-	for {
-		s.refused.mu.Lock()
-		batch := s.refused.pending
-		if len(batch) == 0 {
-			s.refused.writing = false
-			s.refused.mu.Unlock()
-			return
-		}
-		s.refused.pending = nil
-		s.refused.mu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), countTimeout)
-		err := s.store.InTx(ctx, func(q store.Queries) error {
-			for _, u := range batch {
-				if err := q.AddInferenceUsage(ctx, u); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		cancel()
-		if err != nil {
-			for _, u := range batch {
-				s.log.Error("requests over a key's rate limit not counted", "workload", u.WorkloadID, "key", u.CredentialID,
-					"count", u.Limited, "err", err)
-			}
-		}
-	}
+	s.count(domain.InferenceUsage{TenantID: w.TenantID, WorkloadID: w.ID, PeriodStart: s.now().UTC().Truncate(time.Hour),
+		Via: domain.AuthEndpointKey, CredentialID: p.KeyID, UserID: p.UserID, Limited: 1})
 }

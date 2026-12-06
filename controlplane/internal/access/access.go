@@ -52,18 +52,19 @@ type Server struct {
 	now     func() time.Time
 	tokens  TokenResolver
 
-	mu       sync.Mutex
-	sessions map[string]*session // by the SHA-256 of the cookie's value
-	counting sync.WaitGroup      // model requests being counted (meter.go, limits.go)
-	limits   limiter             // rate limits per endpoint key (limits.go)
-	refused  refusals            // requests over their key's limit, not yet counted
+	mu         sync.Mutex
+	sessions   map[string]*session // by the SHA-256 of the cookie's value
+	counting   sync.WaitGroup      // the writer of counts, while it runs (meter.go)
+	counts     counts              // model requests and refusals not yet written (meter.go)
+	countRetry time.Duration       // how long before counts are tried again, more each time
+	limits     limiter             // rate limits per endpoint key (limits.go)
 }
 
 func New(st store.Store, targets Targets, log *slog.Logger, now func() time.Time) *Server {
 	if now == nil {
 		now = time.Now
 	}
-	return &Server{store: st, targets: targets, log: log, now: now, sessions: map[string]*session{}}
+	return &Server{store: st, targets: targets, log: log, now: now, sessions: map[string]*session{}, countRetry: time.Second}
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

@@ -34,7 +34,7 @@ internal/api/           HTTP handlers (stdlib net/http); thin, and calls the ser
 internal/webui/         the dashboard built into the binary (make web-embed copies web/dist), with its security headers
 internal/access/        the access proxy (ADR-0017): opens a running workload at w-<id>.localhost with a one-time ticket;
                         sessions.go: sessions end with their account, closing kernel connections (ADR-0030);
-                        meter.go: counts each model request and the tokens it reported (ADR-0033);
+                        meter.go: counts each model request and the tokens it reported, one writer, group commit (ADR-0033);
                         limits.go: rate limits per endpoint key, and counting the requests refused (ADR-0034)
 internal/auth/          authenticators: Local (API tokens and session cookies, with the CSRF check), OIDC (JWT), and Dev (header)
 internal/agentidentity/ machine certificate identities, regional CA/CSR issuance and pinned enrollment (no runtime or store)
@@ -66,6 +66,7 @@ internal/metering/      usage accounting: events → metered intervals → hourl
 internal/output/        workload output (ADR-0024): stores what agents ship, credentials removed, and trims and expires it, counting what's removed
 internal/devseed/       dev tenants (acme and globex untrusted, internal trusted)
 internal/testutil/      fixtures: real catalog, seeded store, manual clock
+internal/loadtest/      load tests on SQLite: the gateway, the API, agents syncing (EINSORA_LOAD=1, make load-test)
 migrations/             goose SQL files embedded into the binary: postgres/ and sqlite/, one file per version in each
 (planned) internal/agent/drivers/    macosvz, macoscontainer, libvirt (Phase 2)
 cmd/einsora/agent.go   opt-in regional TLS listener, CA persistence and remote agent command (ADR-0027)
@@ -127,4 +128,5 @@ go test ./...                   # tests
 go vet ./... && golangci-lint run
 gofmt -l .                      # must print nothing
 make -C .. build-all            # cross-compile for linux/amd64, linux/arm64, darwin/arm64
+make -C .. load-test            # many clients at once, on SQLite (EINSORA_LOAD_SECONDS a phase)
 ```
