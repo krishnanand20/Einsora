@@ -81,7 +81,12 @@ controller places on it with its drivers (`EINSORA_AGENT_DRIVERS`; empty means e
 A running notebook opens through the **access proxy** on `EINSORA_ACCESS_ADDR` (`127.0.0.1:8090`), at its own host,
 `w-<id>.localhost:8090`: the dashboard's Open button asks the API for a one-time link, and the proxy turns it
 into a cookie for that host only and adds the notebook's own token to every request, so the token is never
-in a URL.
+in a URL. To open workloads from other computers, set `EINSORA_ACCESS_URL` (`https://ws.example.net`, with a
+wildcard DNS record) and either `EINSORA_ACCESS_TLS_CERT_FILE` and `EINSORA_ACCESS_TLS_KEY_FILE` (a wildcard
+certificate, read again when renewed) or a TLS proxy in `EINSORA_TRUSTED_PROXIES`; workloads then open at
+`w-<id>.ws.example.net` ([ADR-0036](../docs/adr/0036-opening-workloads-from-other-computers.md),
+[runbook](../docs/runbooks/lab-agents.md#open-workloads-from-other-computers)). `EINSORA_TLS_CERT_FILE` and
+`EINSORA_TLS_KEY_FILE` serve the API and dashboard over HTTPS the same way.
 The machine's ID is saved in `machine-id` next to the SQLite database (or in `EINSORA_AGENT_STATE_DIR`), so a new
 hostname is only a new label; with the in-memory store nothing is saved. The agent backend currently runs with SQLite for Solo and Lab; Postgres leader routing remains planned. Only one controller reconciles a region: another started for the same
 region stands by until the first stops (a lease in the store). To keep data between restarts without Postgres, use a SQLite
@@ -121,8 +126,11 @@ your laptop, use `EINSORA_CLUSTER_BACKEND=kubernetes`. It reads `KUBECONFIG`. Ne
 
 **Authentication** (`EINSORA_AUTH_MODE`): `local` takes an API token (`Authorization: Bearer tsk_…`) or the
 dashboard's session cookie; with the cookie, a request that changes something must also send
-`X-Einsora-CSRF` (any value), which other sites can't add. Passwords and session cookies are accepted only
-over HTTPS or from this machine: behind a reverse proxy that terminates HTTPS, list its own addresses (not a
+`X-Einsora-CSRF` (any value), which other sites can't add, and the cookie is refused on any request a
+browser marks as sent by another site or another host of the same site (`Sec-Fetch-Site`; ADR-0036).
+Passwords and session cookies are accepted only over HTTPS or from this machine. HTTPS is either the API's
+own (`EINSORA_TLS_CERT_FILE` and `EINSORA_TLS_KEY_FILE`, read again when they change, with HTTP/2) or a
+reverse proxy's: behind one that terminates HTTPS, list its own addresses (not a
 whole network) in `EINSORA_TRUSTED_PROXIES`, which also makes its `X-Forwarded-For` count for sign-in limits.
 Every listed address can claim HTTPS and any client address. The proxy must
 send `X-Forwarded-For` and `X-Forwarded-Proto`, and sign-in through a proxy that isn't listed is refused,

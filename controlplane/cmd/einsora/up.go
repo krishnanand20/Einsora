@@ -67,6 +67,9 @@ func runUp(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer
 		return err
 	}
 	url := "http://" + l.Addr().String()
+	if cfg.TLSCertFile != "" {
+		url = "https://" + l.Addr().String()
+	}
 	_, _ = fmt.Fprintf(stdout, "\nEinsora %s is running at %s\n  data: %s\n  log:  %s\nPress Ctrl+C to stop.\n\n", version, url, dir, cfg.LogFile)
 	log.Info("einsora up", "version", version, "address", url)
 	if !webui.Built(webui.Files()) {

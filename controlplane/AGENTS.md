@@ -32,11 +32,14 @@ internal/api/           HTTP handlers (stdlib net/http); thin, and calls the ser
                         teams, members, invites; quotas.go: GPU limits and usage reports; activity.go: what authed records;
                         endpoint_keys.go: endpoint keys and their rate limits; inference.go: model requests
 internal/webui/         the dashboard built into the binary (make web-embed copies web/dist), with its security headers
-internal/access/        the access proxy (ADR-0017): opens a running workload at w-<id>.localhost with a one-time ticket;
+internal/access/        the access proxy (ADR-0017): opens a running workload at w-<id>.localhost with a one-time ticket,
+                        or at w-<id>.<EINSORA_ACCESS_URL's host> for other computers, with the API's transport rules (ADR-0036);
                         sessions.go: sessions end with their account, closing kernel connections (ADR-0030);
                         meter.go: counts each model request and the tokens it reported, one writer, group commit (ADR-0033);
                         limits.go: rate limits per endpoint key, and counting the requests refused (ADR-0034)
-internal/auth/          authenticators: Local (API tokens and session cookies, with the CSRF check), OIDC (JWT), and Dev (header)
+internal/auth/          authenticators: Local (API tokens and session cookies, with the CSRF check, refused from other sites), OIDC (JWT),
+                        and Dev (header); Transport: what a connection may carry (HTTPS, this machine, trusted proxies)
+internal/tlsfiles/      serves HTTPS from certificate and key files, read again when they change (ADR-0036)
 internal/agentidentity/ machine certificate identities, regional CA/CSR issuance and pinned enrollment (no runtime or store)
 internal/credential/    argon2id password hashing, and random tokens stored only as SHA-256 hashes
 internal/redact/        removes credentials from URIs and free text; imports nothing internal, so the agent can use it
@@ -65,7 +68,7 @@ internal/agent/         the node agent: syncs with the control plane and runs wo
 internal/metering/      usage accounting: events → metered intervals → hourly usage records (no money)
 internal/output/        workload output (ADR-0024): stores what agents ship, credentials removed, and trims and expires it, counting what's removed
 internal/devseed/       dev tenants (acme and globex untrusted, internal trusted)
-internal/testutil/      fixtures: real catalog, seeded store, manual clock
+internal/testutil/      fixtures: real catalog, seeded store, manual clock, self-signed server certificates
 internal/loadtest/      load tests on SQLite: the gateway, the API, agents syncing (EINSORA_LOAD=1, make load-test)
 migrations/             goose SQL files embedded into the binary: postgres/ and sqlite/, one file per version in each
 (planned) internal/agent/drivers/    macosvz, macoscontainer, libvirt (Phase 2)
@@ -76,7 +79,7 @@ cmd/einsora/agent_tokens.go local operator enrollment/renewal/revocation command
 
 Allowed imports flow downward: `api → service → store, domain, credential, agentidentity`; `controller → service, cluster, store`;
 `cluster/agents → agent/protocol, store, catalog`; `agent → agent/protocol, agentidentity, domain`; `access → store, credential,
-domain` (it finds workloads through an interface the agent backend implements). `api` must never import
+domain, auth` (it finds workloads through an interface the agent backend implements; auth only for `Transport`). `api` must never import
 `cluster`, `controller`, `agent`, or `access`; `agent` never imports `store` or `cluster` (an agent knows only what it's
 told); and `domain` imports nothing internal.
 
@@ -115,7 +118,7 @@ told); and `domain` imports nothing internal.
 The [roadmap's Phase 1 task breakdown](../docs/roadmap.md#task-breakdown-the-solo-foundation-next-code-change)
 has the full list. Until it lands:
 
-- **Profiles and agents (ADR-0012, ADR-0013, ADR-0016):** don't assume Kubernetes, Postgres, or Linux outside their own packages. Everything above `cluster.Backend` and `store.Store` must work with the agent backend and SQLite. Networked agents with pinned enrollment, mutual TLS, persisted credentials and manual renewal are implemented (Phase 2, ADR-0027); dashboard enrollment and automatic renewal (ADR-0028) are built, and the relay to remote workloads (ADR-0035); mixed-machine verification remains.
+- **Profiles and agents (ADR-0012, ADR-0013, ADR-0016):** don't assume Kubernetes, Postgres, or Linux outside their own packages. Everything above `cluster.Backend` and `store.Store` must work with the agent backend and SQLite. Networked agents with pinned enrollment, mutual TLS, persisted credentials and manual renewal are implemented (Phase 2, ADR-0027); dashboard enrollment and automatic renewal (ADR-0028) are built, and the relay to remote workloads (ADR-0035), and opening workloads from other computers (ADR-0036); mixed-machine verification remains.
 - **Regions (ADR-0009):** don't write code that assumes one region. Every workload, machine, and usage record carries one; the controller reconciles `Options.Region` only; regional queries (`WorkloadsInStates`, `GPUsAllocated`) take a `region` parameter.
 - **Fallbacks (ADR-0010):** don't treat the requested class (`gpu_class`) as the class that runs. Capacity, usage accounting, and display use `placed_class`, which the controller's `place` step records at admission, as `controller/placement.go` chose. `service.Transition` refuses provisioning or a metered state for an unplaced workload.
 - **Sharing (ADR-0014):** invite lists will join `Machine.CanHost`, and per-machine trust the placement in `controller/placement.go`. Keep placement logic there, in one place.

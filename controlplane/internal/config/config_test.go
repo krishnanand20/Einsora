@@ -185,6 +185,80 @@ func TestLoopbackAccessAddresses(t *testing.T) {
 	}
 }
 
+// EINSORA_ACCESS_URL opens workloads from other computers (ADR-0036): a host name of their own, over
+// HTTPS (the proxy's own certificate, or a trusted proxy's) unless plain HTTP is opted in to. Without
+// it, workloads open at *.localhost and the proxy listens on loopback only.
+func TestAccessURL(t *testing.T) {
+	agent := func(kv map[string]string) map[string]string {
+		out := map[string]string{"EINSORA_CLUSTER_BACKEND": "agent"}
+		for k, v := range kv {
+			out[k] = v
+		}
+		return out
+	}
+	files := map[string]string{"EINSORA_ACCESS_TLS_CERT_FILE": "/etc/einsora/ws.crt", "EINSORA_ACCESS_TLS_KEY_FILE": "/etc/einsora/ws.key"}
+	with := func(base map[string]string, kv ...string) map[string]string {
+		out := agent(base)
+		for i := 0; i+1 < len(kv); i += 2 {
+			out[kv[i]] = kv[i+1]
+		}
+		return out
+	}
+
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		want string // AccessBase
+	}{
+		"unset: *.localhost on the proxy's port": {agent(nil), "http://localhost:8090"},
+		"its own certificate, on the network": {with(files, "EINSORA_ACCESS_URL", "https://WS.Example.NET/", "EINSORA_ACCESS_ADDR", "0.0.0.0:8443"),
+			"https://ws.example.net"},
+		"behind a trusted proxy, on another port": {with(nil, "EINSORA_ACCESS_URL", "https://ws.example.net:8443", "EINSORA_TRUSTED_PROXIES", "127.0.0.1"),
+			"https://ws.example.net:8443"},
+		"plain HTTP on a trusted network": {with(nil, "EINSORA_ACCESS_URL", "http://ws.lab.home:8090", "EINSORA_INSECURE_HTTP", "true", "EINSORA_ACCESS_ADDR", "192.168.1.5:8090"),
+			"http://ws.lab.home:8090"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := FromEnv(env(tc.env))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.AccessBase(); got.String() != tc.want {
+				t.Errorf("AccessBase = %s; want %s", got.String(), tc.want)
+			}
+		})
+	}
+
+	for name, kv := range map[string]map[string]string{
+		"on the network without a URL":          agent(map[string]string{"EINSORA_ACCESS_ADDR": "0.0.0.0:8090"}),
+		"https with no certificate or proxy":    agent(map[string]string{"EINSORA_ACCESS_URL": "https://ws.example.net"}),
+		"plain http without the opt-in":         agent(map[string]string{"EINSORA_ACCESS_URL": "http://ws.example.net"}),
+		"a certificate with plain http":         with(files, "EINSORA_ACCESS_URL", "http://ws.example.net", "EINSORA_INSECURE_HTTP", "true"),
+		"a certificate without a URL":           agent(files),
+		"a certificate without its key":         with(nil, "EINSORA_ACCESS_URL", "https://ws.example.net", "EINSORA_ACCESS_TLS_CERT_FILE", "/etc/einsora/ws.crt"),
+		"a relative certificate":                with(nil, "EINSORA_ACCESS_URL", "https://ws.example.net", "EINSORA_ACCESS_TLS_CERT_FILE", "ws.crt", "EINSORA_ACCESS_TLS_KEY_FILE", "ws.key"),
+		"without the agent backend":             {"EINSORA_ACCESS_URL": "https://ws.example.net", "EINSORA_TRUSTED_PROXIES": "127.0.0.1"},
+		"the API's certificate without its key": {"EINSORA_TLS_CERT_FILE": "/etc/einsora/api.crt"},
+		"the API's certificate, relative":       {"EINSORA_TLS_CERT_FILE": "api.crt", "EINSORA_TLS_KEY_FILE": "api.key"},
+	} {
+		if _, err := FromEnv(env(kv)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+
+	for _, bad := range []string{
+		"ws.example.net", "ftp://ws.example.net", "https://", "https://user@ws.example.net", "https://ws.example.net/path",
+		"https://ws.example.net?q", "https://ws.example.net#f", "https://ws.example.net:0", "https://ws.example.net:99999",
+		"https://ws.example.net:", "https://ws.example.net:08443", "https://10.0.0.5", "https://[::1]", "https://localhost",
+		"https://lab.localhost", "https://ws", "https://-ws.example.net", "https://ws_1.example.net", "https://ws..example.net",
+		"https://" + strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("b", 20) + "." + "example.net", // no room for w-<id>.
+	} {
+		_, err := FromEnv(env(agent(map[string]string{"EINSORA_ACCESS_URL": bad, "EINSORA_TRUSTED_PROXIES": "127.0.0.1"})))
+		if err == nil || !strings.Contains(err.Error(), "EINSORA_ACCESS_URL") {
+			t.Errorf("EINSORA_ACCESS_URL=%s: %v; want an error naming it", bad, err)
+		}
+	}
+}
+
 // Workload output is kept 14 days and 64 MiB per workload unless set otherwise, within bounds.
 func TestOutputLimits(t *testing.T) {
 	c, err := FromEnv(env(nil))

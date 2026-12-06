@@ -14,7 +14,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -46,6 +45,7 @@ import (
 	"github.com/krishnanand20/einsora/controlplane/internal/store/memstore"
 	"github.com/krishnanand20/einsora/controlplane/internal/store/pgstore"
 	"github.com/krishnanand20/einsora/controlplane/internal/store/sqlitestore"
+	"github.com/krishnanand20/einsora/controlplane/internal/tlsfiles"
 	"github.com/krishnanand20/einsora/controlplane/internal/webui"
 )
 
@@ -418,23 +418,31 @@ func newController(cfg config.Config, log *slog.Logger, st store.Store, cat *cat
 // controller leads its region: the agent backend that knows where they listen is the leader's.
 func runAccessProxy(cfg config.Config, log *slog.Logger, st store.Store, hub *agents.Hub, cat *catalog.Catalog, leading <-chan struct{}) func(context.Context) error {
 	return func(ctx context.Context) error {
+		log := log.With("component", "access")
+		srv, proxy, err := accessProxyServer(cfg, log, st, hub, cat) // a certificate that's wrong stops it now
+		if err != nil {
+			return err
+		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-leading:
 		}
-		log = log.With("component", "access")
-		svc := service.New(st, cat, nil)
-		proxy := access.New(st, hub, log, nil).WithAPITokens(svc)
-		srv := httpServer(proxy)
-		srv.Addr = cfg.AccessAddr
 		// Sessions end with their account, and expired ones close their connections (ADR-0030).
 		watching, stopWatching := context.WithCancel(ctx)
 		defer stopWatching()
 		go func() { _ = proxy.Watch(watching) }()
+		https := srv.TLSConfig != nil // read before serving: net/http fills it in either way
 		errc := make(chan error, 1)
-		go func() { errc <- srv.ListenAndServe() }()
-		log.Info("access proxy listening", "addr", cfg.AccessAddr)
+		go func() {
+			if https {
+				errc <- srv.ListenAndServeTLS("", "")
+				return
+			}
+			errc <- srv.ListenAndServe()
+		}()
+		base := cfg.AccessBase()
+		log.Info("access proxy listening", "addr", cfg.AccessAddr, "https", https, "workloads_open_at", base.Scheme+"://w-<id>."+base.Host)
 		select {
 		case err := <-errc:
 			return fmt.Errorf("access proxy: %w", err)
@@ -446,6 +454,31 @@ func runAccessProxy(cfg config.Config, log *slog.Logger, st store.Store, hub *ag
 			return err
 		}
 	}
+}
+
+// accessProxyServer is the access proxy as cfg says to serve it (ADR-0017, ADR-0036): at its
+// workloads' hosts under EINSORA_ACCESS_URL (or localhost), with the API's rules for what a
+// connection may carry, and over HTTPS with its own certificate, if it has one, which must cover
+// those hosts.
+func accessProxyServer(cfg config.Config, log *slog.Logger, st store.Store, targets access.Targets, cat *catalog.Catalog) (*http.Server, *access.Server, error) {
+	base := cfg.AccessBase()
+	transport := auth.Transport{TrustedProxies: cfg.TrustedProxies, AllowPlainHTTP: cfg.InsecureHTTP}
+	proxy := access.New(st, targets, log, nil).WithAPITokens(service.New(st, cat, nil)).Serving(base.Hostname(), transport)
+	srv := httpServer(proxy, log)
+	srv.Addr = cfg.AccessAddr
+	if cfg.AccessTLSCertFile != "" {
+		// Every workload's host, at startup and at each renewal: a wildcard for the domain.
+		cert, err := tlsfiles.Load(cfg.AccessTLSCertFile, cfg.AccessTLSKeyFile, workloadHost(base, uuid.Nil), log, nil)
+		if err != nil {
+			return nil, nil, fmt.Errorf("access proxy: EINSORA_ACCESS_TLS_CERT_FILE must be a certificate for *.%s: %w", base.Hostname(), err)
+		}
+		srv.TLSConfig = cert.Config()
+		// HTTP/1.1 only: a kernel's WebSocket is an upgraded HTTP/1.1 connection, which the proxy
+		// takes over so it can close it when its session ends. Jupyter Server speaks HTTP/1.1 too.
+		srv.Protocols = new(http.Protocols)
+		srv.Protocols.SetHTTP1(true)
+	}
+	return srv, proxy, nil
 }
 
 // runLocalAgent registers this machine, owned by EINSORA_MACHINE_OWNER, and runs its agent in this
@@ -713,11 +746,7 @@ func machineName() string {
 func apiServer(cfg config.Config, svc *service.Service, authn auth.Authenticator, log *slog.Logger, st store.Store) *api.Server {
 	s := api.New(svc, authn, log.With("component", "api"), st.Ping)
 	if cfg.ClusterBackend == "agent" {
-		if _, port, err := net.SplitHostPort(cfg.AccessAddr); err == nil {
-			if p, err := strconv.Atoi(port); err == nil {
-				s.WithAccessPort(p)
-			}
-		}
+		s.WithAccessURL(cfg.AccessBase())
 	}
 	return s
 }
@@ -742,10 +771,10 @@ func serveAPI(ctx context.Context, cfg config.Config, log *slog.Logger, st store
 		if n, err := countUsers(ctx, st); err == nil && n == 0 {
 			log.Warn("local auth: no accounts yet; create the owner with `einsora setup`")
 		}
-		if !listensOnlyOnLoopback(cfg.HTTPAddr) && !cfg.InsecureHTTP && len(cfg.TrustedProxies) == 0 {
+		if !listensOnlyOnLoopback(cfg.HTTPAddr) && !cfg.InsecureHTTP && len(cfg.TrustedProxies) == 0 && cfg.TLSCertFile == "" {
 			log.Warn("local auth: listening beyond this machine, but sign-in from other machines needs HTTPS "+
-				"through a trusted proxy (EINSORA_TRUSTED_PROXIES), or EINSORA_INSECURE_HTTP=true on a network you trust",
-				"addr", cfg.HTTPAddr)
+				"(EINSORA_TLS_CERT_FILE and EINSORA_TLS_KEY_FILE, or a proxy in EINSORA_TRUSTED_PROXIES), "+
+				"or EINSORA_INSECURE_HTTP=true on a network you trust", "addr", cfg.HTTPAddr)
 		}
 		for _, p := range cfg.TrustedProxies {
 			if p.Bits() < p.Addr().BitLen() {
@@ -767,10 +796,23 @@ func serveAPI(ctx context.Context, cfg config.Config, log *slog.Logger, st store
 			return err
 		}
 	}
-	srv := httpServer(handler)
+	srv := httpServer(handler, log.With("component", "api"))
+	if cfg.TLSCertFile != "" {
+		cert, err := tlsfiles.Load(cfg.TLSCertFile, cfg.TLSKeyFile, "", log.With("component", "api"), nil)
+		if err != nil {
+			_ = l.Close()
+			return fmt.Errorf("api: %w", err)
+		}
+		srv.TLSConfig = cert.Config()
+	}
+	https := srv.TLSConfig != nil // read before serving: net/http fills it in either way
 	errc := make(chan error, 1)
 	go func() {
-		log.Info("api listening", "addr", l.Addr().String())
+		log.Info("api listening", "addr", l.Addr().String(), "https", https)
+		if https {
+			errc <- srv.ServeTLS(l, "", "")
+			return
+		}
 		errc <- srv.Serve(l)
 	}()
 	select {
@@ -783,12 +825,13 @@ func serveAPI(ctx context.Context, cfg config.Config, log *slog.Logger, st store
 	}
 }
 
-// httpServer is how the API and the access proxy serve: a request's headers within 10 seconds and 64
-// KiB, and a connection idle for 2 minutes closed, so idle clients can't hold connections forever.
-// There's no read or write timeout: followed logs, notebook kernels, and model answers stream for as
-// long as they run.
-func httpServer(handler http.Handler) *http.Server {
-	return &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
+// httpServer is how the API and the access proxy serve: a TLS handshake and a request's headers
+// within 10 seconds and 64 KiB, and a connection idle for 2 minutes closed, so idle clients can't
+// hold connections forever. There's no read or write timeout: followed logs, notebook kernels, and
+// model answers stream for as long as they run. The server's own errors go to log (serverLog).
+func httpServer(handler http.Handler, log *slog.Logger) *http.Server {
+	return &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10,
+		ErrorLog: serverLog(log)}
 }
 
 // withDashboard serves the API's paths from api, and everything else from dashboard: the dashboard

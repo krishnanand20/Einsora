@@ -37,7 +37,8 @@ func NewLocal(r PrincipalResolver, t Transport) *Local { return &Local{resolver:
 // SessionValue returns the request's session cookie, refusing a connection that isn't private
 // enough for it. Over HTTPS only the __Host- cookie counts, so a cookie with the other name,
 // planted by a plain-HTTP response, another port, or a sibling subdomain, is ignored. A request
-// carrying the counted cookie more than once (one may have been planted) is refused.
+// carrying the counted cookie more than once (one may have been planted) is refused, and so is one
+// a browser says another site sent: only the dashboard's own pages use the session (ADR-0036).
 func (l *Local) SessionValue(r *http.Request) (string, error) {
 	name := l.Transport.SessionCookieName(r)
 	var values []string
@@ -51,6 +52,8 @@ func (l *Local) SessionValue(r *http.Request) (string, error) {
 		return "", domain.Errorf(domain.CodeUnauthenticated, "sign in, or send an API token")
 	case len(values) > 1:
 		return "", domain.Errorf(domain.CodeUnauthenticated, "conflicting session cookies; sign in again")
+	case FromAnotherSite(r):
+		return "", errAnotherSite
 	}
 	if err := l.Transport.CheckPrivate(r); err != nil {
 		return "", err
@@ -97,6 +100,21 @@ func (l *Local) Authenticate(r *http.Request) (domain.Principal, error) {
 		return domain.Principal{}, err
 	}
 	return l.resolver.PrincipalForSession(r.Context(), session)
+}
+
+var errAnotherSite = domain.Errorf(domain.CodeForbidden, "this request came from another site, which can't use your Einsora session")
+
+// FromAnotherSite reports whether a browser says (Fetch Metadata) that a page of another site, or of
+// another host on the same site, sent r. SameSite=Strict keeps the session cookie from other sites,
+// but not from a sibling host: a workload served at w-<id>.example.net is same-site with a dashboard
+// at einsora.example.net. The dashboard's own requests are same-origin; a navigation the user starts
+// by typing or a bookmark says none; browsers without Fetch Metadata send no header.
+func FromAnotherSite(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-site", "cross-site":
+		return true
+	}
+	return false
 }
 
 // RequireCSRF refuses a browser request that changes something unless it carries CSRFHeader.

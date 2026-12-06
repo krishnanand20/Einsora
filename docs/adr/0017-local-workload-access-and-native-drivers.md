@@ -5,6 +5,13 @@
 - **Deciders:** Krishnanand
 - **Amends:** ADR-0013 (drivers), ADR-0016 (the agent)
 
+> **Extended 2026-12-06 ([ADR-0036](0036-opening-workloads-from-other-computers.md)):** with
+> `EINSORA_ACCESS_URL`, workloads also open from other computers, at `w-<id>.<a domain of yours>`,
+> over HTTPS (the proxy's own certificate or a trusted proxy in front), and the proxy may then listen
+> beyond loopback. Under a real domain, workloads are one site rather than a site each, so the proxy's
+> cookie is `__Host-` over HTTPS and only top-level navigations by GET or HEAD get through from other
+> pages. Without it, everything below still applies as written.
+
 ## Context
 
 Roadmap step 7 makes workloads run for real: on a Mac, JupyterLab with PyTorch on Metal (`macos-native`).

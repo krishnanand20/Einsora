@@ -49,7 +49,7 @@ func TestOpeningAWorkloadGivesAOneTimeURL(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
 	path := "/v1/workloads/" + id.String() + "/access"
 
-	h := api.New(svc, auth.Dev{}, log, st.Ping).WithAccessPort(8090).Handler()
+	h := api.New(svc, auth.Dev{}, log, st.Ping).WithAccessURL(url.URL{Scheme: "http", Host: "localhost:8090"}).Handler()
 	code, body := call(t, h, "POST", path, "acme", "")
 	if code != http.StatusCreated {
 		t.Fatalf("open: %d %v", code, body)
@@ -69,6 +69,24 @@ func TestOpeningAWorkloadGivesAOneTimeURL(t *testing.T) {
 	}
 	if code, _ := call(t, h, "POST", endpointPath, "globex", ""); code != http.StatusNotFound {
 		t.Errorf("another tenant's endpoint access: %d; want 404", code)
+	}
+
+	// With EINSORA_ACCESS_URL (ADR-0036), links are under its host name, with its scheme and port.
+	for base, want := range map[string]string{ // %s: the workload's ID
+		"https://ws.example.net":      "https://w-%s.ws.example.net",
+		"https://ws.example.net:8443": "https://w-%s.ws.example.net:8443",
+		"http://ws.lab.home:8090":     "http://w-%s.ws.lab.home:8090",
+	} {
+		b, _ := url.Parse(base)
+		h := api.New(svc, auth.Dev{}, log, st.Ping).WithAccessURL(*b).Handler()
+		code, body := call(t, h, "POST", path, "acme", "")
+		got, _ := body["url"].(string)
+		if code != http.StatusCreated || !strings.HasPrefix(got, fmt.Sprintf(want, id)+"/_einsora/open?ticket=tat_") {
+			t.Errorf("%s: %d %v; want a link at %s", base, code, body, fmt.Sprintf(want, id))
+		}
+		if code, body := call(t, h, "POST", endpointPath, "acme", ""); code != http.StatusCreated || body["url"] != fmt.Sprintf(want, endpoint)+"/v1" {
+			t.Errorf("%s, an endpoint: %d %v; want %s/v1", base, code, body, fmt.Sprintf(want, endpoint))
+		}
 	}
 
 	// Without the access proxy (any backend but agent), there's nothing to open it through.

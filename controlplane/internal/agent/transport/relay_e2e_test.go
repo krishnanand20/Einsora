@@ -157,6 +157,7 @@ func TestAccessProxyReachesAnotherMachineThroughItsRelay(t *testing.T) {
 	proxy := access.New(st, hub, slog.New(slog.DiscardHandler), nil).WithAPITokens(service.New(st, cat, nil))
 	for range 3 { // a connection per request, each its own stream
 		req := httptest.NewRequest(http.MethodGet, "http://w-"+w.ID.String()+".localhost/v1/models", nil)
+		req.RemoteAddr = "127.0.0.1:40000" // a browser on the control plane's machine: the proxy listens on loopback
 		req.Header.Set("Authorization", "Bearer "+apiToken)
 		rec := httptest.NewRecorder()
 		proxy.ServeHTTP(rec, req)

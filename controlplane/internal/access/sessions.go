@@ -39,20 +39,25 @@ type session struct {
 	conns   map[net.Conn]struct{} // upgraded connections; guarded by Server.mu
 }
 
-// session finds r's session for workload id, and its key.
+// session finds r's session for workload id, and its key: the first cookie, with the name for r's
+// connection, that is one. Another may be there too, planted for this host by another under the same
+// domain over plain HTTP (ADR-0036); it's another session, or none, so it can't stand for this one.
 func (s *Server) session(r *http.Request, id uuid.UUID) (string, *session, bool) {
-	c, err := r.Cookie(cookieName)
-	if err != nil {
-		return "", nil, false
+	name := s.cookieName(r)
+	now := s.now().UTC()
+	for _, c := range r.Cookies() {
+		if c.Name != name || c.Value == "" {
+			continue
+		}
+		key := credential.HashToken(c.Value)
+		s.mu.Lock()
+		sess, ok := s.sessions[key]
+		s.mu.Unlock()
+		if ok && sess.workload == id && now.Before(sess.expires) {
+			return key, sess, true
+		}
 	}
-	key := credential.HashToken(c.Value)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	sess, ok := s.sessions[key]
-	if !ok || sess.workload != id || !s.now().UTC().Before(sess.expires) {
-		return "", nil, false
-	}
-	return key, sess, true
+	return "", nil, false
 }
 
 // end ends a session and closes its upgraded connections.

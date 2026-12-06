@@ -122,7 +122,7 @@ export function AgentEnrollmentsPage() {
       <h1 className="page-heading">Agent enrollment</h1>
       <p className="muted">
         Add a Mac or Linux machine to your account, or renew an existing machine's certificate. Machines stay private.
-        Notebooks and endpoints on these machines open like local ones, through each machine's relay, from a browser on the control-plane host.
+        Notebooks and endpoints on these machines open like local ones, through each machine's relay: from a browser on the control-plane host, or from any computer once workloads have a domain of their own (<code>EINSORA_ACCESS_URL</code>).
       </p>
 
       {!settings.enabled && (

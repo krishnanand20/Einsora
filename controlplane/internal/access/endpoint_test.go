@@ -123,6 +123,7 @@ func TestEndpointRejectsCookiesWrongRoutesAndStoppedWorkloads(t *testing.T) {
 		}
 	}
 	req := httptest.NewRequest("GET", "http://"+f.host(f.workload)+"/v1/models", nil)
+	req.RemoteAddr = fromThisMachine
 	req.Header.Add("Authorization", "Bearer "+value)
 	req.Header.Add("Authorization", "Bearer "+value)
 	rec := httptest.NewRecorder()
@@ -223,6 +224,7 @@ func TestEndpointRequestsAreCounted(t *testing.T) {
 	ask := func(bearer, reply string) int {
 		t.Helper()
 		req := httptest.NewRequest("POST", "http://"+f.host(f.workload)+"/v1/chat/completions", strings.NewReader(`{"messages":[]}`))
+		req.RemoteAddr = fromThisMachine
 		req.Header.Set("Authorization", "Bearer "+bearer)
 		req.Header.Set("X-Test-Reply", reply)
 		rec := httptest.NewRecorder()

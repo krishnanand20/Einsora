@@ -28,6 +28,14 @@ var forwardingHeaders = []string{
 	"X-Real-Ip", "X-Client-Ip", "Cf-Connecting-Ip", "True-Client-Ip",
 }
 
+// DropForwarding removes what proxies add from h: for a request passed on as if from this machine,
+// whose server mustn't take the client's address or a proxy's idea of the URL as its own.
+func DropForwarding(h http.Header) {
+	for _, name := range forwardingHeaders {
+		h.Del(name)
+	}
+}
+
 func forwarded(r *http.Request) bool {
 	for _, h := range forwardingHeaders {
 		if len(r.Header.Values(h)) > 0 {

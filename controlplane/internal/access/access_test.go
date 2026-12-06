@@ -91,8 +91,10 @@ func newFixture(t *testing.T) fixture {
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: "einsora_access", Value: "planted"})
-		w.Header().Add("Set-Cookie", "einsora_access =planted-with-a-space; Path=/") // a browser trims the name
-		w.Header().Add("Set-Cookie", "everywhere=1; Domain=localhost; Path=/")       // for every workload's host
+		w.Header().Add("Set-Cookie", "einsora_access =planted-with-a-space; Path=/")  // a browser trims the name
+		w.Header().Add("Set-Cookie", "everywhere=1; Domain=localhost; Path=/")        // for every workload's host
+		w.Header().Add("Set-Cookie", "__Host-einsora_access=planted; Path=/; Secure") // the proxy's, over HTTPS (ADR-0036)
+		w.Header().Add("Set-Cookie", "__host-EINSORA_access=planted; Path=/; Secure") // in another case
 		http.SetCookie(w, &http.Cookie{Name: "_xsrf", Value: "jupyter-own"})
 		w.Header().Set("X-Ratelimit-Limit-Requests", "999") // a server's own: the gateway's replace it (ADR-0034)
 		_, _ = io.WriteString(w, "jupyter")
@@ -134,8 +136,13 @@ func (f fixture) ticket(t *testing.T) string {
 
 func (f fixture) host(id uuid.UUID) string { return "w-" + id.String() + ".localhost:8090" }
 
+// fromThisMachine is a browser's address on the proxy's machine: without EINSORA_ACCESS_URL, the
+// proxy listens on loopback only, so every request comes from there.
+const fromThisMachine = "127.0.0.1:40000"
+
 func (f fixture) do(method, host, path string, cookie *http.Cookie, header map[string]string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "http://"+host+path, nil)
+	r.RemoteAddr = fromThisMachine
 	if cookie != nil {
 		r.AddCookie(cookie)
 	}
@@ -167,6 +174,7 @@ func TestOpeningAWorkload(t *testing.T) {
 
 	other := &http.Cookie{Name: "_xsrf", Value: "abc"}
 	r := httptest.NewRequest("GET", "http://"+host+"/api/contents", nil)
+	r.RemoteAddr = fromThisMachine
 	r.AddCookie(session)
 	r.AddCookie(other)
 	r.Header.Set("Origin", "http://"+host)
@@ -189,7 +197,7 @@ func TestOpeningAWorkload(t *testing.T) {
 	kept := map[string]*http.Cookie{}
 	for _, c := range rec.Result().Cookies() {
 		kept[c.Name] = c
-		if c.Name == "einsora_access" {
+		if strings.EqualFold(c.Name, "einsora_access") || strings.EqualFold(c.Name, "__Host-einsora_access") {
 			t.Errorf("the workload replaced the proxy's cookie: %v", c)
 		}
 	}
@@ -314,30 +322,49 @@ func TestStoppedWorkloads(t *testing.T) {
 }
 
 // Cookies ignore ports, so a page on another port of a workload's host is same-site and its requests
-// carry the session: the proxy refuses requests a browser says came from another origin.
+// carry the session, as do another workload's under the same domain (ADR-0036): the proxy refuses
+// requests a browser says came from another origin, except a top-level navigation (a link the user
+// followed). A frame on another page is refused, whatever site the page is on.
 func TestRequestsFromElsewhere(t *testing.T) {
 	f := newFixture(t)
 	host := f.host(f.workload)
 	rec := f.do("GET", host, "/_einsora/open?ticket="+url.QueryEscape(f.ticket(t)), nil, nil)
 	session := rec.Result().Cookies()[0]
+	navigate := func(site, dest string) map[string]string {
+		h := map[string]string{"Sec-Fetch-Site": site, "Sec-Fetch-Mode": "navigate"}
+		if dest != "" {
+			h["Sec-Fetch-Dest"] = dest
+		}
+		return h
+	}
 	for _, tt := range []struct {
 		name   string
+		method string
 		header map[string]string
 		want   int
 	}{
-		{"another port of its host", map[string]string{"Origin": "http://w-" + f.workload.String() + ".localhost:7777"}, http.StatusForbidden},
-		{"another site", map[string]string{"Origin": "http://evil.example"}, http.StatusForbidden},
-		{"a page that says null", map[string]string{"Origin": "null"}, http.StatusForbidden},
-		{"a same-site fetch", map[string]string{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "cors"}, http.StatusForbidden},
-		{"a cross-site image", map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors"}, http.StatusForbidden},
-		{"a navigation from elsewhere", map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"}, http.StatusOK},
-		{"its own page", map[string]string{"Origin": "http://" + host, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors"}, http.StatusOK},
-		{"no browser headers", nil, http.StatusOK},
+		{"another port of its host", "POST", map[string]string{"Origin": "http://w-" + f.workload.String() + ".localhost:7777"}, http.StatusForbidden},
+		{"another site", "POST", map[string]string{"Origin": "http://evil.example"}, http.StatusForbidden},
+		{"a page that says null", "POST", map[string]string{"Origin": "null"}, http.StatusForbidden},
+		{"a same-site fetch", "POST", map[string]string{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "cors"}, http.StatusForbidden},
+		{"a cross-site image", "GET", map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors"}, http.StatusForbidden},
+		{"a link from elsewhere", "GET", navigate("cross-site", "document"), http.StatusOK},
+		{"a link from another workload", "GET", navigate("same-site", "document"), http.StatusOK},
+		{"a frame on another site's page", "GET", navigate("cross-site", "iframe"), http.StatusForbidden},
+		{"a frame on another workload's page", "GET", navigate("same-site", "iframe"), http.StatusForbidden},
+		{"a navigation that doesn't say where to", "GET", navigate("same-site", ""), http.StatusForbidden},
+		// A browser sends Origin with a form's POST, which alone refuses it; without one, it's still a form.
+		{"a form another workload's page submits", "POST", navigate("same-site", "document"), http.StatusForbidden},
+		{"a form from another site", "POST", navigate("cross-site", "document"), http.StatusForbidden},
+		{"a frame on its own page", "GET", navigate("same-origin", "iframe"), http.StatusOK},
+		{"its own page", "POST", map[string]string{"Origin": "http://" + host, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors"}, http.StatusOK},
+		{"no browser headers", "POST", nil, http.StatusOK},
 	} {
-		if rec := f.do("POST", host, "/api/contents", session, tt.header); rec.Code != tt.want {
+		rec := f.do(tt.method, host, "/api/contents", session, tt.header)
+		if rec.Code != tt.want {
 			t.Errorf("%s: %d; want %d", tt.name, rec.Code, tt.want)
 		}
-		if tt.want == http.StatusOK {
+		if rec.Code == http.StatusOK {
 			<-f.seen
 		}
 	}

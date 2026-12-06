@@ -5,7 +5,8 @@ Local TLS/SQLite tests cover enrollment, reconnects, renewal and revocation. Ver
 real mixed Mac/Linux machines is pending. Notebooks and endpoints on every joined machine open from
 the dashboard through the control plane: each agent keeps a relay to it over the same listener, with
 nothing to configure and no port opened on the worker ([ADR-0035](../adr/0035-relay-to-other-machines.md)).
-They open in a browser on the control-plane host; opening them from other computers is next.
+They open in a browser on the control-plane host, and from any other computer once you give workloads
+a domain ([below](#open-workloads-from-other-computers), [ADR-0036](../adr/0036-opening-workloads-from-other-computers.md)).
 
 ## Control-plane host
 
@@ -70,9 +71,98 @@ the response was lost, mint it with `-machine <original-machine-id>` from the or
 `einsora machines` shows the registered machine after its first inventory report. Placement still
 uses ownership, region, driver isolation and explicit compute classes; joining never enables sharing.
 Use the normal workload API/CLI to launch and read `einsora logs <workload>` and its timeline.
-Open its notebooks and endpoints from the dashboard on the control-plane host, as for local ones. The
-agent's log says `relay connected`; while it reconnects, a workload there answers that it isn't ready
-on its machine.
+Open its notebooks and endpoints from the dashboard, as for local ones: on the control-plane host, or
+from any computer once workloads have a domain (next section). The agent's log says `relay connected`;
+while it reconnects, a workload there answers that it isn't ready on its machine.
+
+## Open workloads from other computers
+
+Out of the box a workload opens at `w-<id>.localhost:8090`, which only a browser on the control-plane
+host reaches. To open notebooks and call endpoints from other computers, give workloads a domain
+([ADR-0036](../adr/0036-opening-workloads-from-other-computers.md)). Each workload then has its own
+host, `w-<id>.ws.example.net`, so its pages can't use the dashboard's session or another workload's.
+
+**1. A domain for workloads.** Prefer a registrable domain of its own (`example-ws.net`), not a
+subdomain of the dashboard's: under one domain, the dashboard and workloads share a site. Einsora
+still keeps them apart (the dashboard refuses its session on requests from other pages, and the
+proxy's own cookie can't be planted), but a separate domain also keeps a workload from filling the
+dashboard's domain with cookies until it refuses your browser (HTTP 431). Workloads under one domain
+can still do that to each other, and set cookies in each other's apps. Point a wildcard record at the control-plane host:
+
+```
+*.ws.example.net.  A  203.0.113.10        ; the control-plane host, or the proxy in front of it
+```
+
+On a LAN with no public DNS, a local resolver can answer the wildcard (dnsmasq:
+`address=/ws.lab.home/192.168.1.10`).
+
+**2. A wildcard certificate**, for `*.ws.example.net`. A wildcard needs a DNS-01 challenge, so use an
+ACME client with your DNS provider's plugin: certbot (`--dns-<provider>`), lego, or acme.sh. Einsora
+doesn't fetch certificates itself, and a certificate per workload would publish every workload's ID
+in public Certificate Transparency logs. The files must be readable by the user Einsora runs as;
+certbot's `--deploy-hook` can copy them somewhere private to that user after each renewal.
+
+**3a. Einsora serves HTTPS itself.** On the control-plane host:
+
+```sh
+export EINSORA_ACCESS_URL=https://ws.example.net:8090
+export EINSORA_ACCESS_ADDR=0.0.0.0:8090
+export EINSORA_ACCESS_TLS_CERT_FILE=/home/einsora/tls/ws.example.net/fullchain.pem
+export EINSORA_ACCESS_TLS_KEY_FILE=/home/einsora/tls/ws.example.net/privkey.pem
+# The dashboard and API, for browsers on other computers too (a certificate for its own name):
+export EINSORA_HTTP_ADDR=0.0.0.0:8080
+export EINSORA_TLS_CERT_FILE=/home/einsora/tls/einsora.example.com/fullchain.pem
+export EINSORA_TLS_KEY_FILE=/home/einsora/tls/einsora.example.com/privkey.pem
+einsora up -no-open
+```
+
+Leave the port out of `EINSORA_ACCESS_URL` if browsers reach the proxy on 443 (a port forward, or
+`EINSORA_ACCESS_ADDR=0.0.0.0:443` where Einsora may bind it). The log says
+`access proxy listening … https=true workloads_open_at=https://w-<id>.ws.example.net:8090`, and
+`TLS certificate loaded` with its names and expiry. Renewed files are picked up within seconds,
+with no restart; a renewal for other names is kept out, and a certificate within 14 days of
+expiring, or a key file other users can read, is logged as a warning.
+
+**3b. Or a proxy in front serves HTTPS** (Caddy, nginx, Traefik). Einsora's proxy stays on loopback
+(`EINSORA_ACCESS_ADDR`'s default), so only the proxy in front reaches it.
+The proxy in front must pass the browser's `Host` on unchanged, add `X-Forwarded-For` and
+`X-Forwarded-Proto`, and pass WebSocket upgrades through (kernels use them). With Caddy, built with
+your DNS provider's module for the wildcard certificate:
+
+```
+*.ws.example.net {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	reverse_proxy 127.0.0.1:8090
+}
+```
+
+```sh
+export EINSORA_ACCESS_URL=https://ws.example.net
+export EINSORA_TRUSTED_PROXIES=127.0.0.1     # the proxy's own address, never a range of clients
+einsora up -no-open
+```
+
+With nginx, set `proxy_set_header Host $host;`, `X-Forwarded-For $proxy_add_x_forwarded_for`,
+`X-Forwarded-Proto $scheme`, `proxy_http_version 1.1`, and the `Upgrade` and `Connection` headers.
+
+**Plain HTTP, on a network you trust only.** `EINSORA_ACCESS_URL=http://ws.lab.home:8090`,
+`EINSORA_ACCESS_ADDR=0.0.0.0:8090`, and `EINSORA_INSECURE_HTTP=true`. Anyone on that network can read
+notebook sessions and API tokens, and browsers mark the pages not secure.
+
+Einsora refuses to start with a configuration that would serve workloads to other computers over
+plain HTTP without that opt-in, with an `https://` URL but neither certificate files nor a trusted
+proxy, or with a certificate that doesn't cover `w-<id>.ws.example.net`. A request that arrives over
+plain HTTP from another computer anyway, or through a proxy that isn't listed, is refused before its
+ticket, session, or key is used.
+
+**Check it.** Open a running notebook from the dashboard on another computer: it opens at
+`https://w-<id>.ws.example.net`. Call an endpoint from anywhere:
+
+```sh
+curl https://w-<id>.ws.example.net/v1/models -H "Authorization: Bearer $EINSORA_ENDPOINT_KEY"
+```
 
 ## Renew or revoke
 

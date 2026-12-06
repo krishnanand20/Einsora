@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -42,10 +43,23 @@ type Config struct {
 	// MachineOwner is the tenant (slug) that owns this machine when the agent backend runs an agent
 	// in-process (Solo): EINSORA_MACHINE_OWNER, home by default, the tenant `einsora setup` makes.
 	MachineOwner string
-	// AccessAddr is where the access proxy listens (EINSORA_ACCESS_ADDR, ADR-0017): workloads open at
-	// w-<id>.localhost on its port, so it's a loopback address: a browser resolves *.localhost to its own
-	// machine, so another machine could never open them, and would only see plain HTTP.
+	// AccessAddr is where the access proxy listens (EINSORA_ACCESS_ADDR, ADR-0017). Without AccessURL,
+	// workloads open at w-<id>.localhost on its port, so it's a loopback address: a browser resolves
+	// *.localhost to its own machine, so another machine could never open them.
 	AccessAddr string
+	// AccessURL is where browsers and apps on other computers reach the access proxy
+	// (EINSORA_ACCESS_URL, ADR-0036): with https://ws.example.net, workloads open at
+	// w-<id>.ws.example.net. Empty: w-<id>.localhost, on this machine only. See AccessBase.
+	AccessURL string
+	// AccessTLSCertFile and AccessTLSKeyFile are the access proxy's own certificate, for
+	// *.<AccessURL's host>, and its key (EINSORA_ACCESS_TLS_CERT_FILE, EINSORA_ACCESS_TLS_KEY_FILE):
+	// with them it serves HTTPS itself. Read again when they change.
+	AccessTLSCertFile string
+	AccessTLSKeyFile  string
+	// TLSCertFile and TLSKeyFile are the API and dashboard's certificate and key
+	// (EINSORA_TLS_CERT_FILE, EINSORA_TLS_KEY_FILE): with them EINSORA_HTTP_ADDR serves HTTPS itself.
+	TLSCertFile string
+	TLSKeyFile  string
 	// AgentDrivers are the in-process agent's drivers (EINSORA_AGENT_DRIVERS, comma-separated); empty
 	// means every real driver this machine can run: macos-native or docker. sim runs nothing, in dev only.
 	AgentDrivers []string
@@ -113,6 +127,11 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		AgentRunDir:           get("AGENT_RUN_DIR", ""),
 		DockerSocket:          get("DOCKER_SOCKET", ""),
 		AccessAddr:            get("ACCESS_ADDR", "127.0.0.1:8090"),
+		AccessURL:             get("ACCESS_URL", ""),
+		AccessTLSCertFile:     get("ACCESS_TLS_CERT_FILE", ""),
+		AccessTLSKeyFile:      get("ACCESS_TLS_KEY_FILE", ""),
+		TLSCertFile:           get("TLS_CERT_FILE", ""),
+		TLSKeyFile:            get("TLS_KEY_FILE", ""),
 		UntrustedRuntimeClass: get("UNTRUSTED_RUNTIME_CLASS", "kata-qemu-nvidia-gpu"),
 		StorageClass:          get("STORAGE_CLASS", "einsora-block"),
 		ImagesNamespace:       get("IMAGES_NAMESPACE", "einsora-images"),
@@ -232,11 +251,7 @@ func (c Config) validate() error {
 				errs = append(errs, errors.New("EINSORA_AGENT_DRIVERS=sim runs nothing, so it's only for EINSORA_ENV=dev"))
 			}
 		}
-		if host, port, err := net.SplitHostPort(c.AccessAddr); err != nil || port == "" || port == "0" {
-			errs = append(errs, fmt.Errorf("EINSORA_ACCESS_ADDR must be host:port, got %q", c.AccessAddr))
-		} else if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
-			errs = append(errs, fmt.Errorf("EINSORA_ACCESS_ADDR must be a loopback address such as 127.0.0.1:8090, got %q: workloads open at *.localhost, on the browser's own machine", c.AccessAddr))
-		}
+		errs = append(errs, c.validateAccess())
 	default:
 		errs = append(errs, fmt.Errorf("EINSORA_CLUSTER_BACKEND must be fake, kubernetes, or agent, got %q", c.ClusterBackend))
 	}
@@ -249,7 +264,139 @@ func (c Config) validate() error {
 	if !c.Region.Valid() {
 		errs = append(errs, fmt.Errorf("EINSORA_REGION must be a region ID such as local or eu-fra-1, got %q", c.Region))
 	}
+	errs = append(errs, checkTLSFiles("EINSORA_TLS", c.TLSCertFile, c.TLSKeyFile))
+	if c.ClusterBackend != "agent" && (c.AccessURL != "" || c.AccessTLSCertFile != "" || c.AccessTLSKeyFile != "") {
+		errs = append(errs, errors.New("EINSORA_ACCESS_URL and EINSORA_ACCESS_TLS_* are for the access proxy, which runs with EINSORA_CLUSTER_BACKEND=agent"))
+	}
 	return errors.Join(errs...)
+}
+
+// validateAccess checks where the access proxy listens and how other computers reach it (ADR-0036).
+// It listens beyond this machine only with a host name of its own for workloads, and over HTTPS (its
+// own certificate, or a proxy in EINSORA_TRUSTED_PROXIES) unless the operator opts in to plain HTTP.
+func (c Config) validateAccess() error {
+	var errs []error
+	base, urlErr := parseAccessURL(c.AccessURL)
+	if urlErr != nil {
+		errs = append(errs, urlErr)
+	}
+	errs = append(errs, checkTLSFiles("EINSORA_ACCESS_TLS", c.AccessTLSCertFile, c.AccessTLSKeyFile))
+	ownTLS := c.AccessTLSCertFile != "" || c.AccessTLSKeyFile != ""
+	if host, port, err := net.SplitHostPort(c.AccessAddr); err != nil || port == "" || port == "0" {
+		errs = append(errs, fmt.Errorf("EINSORA_ACCESS_ADDR must be host:port, got %q", c.AccessAddr))
+	} else if ip := net.ParseIP(host); c.AccessURL == "" && host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		errs = append(errs, fmt.Errorf("EINSORA_ACCESS_ADDR must be a loopback address such as 127.0.0.1:8090, got %q: "+
+			"workloads open at *.localhost, on the browser's own machine. To open them from other computers, "+
+			"set EINSORA_ACCESS_URL too (ADR-0036)", c.AccessAddr))
+	}
+	switch {
+	case urlErr != nil:
+	case base == nil && ownTLS:
+		errs = append(errs, errors.New("EINSORA_ACCESS_TLS_CERT_FILE needs EINSORA_ACCESS_URL, whose host names it's for"))
+	case base == nil:
+	case base.Scheme == "https" && !ownTLS && len(c.TrustedProxies) == 0:
+		errs = append(errs, errors.New("EINSORA_ACCESS_URL is https://, so the access proxy needs a certificate "+
+			"(EINSORA_ACCESS_TLS_CERT_FILE and EINSORA_ACCESS_TLS_KEY_FILE), or a proxy in front of it that serves HTTPS, "+
+			"listed in EINSORA_TRUSTED_PROXIES"))
+	case base.Scheme == "http" && ownTLS:
+		errs = append(errs, errors.New("EINSORA_ACCESS_TLS_CERT_FILE is set, so EINSORA_ACCESS_URL must be https://"))
+	case base.Scheme == "http" && !c.InsecureHTTP:
+		errs = append(errs, errors.New("EINSORA_ACCESS_URL is plain http://, so notebook sessions and API tokens would "+
+			"cross the network unencrypted: use https://, or set EINSORA_INSECURE_HTTP=true on a network you trust"))
+	}
+	return errors.Join(errs...)
+}
+
+// AccessBase is the access proxy's address as browsers use it: EINSORA_ACCESS_URL, or
+// http://localhost on EINSORA_ACCESS_ADDR's port. A workload's host is w-<id>.<its host name>, on
+// its port. Call it only on a config that validated.
+func (c Config) AccessBase() url.URL {
+	if base, err := parseAccessURL(c.AccessURL); err == nil && base != nil {
+		return *base
+	}
+	_, port, _ := net.SplitHostPort(c.AccessAddr)
+	return url.URL{Scheme: "http", Host: net.JoinHostPort("localhost", port)}
+}
+
+// maxAccessHost leaves room for a workload's label, w-<36-character UUID>., in a 253-byte DNS name.
+const maxAccessHost = 253 - len("w-00000000-0000-0000-0000-000000000000.")
+
+// parseAccessURL checks EINSORA_ACCESS_URL (nil when it's empty): http or https, a DNS name of at
+// least two labels for workloads' hosts to go under, an optional port, and nothing else. An IP address
+// can't have names under it, and *.localhost is what an empty one means.
+func parseAccessURL(s string) (*url.URL, error) {
+	if s == "" {
+		return nil, nil
+	}
+	bad := func(why string) error {
+		return fmt.Errorf("EINSORA_ACCESS_URL must look like https://ws.example.net (workloads then open at "+
+			"w-<id>.ws.example.net): %s, got %q", why, s)
+	}
+	u, err := url.Parse(s)
+	switch {
+	case err != nil:
+		return nil, bad("it isn't a URL")
+	case u.Scheme != "https" && u.Scheme != "http":
+		return nil, bad("its scheme must be https or http")
+	case u.User != nil, u.Opaque != "", u.RawQuery != "", u.Fragment != "", u.ForceQuery, u.Path != "" && u.Path != "/":
+		return nil, bad("only a scheme, a host name, and a port")
+	}
+	host := strings.ToLower(u.Hostname())
+	if port := u.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || strings.HasPrefix(port, "0") {
+			return nil, bad("its port must be from 1 to 65535")
+		}
+	} else if strings.HasSuffix(u.Host, ":") {
+		return nil, bad("its port must be from 1 to 65535")
+	}
+	labels := strings.Split(host, ".")
+	switch {
+	case net.ParseIP(host) != nil || strings.HasPrefix(u.Host, "["):
+		return nil, bad("workloads need a host name to go under, not an IP address")
+	case host == "localhost" || strings.HasSuffix(host, ".localhost"):
+		return nil, bad("leave it empty for *.localhost")
+	case len(labels) < 2 || len(host) > maxAccessHost:
+		return nil, bad("its host name needs at least two labels, such as ws.example.net, and must leave room for w-<id>.")
+	}
+	for _, l := range labels {
+		if !dnsLabel(l) {
+			return nil, bad("its host name may have only letters, digits, and hyphens between its dots")
+		}
+	}
+	port := u.Port()
+	u.Host, u.Path = host, ""
+	if port != "" {
+		u.Host = net.JoinHostPort(host, port)
+	}
+	return u, nil
+}
+
+// dnsLabel reports whether l is a host name label: 1 to 63 letters, digits, and hyphens, starting and
+// ending with a letter or digit. Callers lower-case it first.
+func dnsLabel(l string) bool {
+	if len(l) == 0 || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+		return false
+	}
+	for _, r := range l {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// checkTLSFiles checks a certificate and key pair: both or neither, at absolute paths (a service's
+// working directory is usually /).
+func checkTLSFiles(prefix, cert, key string) error {
+	switch {
+	case cert == "" && key == "":
+		return nil
+	case cert == "" || key == "":
+		return fmt.Errorf("%s_CERT_FILE and %s_KEY_FILE go together: set both, or neither", prefix, prefix)
+	case !filepath.IsAbs(cert) || !filepath.IsAbs(key):
+		return fmt.Errorf("%s_CERT_FILE and %s_KEY_FILE must be absolute paths", prefix, prefix)
+	}
+	return nil
 }
 
 // Database is the store EINSORA_DATABASE_URL selects.

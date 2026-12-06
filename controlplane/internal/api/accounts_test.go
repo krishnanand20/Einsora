@@ -304,6 +304,45 @@ func TestConflictingSessionCookiesAreRefused(t *testing.T) {
 	}
 }
 
+// A page on another host of the dashboard's site, such as a workload at w-<id>.example.net beside a
+// dashboard at einsora.example.net, gets the Strict session cookie sent with its requests: the API
+// refuses it from any page that isn't the dashboard's own (ADR-0036). API tokens aren't cookies, so a
+// script on another site that has one may still use it.
+func TestSessionsOnlyFromTheDashboardsOwnPages(t *testing.T) {
+	h := localServer(t)
+	session := signIn(t, h, request{})
+	for site, want := range map[string]int{
+		"":            http.StatusOK, // a browser without Fetch Metadata, or not a browser
+		"same-origin": http.StatusOK, // the dashboard
+		"none":        http.StatusOK, // typed, or a bookmark
+		"same-site":   http.StatusForbidden,
+		"cross-site":  http.StatusForbidden,
+	} {
+		header := map[string]string{}
+		if site != "" {
+			header["Sec-Fetch-Site"] = site
+		}
+		rec := do(t, h, request{method: "GET", path: "/v1/auth/me", cookie: session, header: header})
+		if rec.Code != want {
+			t.Errorf("Sec-Fetch-Site %q: %d %s; want %d", site, rec.Code, rec.Body, want)
+		}
+		if want == http.StatusForbidden && !strings.Contains(rec.Body.String(), "another site") {
+			t.Errorf("Sec-Fetch-Site %q: %s; want it to say why", site, rec.Body)
+		}
+	}
+	rec := do(t, h, request{method: "POST", path: "/v1/tokens", body: `{"name":"script"` + ownerPassword + `}`, cookie: session, csrf: true})
+	var created struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Token == "" {
+		t.Fatalf("create token: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(t, h, request{method: "GET", path: "/v1/auth/me", bearer: created.Token, header: map[string]string{"Sec-Fetch-Site": "cross-site"}})
+	if rec.Code != http.StatusOK {
+		t.Errorf("an API token from another site: %d; want it to work", rec.Code)
+	}
+}
+
 // A stolen API token can't make more tokens or change the password; those need a browser session.
 func TestTokensCantMakeTokensOrChangeThePassword(t *testing.T) {
 	h := localServer(t)

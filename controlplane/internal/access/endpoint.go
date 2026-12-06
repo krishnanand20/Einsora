@@ -61,7 +61,7 @@ func (s *Server) endpoint(w http.ResponseWriter, r *http.Request, id uuid.UUID) 
 		endpointError(w, http.StatusUnauthorized, "unauthenticated", "invalid or expired endpoint key or API token", requestID)
 		return
 	}
-	if fromElsewhere(r) {
+	if s.fromElsewhere(r) {
 		endpointError(w, http.StatusForbidden, "forbidden", "this request came from another site", requestID)
 		return
 	}

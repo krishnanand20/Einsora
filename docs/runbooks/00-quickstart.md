@@ -158,8 +158,11 @@ einsora members set friend@example.com -role admin  # or -disable, which signs t
 
 The link opens your dashboard, so the person must be able to reach it: `einsora up` listens only on
 this machine (`EINSORA_HTTP_ADDR=127.0.0.1:8080`). For people on other computers, serve it on your
-network behind a reverse proxy with HTTPS (listed in `EINSORA_TRUSTED_PROXIES`), or over plain HTTP
-with `EINSORA_INSECURE_HTTP=true` on a network you trust; passwords cross the connection. The CLI
+network over HTTPS, with its own certificate (`EINSORA_TLS_CERT_FILE` and `EINSORA_TLS_KEY_FILE`) or
+behind a reverse proxy (listed in `EINSORA_TRUSTED_PROXIES`), or over plain HTTP with
+`EINSORA_INSECURE_HTTP=true` on a network you trust; passwords cross the connection. Their notebooks
+open from their computers once workloads have a domain too
+([lab-agents.md](lab-agents.md#open-workloads-from-other-computers)). The CLI
 builds the link from `EINSORA_API_URL`, so set that to the address they'll use.
 
 Who you invite into your own team becomes a **member**: they see only their own workloads, and an
@@ -222,9 +225,10 @@ go run ./cmd/einsora dev                            # then `make web-dev`, open 
 On the dashboard's **API tokens** page, create a token for the CLI and set `EINSORA_TOKEN` to it. Forgot the
 password? `go run ./cmd/einsora setup -reset-password -email you@example.com` sets a new one.
 
-Sign-in works over HTTPS or from this machine. To sign in from another machine, put an HTTPS reverse proxy in
-front (Caddy, nginx, cloudflared, or Tailscale Serve, sending `X-Forwarded-For` and `X-Forwarded-Proto`)
-and list its address in `EINSORA_TRUSTED_PROXIES`, even when it runs on this machine. Only on a network you
+Sign-in works over HTTPS or from this machine. To sign in from another machine, give Einsora a certificate
+(`EINSORA_TLS_CERT_FILE` and `EINSORA_TLS_KEY_FILE`, absolute paths, read again when renewed), or put an HTTPS
+reverse proxy in front (Caddy, nginx, cloudflared, or Tailscale Serve, sending `X-Forwarded-For` and
+`X-Forwarded-Proto`) and list its address in `EINSORA_TRUSTED_PROXIES`, even when it runs on this machine. Only on a network you
 trust, `EINSORA_INSECURE_HTTP=true` allows plain HTTP instead.
 
 To try the node agent on this machine ([ADR-0016](../adr/0016-agent-protocol-and-machine-placement.md)) without
@@ -258,7 +262,9 @@ go run ./cmd/einsora dev                            # then `make web-dev`, open 
 Launch a **Notebook** on the Apple Silicon class your Mac's memory holds. The first one builds its Python
 environment, a download of a few hundred MB (about 750 MB on disk, in `native/` next to the database), so it
 stays provisioning for a minute or more, depending on your connection; later ones start in seconds. Once it's running, **Open** on its page opens
-JupyterLab in a new tab at `w-<id>.localhost:8090`, its own site, through the access proxy. Its files are in
+JupyterLab in a new tab at `w-<id>.localhost:8090`, its own site, through the access proxy (from other
+computers too, once workloads have a domain of their own:
+[lab-agents.md](lab-agents.md#open-workloads-from-other-computers)). Its files are in
 `native/workloads/<id>/data`, and survive stopping and starting it, and restarting `einsora`. Deleting the
 workload deletes them. You can also explicitly choose a CPU class: the native driver uses the same
 pinned environment and supports normal CPU PyTorch operations. Native code can still use Metal, so
@@ -317,8 +323,10 @@ which loads the validated local snapshot offline. Snapshots stay private to each
 or deleting an endpoint removes its model data. A key's or token's expiry, revocation, and its account's
 disablement apply to every inference request. Response headers identify region, actual compute class,
 and whether a fallback was used. Call it on the control plane's machine: an endpoint on another of
-its machines answers through that machine's relay ([ADR-0035](../adr/0035-relay-to-other-machines.md)),
-and serving it to other computers is Phase 2.
+its machines answers through that machine's relay ([ADR-0035](../adr/0035-relay-to-other-machines.md)).
+To call it from other computers, give workloads a domain of their own, served over HTTPS
+([lab-agents.md](lab-agents.md#open-workloads-from-other-computers)); the base URL is then
+`https://w-<id>.<that domain>/v1`.
 
 ### Run a GGUF model with llama.cpp
 

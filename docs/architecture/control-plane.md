@@ -52,26 +52,43 @@ Source: `controlplane/internal/access`, [ADR-0017](../adr/0017-local-workload-ac
 running notebook is a web server on a Unix socket on its machine, with its own token: native workloads listen on no
 TCP or UDP port (below). The browser reaches it
 through the access proxy, which runs beside the agent backend in the controller's process, on
-`EINSORA_ACCESS_ADDR` (`127.0.0.1:8090`; loopback only):
+`EINSORA_ACCESS_ADDR` (`127.0.0.1:8090`; loopback only, unless `EINSORA_ACCESS_URL` gives workloads a domain
+for other computers: [ADR-0036](../adr/0036-opening-workloads-from-other-computers.md), below):
 
 1. The dashboard calls `POST /v1/workloads/{id}/access`. The API checks the workload is the caller's tenant's, a
    running notebook, and placed on a machine, and stores a one-time ticket (its SHA-256 only, valid for 60
    seconds), and notes in its timeline who asked to open it. It returns
-   `http://w-<id>.localhost:8090/_einsora/open?ticket=…`. The API never talks to the runtime (rule 1): it only
+   `http://w-<id>.localhost:8090/_einsora/open?ticket=…` (with `EINSORA_ACCESS_URL=https://ws.example.net`,
+   `https://w-<id>.ws.example.net/_einsora/open?ticket=…`). The API never talks to the runtime (rule 1): it only
    stores the ticket.
-2. The proxy takes the ticket once, at that workload's host only, and sets a cookie for that host
-   (`einsora_access`, HttpOnly, SameSite=Strict), backed by a session in memory. A session lasts 12 hours, or
+2. The proxy takes the ticket once, at that workload's host only, over a connection the API would accept a
+   session over, and sets a cookie for that host (`einsora_access`; over HTTPS `__Host-einsora_access`,
+   Secure; HttpOnly, SameSite=Strict), backed by a session in memory. A session lasts 12 hours, or
    until the workload stops: it's bound to the server it opened, and the next run has a new token. It's also bound to
    the machine the workload ran on, and ends at its next check once the store places it elsewhere (ADR-0035).
 3. Each request is forwarded to the workload on the machine the store placed it on, with the token its agent last
    reported for it ready (`Hub.Target`): to its socket on the control plane's machine, or through its machine's
-   relay on another ([ADR-0035](../adr/0035-relay-to-other-machines.md)), with `Authorization: token …` added, `Host` and `Origin` rewritten to `localhost`, and the
-   proxy's own cookie removed both ways. Connections to workloads aren't reused.
+   relay on another ([ADR-0035](../adr/0035-relay-to-other-machines.md)), with `Authorization: token …` added, `Host` and `Origin` rewritten to `localhost`, the
+   proxy's own cookie removed both ways, and whatever a proxy in front added (`X-Forwarded-*`, `Forwarded`,
+   `Via`) dropped. Connections to workloads aren't reused.
 
 Each workload is its own site (`w-<id>.localhost`), so a notebook's pages can't use the dashboard's session or
 another workload's. The proxy answers only `w-<uuid>.localhost` hosts, so a web page can't reach it under another
 name (DNS rebinding), and refuses requests a browser says came from another origin, since a page on another port
-of the same host is same-site. The notebook's token stays in the agent backend's memory, taken only from the
+of the same host is same-site.
+
+**From other computers** ([ADR-0036](../adr/0036-opening-workloads-from-other-computers.md)), with
+`EINSORA_ACCESS_URL`, the proxy answers `w-<uuid>.<its host>` only, and may listen beyond loopback. It serves
+HTTPS from its own wildcard certificate (`EINSORA_ACCESS_TLS_CERT_FILE` and `_KEY_FILE`, read again when they
+change; HTTP/1.1, for kernels' WebSockets) or sits behind a proxy in `EINSORA_TRUSTED_PROXIES` that passes
+`Host` on. Startup refuses plain HTTP without `EINSORA_INSECURE_HTTP=true`, and a certificate that doesn't
+cover the workloads; a renewal that doesn't is kept out, with a warning. Under a real domain, workloads are origins of one site, so the proxy treats same-site pages
+like any other site: only a top-level navigation by GET or HEAD gets through, and its cookie over HTTPS is the `__Host-` form,
+which no other host can set. The API refuses the dashboard's session cookie on any request a browser marks
+same-site or cross-site, so a workload under the dashboard's domain can't use it even to read.
+`EINSORA_TLS_CERT_FILE` and `_KEY_FILE` serve the API and dashboard over HTTPS the same way (with HTTP/2).
+
+The notebook's token stays in the agent backend's memory, taken only from the
 agent in its own process; it's never stored, logged, exported, or in a URL. Native workloads can't listen on a
 TCP or UDP port at all: cookies ignore ports, so a workload listening on one could be handed the browser's cookies
 for its host, the dashboard's session included. JupyterLab listens on a Unix socket in the workload's run
@@ -303,7 +320,7 @@ CLI commands take a workload's name or ID: a name is looked up among the caller'
 - **Machines** (agents): the in-process agent registers this machine and reports its inventory (built). The `/v1/machines` API, `einsora machines`, and the dashboard's Machines page (built). Network enrollment/renewal and revocation are built (ADR-0027); dashboard enrollment is built (0027); sharing levels (Phase 4) remain.
 - **Users, teams, invites**: local accounts, teams, roles, invites, limits per person, and the activity log (built, ADR-0029, ADR-0030, ADR-0031)
 - **Models:** `einsora-ml ingest` validates, then caches per machine or region (Phases 2–3)
-- **Access:** on the control plane's machine, the access proxy opens notebooks and serves endpoints to API tokens and endpoint keys (built, ADR-0017), on any of the region's machines through their agents' relays (built, ADR-0035). Serving it to other computers, and VM SSH (Phase 2).
+- **Access:** the access proxy opens notebooks and serves endpoints to API tokens and endpoint keys (built, ADR-0017), on any of the region's machines through their agents' relays (built, ADR-0035), on the control plane's machine or, with a domain for workloads, from other computers over HTTPS (built, ADR-0036). VM SSH (Phase 2).
 - **Usage API:** `GET /v1/usage` and `/v1/usage/teams`, hours per person, team, and class, never money (built, ADR-0030); fair share on top (Phase 4)
 - **Logs** ([ADR-0015](../adr/0015-logs-and-transparency.md)): workload output (native and Docker, [ADR-0024](../adr/0024-workload-output.md), with bounded local retention and explicit gaps in [ADR-0025](../adr/0025-bounded-driver-output.md)), and the per-team activity log (built, [ADR-0031](../adr/0031-activity-log.md))
 - **Operations:** `/metrics`, admission aging (Phase 3). Leader election is the region lease (built).

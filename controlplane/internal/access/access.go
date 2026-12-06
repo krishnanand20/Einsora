@@ -1,8 +1,9 @@
 // Package access is the access proxy (ADR-0017). It opens a workload's web server in the browser
-// at the workload's own host, w-<id>.localhost: a different site from the dashboard and from every
-// other workload, so none can use another's cookies. A one-time ticket from the API opens it; the
-// proxy then keeps a session in a cookie for that host only, and adds the server's own token on
-// the way in, so the token never reaches the browser.
+// at the workload's own host: w-<id>.localhost on this machine, a different site from the dashboard
+// and from every other workload, or w-<id>.<domain> for other computers (ADR-0036), a different
+// origin, which is why it treats requests from the same site as foreign too. A one-time ticket from
+// the API opens it; the proxy then keeps a session in a cookie for that host only, and adds the
+// server's own token on the way in, so the token never reaches the browser.
 package access
 
 import (
@@ -22,6 +23,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/krishnanand20/einsora/controlplane/internal/auth"
 	"github.com/krishnanand20/einsora/controlplane/internal/credential"
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 	"github.com/krishnanand20/einsora/controlplane/internal/store"
@@ -36,21 +38,30 @@ type Targets interface {
 }
 
 const (
-	cookieName  = "einsora_access"
-	sessionTTL  = 12 * time.Hour
-	openPath    = "/_einsora/open"
-	maxSessions = 10000
+	// cookieName is the session's cookie over plain HTTP, and secureCookieName over HTTPS: the
+	// __Host- form, which a browser accepts only with Secure, Path=/, and no Domain, so a page on
+	// another host of the same site (another workload) can't plant or replace it.
+	cookieName       = "einsora_access"
+	secureCookieName = "__Host-einsora_access"
+	sessionTTL       = 12 * time.Hour
+	openPath         = "/_einsora/open"
+	maxSessions      = 10000
 )
 
-// host is a workload's own host: w-<workload ID>.localhost, with any port.
-var host = regexp.MustCompile(`^w-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.localhost(:[0-9]{1,5})?$`)
+// hostsUnder is a workload's own host under domain: w-<workload ID>.<domain>, with any port.
+func hostsUnder(domain string) *regexp.Regexp {
+	return regexp.MustCompile(`^w-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.` +
+		regexp.QuoteMeta(strings.ToLower(domain)) + `(:[0-9]{1,5})?$`)
+}
 
 type Server struct {
-	store   store.Store
-	targets Targets
-	log     *slog.Logger
-	now     func() time.Time
-	tokens  TokenResolver
+	store     store.Store
+	targets   Targets
+	log       *slog.Logger
+	now       func() time.Time
+	tokens    TokenResolver
+	hosts     *regexp.Regexp // the hosts it answers (Serving)
+	transport auth.Transport // what each request's connection can be trusted with (Serving)
 
 	mu         sync.Mutex
 	sessions   map[string]*session // by the SHA-256 of the cookie's value
@@ -64,16 +75,38 @@ func New(st store.Store, targets Targets, log *slog.Logger, now func() time.Time
 	if now == nil {
 		now = time.Now
 	}
-	return &Server{store: st, targets: targets, log: log, now: now, sessions: map[string]*session{}, countRetry: time.Second}
+	return &Server{store: st, targets: targets, log: log, now: now, sessions: map[string]*session{}, countRetry: time.Second,
+		hosts: hostsUnder("localhost")}
+}
+
+// Serving says how browsers reach the proxy (ADR-0036): it answers workloads' hosts under domain
+// only (localhost until this is called), and t says what each request's connection can be trusted
+// with, as for the API: tickets, sessions, and keys cross only HTTPS (directly, or through a proxy in
+// EINSORA_TRUSTED_PROXIES), this machine, or plain HTTP the operator allowed.
+func (s *Server) Serving(domain string, t auth.Transport) *Server {
+	s.hosts, s.transport = hostsUnder(domain), t
+	return s
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	m := host.FindStringSubmatch(strings.ToLower(r.Host))
+	m := s.hosts.FindStringSubmatch(strings.ToLower(r.Host))
 	if m == nil {
 		http.NotFound(w, r) // only workload hosts: never a name an attacker's page could point here
 		return
 	}
 	id := uuid.MustParse(m[1])
+	if err := s.transport.CheckPrivate(r); err != nil {
+		// At debug: the browser is told why, and anyone can send these, many of them.
+		s.log.Debug("refused a request over a connection that isn't private", "workload", id, "peer", r.RemoteAddr, "err", err)
+		const why = "Workloads open over HTTPS, from this machine, or over plain HTTP only if the operator allows it, and " +
+			"never through a proxy that isn't in EINSORA_TRUSTED_PROXIES."
+		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") || strings.HasPrefix(r.URL.Path, "/v1/") {
+			endpointError(w, http.StatusForbidden, "forbidden", why, uuid.NewString())
+		} else {
+			page(w, http.StatusForbidden, why)
+		}
+		return
+	}
 	if r.URL.Path == openPath {
 		s.open(w, r, id)
 		return
@@ -87,7 +120,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusUnauthorized, "Open this workload from the Einsora dashboard.")
 		return
 	}
-	if fromElsewhere(r) {
+	if s.fromElsewhere(r) {
 		page(w, http.StatusForbidden, "This request came from another site.")
 		return
 	}
@@ -187,9 +220,10 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 		subject: t.Subject, expires: now.Add(sessionTTL), checked: now, conns: map[net.Conn]struct{}{}}
 	s.mu.Unlock()
 	s.log.Info("workload opened", "workload", id, "tenant", t.TenantID, "subject", t.Subject)
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec // HttpOnly and SameSite=Strict; plain HTTP on this machine only (*.localhost)
-		Name: cookieName, Value: value, Path: "/", MaxAge: int(sessionTTL / time.Second),
-		HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	secure := s.transport.Secure(r)
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // HttpOnly and SameSite=Strict; Secure over HTTPS, and plain HTTP only where CheckPrivate allowed it
+		Name: s.cookieName(r), Value: value, Path: "/", MaxAge: int(sessionTTL / time.Second),
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secure,
 	})
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -197,22 +231,51 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	_, _ = fmt.Fprint(w, `<!doctype html><meta http-equiv="refresh" content="0; url=/"><title>Opening…</title><p>Opening…`)
 }
 
-// fromElsewhere reports whether a browser says r comes from a page of another origin and isn't a
-// navigation. Cookies ignore ports, so a page on another port of this workload's host (any program
-// can listen on one) is same-site, and its requests carry the session: they must not reach the
-// workload, which would take them as its own page's (its Origin is rewritten on the way in).
-func fromElsewhere(r *http.Request) bool {
-	if o := r.Header.Get("Origin"); o != "" && !strings.EqualFold(o, "http://"+r.Host) {
+// cookieName is the session cookie's name for r's connection: the __Host- form over HTTPS. Only that
+// name counts there, so a cookie with the plain name, which another host of the site could set, is
+// ignored.
+func (s *Server) cookieName(r *http.Request) string {
+	if s.transport.Secure(r) {
+		return secureCookieName
+	}
+	return cookieName
+}
+
+// proxyCookie reports whether a cookie's name is one of the proxy's own, in any case: the workload
+// never sees them, and can't set them.
+func proxyCookie(name string) bool {
+	return strings.EqualFold(name, cookieName) || strings.EqualFold(name, secureCookieName)
+}
+
+// fromElsewhere reports whether a browser says r comes from a page of another origin, and isn't a
+// top-level navigation by GET or HEAD (a link the user followed). Same-site isn't enough: a page on
+// another port of this workload's host (any program can listen on one), or at another workload's
+// host under the same domain (ADR-0036), is same-site, and its requests carry the session. They must
+// not reach the workload, which would take them as its own page's (its Origin is rewritten on the
+// way in): not a script's request, not a form another page submits, and not a frame of its own
+// around the workload, under the user's session.
+func (s *Server) fromElsewhere(r *http.Request) bool {
+	scheme := "http://"
+	if s.transport.Secure(r) {
+		scheme = "https://"
+	}
+	if o := r.Header.Get("Origin"); o != "" && !strings.EqualFold(o, scheme+r.Host) {
 		return true
 	}
-	site := r.Header.Get("Sec-Fetch-Site")
-	return (site == "same-site" || site == "cross-site") && r.Header.Get("Sec-Fetch-Mode") != "navigate"
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-site", "cross-site":
+		link := r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document" &&
+			(r.Method == http.MethodGet || r.Method == http.MethodHead)
+		return !link
+	}
+	return false
 }
 
 // proxy forwards to the workload's server, on its Unix socket or through its machine's relay, as if
-// from localhost (the host its server expects), with its token, and without the proxy's cookie: the
-// workload never sees the session that reaches it. Connections aren't reused, so one workload's can
-// never carry another's requests.
+// from localhost (the host its server expects), with its token, and without the proxy's cookie or
+// any proxy's forwarding headers: the workload never sees the session that reaches it, or who and
+// where the browser is. Connections aren't reused, so one workload's can never carry another's
+// requests.
 func (s *Server) proxy(dial func(context.Context) (net.Conn, error), token string) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Transport: &http.Transport{
@@ -228,9 +291,10 @@ func (s *Server) proxy(dial func(context.Context) (net.Conn, error), token strin
 			if pr.In.Header.Get("Origin") != "" {
 				pr.Out.Header.Set("Origin", "http://localhost")
 			}
+			auth.DropForwarding(pr.Out.Header)
 			var kept []string
 			for _, c := range pr.In.Cookies() {
-				if c.Name != cookieName {
+				if !proxyCookie(c.Name) {
 					kept = append(kept, c.String())
 				}
 			}
@@ -245,7 +309,7 @@ func (s *Server) proxy(dial func(context.Context) (net.Conn, error), token strin
 			var kept []string
 			for _, v := range resp.Header.Values("Set-Cookie") {
 				c, err := http.ParseSetCookie(v)
-				if err != nil || c.Name == cookieName {
+				if err != nil || proxyCookie(c.Name) {
 					continue
 				}
 				c.Domain = ""

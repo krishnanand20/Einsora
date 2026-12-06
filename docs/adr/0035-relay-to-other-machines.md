@@ -1,7 +1,8 @@
 # 0035. A relay to workloads on other machines
 
 - **Status:** Proposed (roadmap Phase 2, "access to workloads through the control plane": the relay
-  built; serving the access proxy to other computers next)
+  built; serving the access proxy to other computers is built too, in
+  [ADR-0036](0036-opening-workloads-from-other-computers.md))
 - **Date:** 2026-12-06
 - **Deciders:** Krishnanand
 - **Builds on:** ADR-0016 (the agent protocol), ADR-0017 (the access proxy), ADR-0026 (the agent

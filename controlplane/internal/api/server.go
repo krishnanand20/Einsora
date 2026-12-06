@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -20,13 +21,13 @@ import (
 const maxBodyBytes = 1 << 20
 
 type Server struct {
-	svc        *service.Service
-	auth       auth.Authenticator
-	local      *auth.Local // set in local auth mode
-	log        *slog.Logger
-	ready      func(context.Context) error
-	accessPort int // the access proxy's port (ADR-0017); 0 when there's none
-	refusals   refusalBudget
+	svc       *service.Service
+	auth      auth.Authenticator
+	local     *auth.Local // set in local auth mode
+	log       *slog.Logger
+	ready     func(context.Context) error
+	accessURL *url.URL // the access proxy as browsers reach it (ADR-0017, ADR-0036); nil when there's none
+	refusals  refusalBudget
 }
 
 func New(svc *service.Service, a auth.Authenticator, log *slog.Logger, ready func(context.Context) error) *Server {
@@ -35,9 +36,10 @@ func New(svc *service.Service, a auth.Authenticator, log *slog.Logger, ready fun
 	return s
 }
 
-// WithAccessPort enables opening workloads through the access proxy listening on port.
-func (s *Server) WithAccessPort(port int) *Server {
-	s.accessPort = port
+// WithAccessURL enables opening workloads through the access proxy, which browsers reach at base:
+// a scheme, a host name, and a port. A workload opens at w-<id>.<base's host name>, on base's port.
+func (s *Server) WithAccessURL(base url.URL) *Server {
+	s.accessURL = &url.URL{Scheme: base.Scheme, Host: base.Host}
 	return s
 }
 
