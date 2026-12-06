@@ -92,6 +92,26 @@ type Leader interface {
 	Lead()
 }
 
+// Reachability is a Backend whose ready workloads can be cut off from the access proxy while they
+// keep running: the agent backend reaches another machine's workloads through that machine's relay
+// (ADR-0035), which can drop. The controller notes in a running workload's timeline when it's cut
+// off, with ReasonUnreachable, and when it can be reached again, with ReasonReachable, once each per
+// outage (rule 14).
+type Reachability interface {
+	// Reachable reports whether the access proxy can reach ref's ready workload. tracked is false
+	// when nothing can cut it off (it runs in this process's own machine) or the backend can't tell
+	// yet; a connection that has just dropped still counts as reachable for a little while, as it's
+	// usually back within seconds.
+	Reachable(ref Ref) (reachable, tracked bool)
+}
+
+// The timeline notes for a running workload that's cut off from the access proxy, and for when it
+// can be reached again (Reachability). They're a fixed vocabulary, matched exactly.
+const (
+	ReasonUnreachable = "can't be opened or called right now: its machine's relay connection is down; waiting for it to reconnect"
+	ReasonReachable   = "can be opened and called again: its machine's relay connection is back"
+)
+
 type Backend interface {
 	// Capacity reports where workloads can go. Allocation comes from the store, because every
 	// workload goes through Einsora; the controller subtracts it.

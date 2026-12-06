@@ -44,12 +44,13 @@ internal/agentidentity/ machine certificate identities, regional CA/CSR issuance
 internal/credential/    argon2id password hashing, and random tokens stored only as SHA-256 hashes
 internal/redact/        removes credentials from URIs and free text; imports nothing internal, so the agent can use it
 internal/client/        Go client for the /v1 API, used by the CLI commands (and tests); keeps exports byte-for-byte
-internal/cluster/       Backend interface (runtime-neutral: Capacity, Run, Park, Observe, Delete), labels, CheckJSONTypes
+internal/cluster/       Backend interface (runtime-neutral: Capacity, Run, Park, Observe, Delete; optionally Leader and Reachability), labels, CheckJSONTypes
   manifests/            pure builders that return Kubernetes objects as map[string]any
   fake/                 in-memory backend
   kube/                 client-go backend with server-side apply and a kind allowlist; builds manifests from specs
   agents/               the agent backend (the hub): agents sync with it; desired state comes from the store;
-                        Target: where the access proxy reaches a workload (its socket here, or its machine's relay)
+                        Target: where the access proxy reaches a workload (its socket here, or its machine's relay);
+                        Reachable: whether a remote workload's relay is up, for its timeline
 internal/controller/    reconcile loop: admit → observe → park → remove; placement.go decides where workloads run
 internal/agent/         the node agent: syncs with the control plane and runs workloads through drivers
   protocol/             the Sync messages, status codes, and the fixed reasons they map to

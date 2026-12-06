@@ -682,3 +682,90 @@ func TestRelaysReplacedWhileInUse(t *testing.T) {
 		t.Error("reachable once the last relay ended")
 	}
 }
+
+// A ready workload on another machine counts as cut off once that machine's relay has been gone for
+// 20 seconds (ADR-0035), however it went or if it never connected, and as reachable again as soon as
+// it's back. Nothing is said while machines reconnect after the hub starts or a new leader takes
+// over, about a machine that's offline, about workloads that aren't ready or that the machine
+// wasn't told to run, or about the agent in this process's workloads.
+func TestReachable(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	clock := testutil.NewClock(testutil.T0)
+	newHub := func() *agents.Hub {
+		return agents.New(f.st, testutil.Catalog(t), agents.Options{PollTimeout: 50 * time.Millisecond, AllowSim: true},
+			slog.New(slog.DiscardHandler), clock.Now)
+	}
+	hub := newHub()
+	w := f.place(t, f.owner, domain.KindNotebook, "cpu-2c-8g", domain.StateRunning)
+	parked := f.place(t, f.owner, domain.KindNotebook, "cpu-2c-8g", domain.StateStopped)
+	ready := protocol.Status{ID: w.ID, Attempt: 1, State: protocol.StateReady, Access: &protocol.Access{Token: "t0ken"}}
+	report := func(h *agents.Hub, sts ...protocol.Status) {
+		t.Helper()
+		if _, err := h.Sync(ctx, f.machine.ID, protocol.SyncRequest{Version: protocol.Version, Inventory: mac(), Statuses: sts}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(h *agents.Hub, what string, of domain.Workload, wantReachable, wantTracked bool) {
+		t.Helper()
+		ref := cluster.Ref{ID: of.ID, Kind: of.Kind, MachineID: of.MachineID, State: of.State, Attempt: of.Attempt}
+		if reachable, tracked := h.Reachable(ref); reachable != wantReachable || tracked != wantTracked {
+			t.Errorf("%s: reachable %v, tracked %v; want %v, %v", what, reachable, tracked, wantReachable, wantTracked)
+		}
+	}
+
+	report(hub, ready)
+	check(hub, "while machines reconnect after the hub starts", w, false, false)
+	clock.Advance(46 * time.Second)
+	report(hub, ready)
+	check(hub, "its relay never connected", w, false, true)
+	r := newFakeRelay()
+	hub.Relay(f.machine.ID, r)
+	check(hub, "connected", w, true, true)
+	_ = r.Close()
+	check(hub, "just dropped", w, true, true)
+	for deadline := time.Now().Add(5 * time.Second); !agents.RelayEnded(hub, f.machine.ID); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the hub never noted the relay ended")
+		}
+	}
+	clock.Advance(19 * time.Second)
+	report(hub, ready)
+	check(hub, "gone 19 seconds", w, true, true)
+	clock.Advance(2 * time.Second)
+	report(hub, ready)
+	check(hub, "gone 21 seconds", w, false, true)
+	hub.Relay(f.machine.ID, newFakeRelay())
+	check(hub, "back", w, true, true)
+	hub.Lead()
+	check(hub, "while machines reconnect to a new leader", w, false, false)
+	clock.Advance(46 * time.Second)
+	report(hub, ready)
+	check(hub, "the new leader's", w, true, true)
+
+	for what, st := range map[string]protocol.Status{
+		"not ready": {ID: w.ID, Attempt: 1, State: protocol.StateProgressing, Access: &protocol.Access{Token: "t0ken"}},
+		"no token":  {ID: w.ID, Attempt: 1, State: protocol.StateReady},
+	} {
+		report(hub, st)
+		check(hub, what, w, false, false)
+	}
+	report(hub, ready, protocol.Status{ID: parked.ID, Attempt: 1, State: protocol.StateReady, Access: &protocol.Access{Token: "t0ken"}})
+	check(hub, "a workload its machine was told to park", parked, false, false)
+	clock.Advance(46 * time.Second)
+	check(hub, "its machine offline", w, false, false)
+	if _, err := hub.Conn(f.machine.ID).Sync(ctx, protocol.SyncRequest{Version: protocol.Version, Inventory: mac(),
+		Statuses: []protocol.Status{{ID: w.ID, Attempt: 1, State: protocol.StateReady, Access: &protocol.Access{Socket: "/tmp/w.sock", Token: "t0ken"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	check(hub, "the agent in this process", w, false, false)
+
+	// An agent that first syncs once the hub has settled has as long to connect its relay.
+	late := newHub()
+	clock.Advance(46 * time.Second)
+	report(late, ready)
+	check(late, "an agent that just started", w, true, true)
+	clock.Advance(21 * time.Second)
+	report(late, ready)
+	check(late, "an agent whose relay never connected", w, false, true)
+}

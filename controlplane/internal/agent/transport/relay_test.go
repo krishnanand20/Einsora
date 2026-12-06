@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/protocol"
+	"github.com/krishnanand20/einsora/controlplane/internal/testutil"
 )
 
 // relayFixture is a control plane's agent listener with the relay on, and a machine's agent keeping
@@ -82,11 +83,13 @@ func newRelayFixture(t *testing.T) relayFixture {
 	}
 	f.handler = h.(*handler)
 	f.handler.relayEach = 50 * time.Millisecond
+	f.handler.relayMin = 50 * time.Millisecond // so the agent reconnects promptly
 	srv := a.serve(t, h)
 	f.conn, err = NewConn(srv.URL, a.client(t, f.machine))
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.conn.relayMin = f.handler.relayMin
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -245,6 +248,7 @@ func TestRelaySetupHasItsOwnRoomPerMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.(*handler).relayMin = 0 // two set-ups at once, both let through: this is about room, not how often
 	conn, err := NewConn(a.serve(t, h).URL, a.client(t, machine))
 	if err != nil {
 		t.Fatal(err)
@@ -285,6 +289,105 @@ func TestRelaySetupHasItsOwnRoomPerMachine(t *testing.T) {
 	for range 2 {
 		if err := <-results; err != nil {
 			t.Errorf("a relay set-up, once let through: %v", err)
+		}
+	}
+}
+
+// A machine sets up its relay at most once per relayMinInterval (ADR-0035): a sooner one is told when
+// to come back, before its certificate is checked against the store, and other machines aren't held
+// up. Only a set-up that passed authorization counts, so a revoked certificate for the machine can't
+// hold off its relay.
+func TestRelaySetUpAtMostOncePerInterval(t *testing.T) {
+	a := newAuthority(t)
+	machine, other := uuid.New(), uuid.New()
+	clock := testutil.NewClock(time.Now())
+	var checks atomic.Int64
+	var revoked atomic.Bool
+	h, err := NewHandler(&stubBackend{}, Options{
+		Authorize: func(_ context.Context, id uuid.UUID, _ *x509.Certificate) error {
+			checks.Add(1)
+			if id == machine && revoked.Load() {
+				return errors.New("revoked")
+			}
+			return nil
+		},
+		Relay: func(_ uuid.UUID, r protocol.Relay) { _ = r.Close() },
+		Now:   clock.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := a.serve(t, h).URL
+	conns := map[uuid.UUID]*Conn{}
+	for _, id := range []uuid.UUID{machine, other} {
+		c, err := NewConn(base, a.client(t, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(c.Close)
+		conns[id] = c
+	}
+	ctx := context.Background()
+	relay := func(id uuid.UUID) error {
+		t.Helper()
+		c, err := conns[id].dialRelay(ctx)
+		if err == nil {
+			_ = c.Close()
+		}
+		return err
+	}
+	tooSoon := func(err error, want time.Duration) bool {
+		var e *Error
+		return errors.As(err, &e) && e.Status == http.StatusTooManyRequests && e.RetryAfter == want
+	}
+
+	if err := relay(machine); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Second)
+	before := checks.Load()
+	if err := relay(machine); !tooSoon(err, 4*time.Second) {
+		t.Errorf("a second set-up a second later: %v; want 429, back in 4s", err)
+	}
+	if checks.Load() != before {
+		t.Error("a set-up refused as too soon was checked against the store first")
+	}
+	if err := relay(other); err != nil {
+		t.Errorf("another machine was held up: %v", err)
+	}
+	clock.Advance(4 * time.Second)
+	if err := relay(machine); err != nil {
+		t.Errorf("once the interval passed: %v", err)
+	}
+
+	clock.Advance(relayMinInterval)
+	revoked.Store(true)
+	var e *Error
+	if err := relay(machine); !errors.As(err, &e) || e.Status != http.StatusForbidden {
+		t.Fatalf("a revoked certificate: %v; want 403", err)
+	}
+	revoked.Store(false)
+	if err := relay(machine); err != nil {
+		t.Errorf("after a refused certificate's attempt: %v; it shouldn't have counted", err)
+	}
+}
+
+// An agent waits its backoff before connecting its relay again, but never sooner than the control
+// plane allows after its last connection, nor sooner than it was told to (up to a minute).
+func TestRelayDelay(t *testing.T) {
+	forever := time.Duration(1<<63 - 1)
+	for name, tc := range map[string]struct {
+		jittered, since, asked, want time.Duration
+	}{
+		"after a relay that lasted":        {700 * time.Millisecond, 2 * time.Minute, 0, 700 * time.Millisecond},
+		"never connected":                  {700 * time.Millisecond, forever, 0, 700 * time.Millisecond},
+		"dropped a second after it opened": {700 * time.Millisecond, time.Second, 0, 4 * time.Second},
+		"told to wait":                     {700 * time.Millisecond, forever, 3 * time.Second, 3 * time.Second},
+		"told to wait too long":            {700 * time.Millisecond, forever, time.Hour, relayLongest},
+		"backed off further":               {40 * time.Second, time.Second, 3 * time.Second, 40 * time.Second},
+	} {
+		if got := relayDelay(tc.jittered, tc.since, relayMinInterval, tc.asked); got != tc.want {
+			t.Errorf("%s: %s; want %s", name, got, tc.want)
 		}
 	}
 }

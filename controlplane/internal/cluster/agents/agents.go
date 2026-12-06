@@ -57,8 +57,11 @@ const (
 	DefaultOutputMaxBytes = 64 << 20
 	// heartbeatEvery limits how often a machine's last-seen time is written, so syncs stay reads.
 	heartbeatEvery = time.Minute
-	maxStatuses    = 1000
-	maxDrivers     = 16
+	// relayGrace is how long a machine's relay may be gone before its workloads count as cut off
+	// (Reachable): an agent whose relay drops connects it again within a few seconds.
+	relayGrace  = 20 * time.Second
+	maxStatuses = 1000
+	maxDrivers  = 16
 )
 
 // Offline is the reason a workload waits while its machine is offline.
@@ -75,7 +78,16 @@ type Hub struct {
 	mu       sync.Mutex
 	sessions map[uuid.UUID]*session
 	relays   map[uuid.UUID]protocol.Relay // each remote machine's relay connection (ADR-0035)
+	// relayGone is when a machine's relay ended, while it has none: how long its workloads have
+	// been cut off (Reachable).
+	relayGone map[uuid.UUID]time.Time
 }
+
+var (
+	_ cluster.Backend      = (*Hub)(nil)
+	_ cluster.Leader       = (*Hub)(nil)
+	_ cluster.Reachability = (*Hub)(nil)
+)
 
 // session is what the hub knows about one machine's agent since the hub started: runtime state,
 // rebuilt from the agent's next sync after a restart.
@@ -83,6 +95,7 @@ type session struct {
 	inventory     protocol.Inventory // validated
 	hasInventory  bool
 	statuses      map[uuid.UUID]protocol.Status
+	since         time.Time // when the agent first synced since the hub started
 	lastSync      time.Time
 	heartbeatAt   time.Time
 	polling       int    // syncs waiting right now
@@ -147,7 +160,7 @@ func New(st store.Store, cat *catalog.Catalog, opts Options, log *slog.Logger, n
 		opts.OutputMaxBytes = DefaultOutputMaxBytes
 	}
 	return &Hub{store: st, catalog: cat, opts: opts, log: log, now: now, started: now(), sessions: map[uuid.UUID]*session{},
-		relays: map[uuid.UUID]protocol.Relay{}}
+		relays: map[uuid.UUID]protocol.Relay{}, relayGone: map[uuid.UUID]time.Time{}}
 }
 
 // Session times keep Go's monotonic clock reading (no .UTC(), which strips it), so a change of the
@@ -262,7 +275,8 @@ func (h *Hub) session(id uuid.UUID) *session {
 	if !ok {
 		// Not 0, which a starting agent sends, nor a small number an agent from before a restart
 		// might hold: its first sync is always answered at once.
-		s = &session{statuses: map[uuid.UUID]protocol.Status{}, generation: uint64(h.now().UnixNano()), wake: make(chan struct{})}
+		now := h.now()
+		s = &session{statuses: map[uuid.UUID]protocol.Status{}, generation: uint64(now.UnixNano()), wake: make(chan struct{}), since: now}
 		h.sessions[id] = s
 	}
 	return s
@@ -692,16 +706,54 @@ func (h *Hub) Target(machine, id uuid.UUID) (token string, dial func(context.Con
 		socket := st.Access.Socket
 		return st.Access.Token, func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "unix", socket) }, true
 	}
-	r, has := h.relays[machine]
+	r, has := h.liveRelay(machine)
 	if !has {
 		return "", nil, false
 	}
+	return st.Access.Token, func(ctx context.Context) (net.Conn, error) { return r.Dial(ctx, id) }, true
+}
+
+// liveRelay is machine's relay, if it has one that hasn't ended. Call with h.mu held.
+func (h *Hub) liveRelay(machine uuid.UUID) (protocol.Relay, bool) {
+	r, has := h.relays[machine]
+	if !has {
+		return nil, false
+	}
 	select {
 	case <-r.Done():
-		return "", nil, false
+		return nil, false
 	default:
+		return r, true
 	}
-	return st.Access.Token, func(ctx context.Context) (net.Conn, error) { return r.Dial(ctx, id) }, true
+}
+
+// Reachable reports whether the access proxy can reach ref's workload, ready on another machine,
+// through that machine's relay (cluster.Reachability). A relay gone for less than relayGrace still
+// counts, as does one that hasn't connected since the agent or the hub started, for as long. Only a
+// workload the machine was told to run and reports ready, with a token, is tracked, and only while
+// the machine is online: an offline machine's workloads are already waiting for it (Observe).
+// Workloads of the agent in this process are never cut off, and nothing is said while machines
+// reconnect after the hub starts.
+func (h *Hub) Reachable(ref cluster.Ref) (reachable, tracked bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, has := h.sessions[ref.MachineID]
+	if !has || s.local || h.startingLocked() || !h.online(s) || s.sent[ref.ID].mode != protocol.ModeRun {
+		return false, false
+	}
+	if st, has := s.statuses[ref.ID]; !has || st.State != protocol.StateReady || st.Access == nil {
+		return false, false
+	}
+	if _, has := h.relays[ref.MachineID]; has { // connected, or ended so lately that Relay hasn't noted it yet
+		return true, true
+	}
+	gone := h.started
+	for _, t := range []time.Time{s.since, h.relayGone[ref.MachineID]} {
+		if t.After(gone) {
+			gone = t
+		}
+	}
+	return h.now().Sub(gone) < relayGrace, true
 }
 
 // Relay makes r machine's relay connection, replacing an earlier one, until it ends (ADR-0035). The
@@ -710,6 +762,7 @@ func (h *Hub) Relay(machine uuid.UUID, r protocol.Relay) {
 	h.mu.Lock()
 	old := h.relays[machine]
 	h.relays[machine] = r
+	delete(h.relayGone, machine)
 	h.mu.Unlock()
 	if old != nil {
 		_ = old.Close()
@@ -719,6 +772,7 @@ func (h *Hub) Relay(machine uuid.UUID, r protocol.Relay) {
 		h.mu.Lock()
 		if h.relays[machine] == r {
 			delete(h.relays, machine)
+			h.relayGone[machine] = h.now()
 		}
 		h.mu.Unlock()
 	}()

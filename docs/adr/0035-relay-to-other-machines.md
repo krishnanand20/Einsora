@@ -1,8 +1,8 @@
 # 0035. A relay to workloads on other machines
 
 - **Status:** Proposed (roadmap Phase 2, "access to workloads through the control plane": the relay
-  built; serving the access proxy to other computers is built too, in
-  [ADR-0036](0036-opening-workloads-from-other-computers.md))
+  built, with its timeline notes and the limit on reconnects; serving the access proxy to other
+  computers is built too, in [ADR-0036](0036-opening-workloads-from-other-computers.md))
 - **Date:** 2026-12-06
 - **Deciders:** Krishnanand
 - **Builds on:** ADR-0016 (the agent protocol), ADR-0017 (the access proxy), ADR-0026 (the agent
@@ -58,6 +58,23 @@ connections to that machine's workloads through it.**
   registration, and revocation again; if any fails, the relay closes, and every stream through it.
   A machine has one relay: a new one replaces the old. An agent whose relay drops connects again
   after a second, doubling up to a minute, with jitter.
+- **At most one set-up every 5 seconds per machine.** A sooner one is refused (`429`, with
+  `Retry-After`) before the listener asks the store anything, so an agent that keeps dropping its
+  relay can't keep the listener busy, or keep replacing its own relay. Only a set-up that passed
+  authorization counts, so a revoked certificate for the machine can't hold its relay off. The agent
+  never connects sooner than that after its last connection, and waits as long as it's told (up to
+  a minute).
+- **The owner hears when a workload is cut off** (rule 14). Once a machine's relay has been gone for
+  20 seconds while the machine is online, each of its running workloads that can be opened or called
+  gets a note in its timeline, `can't be opened or called right now: its machine's relay connection
+  is down; waiting for it to reconnect`, and another when the relay is back, `can be opened and
+  called again: its machine's relay connection is back`: once each per outage, whatever else the
+  timeline says in between. A drop shorter than that, the usual reconnect, isn't noted. The hub
+  reports whether a workload can be reached (`cluster.Reachability`); the controller writes the
+  notes, as it writes every other, and reads what it last noted from each timeline when it starts
+  leading, so a new leader neither repeats a note nor misses that an outage ended. Nothing is said
+  while machines reconnect after the control plane starts, or for a machine that's offline: its
+  workloads already say so.
 - **The proxy still listens only on the control plane's loopback address** (ADR-0017). A workload on
   any machine opens from a browser on the control plane's machine. Serving the proxy to browsers on
   other computers, with real host names and TLS, is the next step.
@@ -79,9 +96,9 @@ connections to that machine's workloads through it.**
 - A remote workload stops answering at once when its relay drops, and within 10 seconds of its
   machine being revoked (20 if the database is slow to answer the check). An open notebook page
   reconnects when the relay is back.
-- Still to build: a note in the workload's timeline when its machine's relay drops and when it's back
-  (today the owner sees only that it isn't ready on its machine), and a minimum interval between a
-  machine's relay reconnects.
+- An owner whose notebook won't open can see why in its timeline, and when it came back. A relay that
+  keeps dropping gets a pair of notes per outage that lasts 20 seconds or more, and is set up at most
+  once every 5 seconds; a workload's timeline isn't filled with every short drop.
 - A Kubernetes region (the Datacenter profile) has no agents. Its workloads will enter through its own
   Gateway (ADR-0007), and opening them is still refused.
 - The same streams can carry VM SSH later: a stream is a plain byte stream, not HTTP to the workload.

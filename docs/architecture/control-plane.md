@@ -351,7 +351,14 @@ workload's own Unix socket (`Agent.Socket`). The hub (`Hub.Relay`) keeps one rel
 and that its agent reports ready, with the token from the agent's sync, kept in memory only. Relay set-up
 has its own room in the per-machine limits. Every 10 seconds the listener authorizes the machine again
 and closes the relay, with its streams, if that fails; the agent reconnects with backoff (up to a
-minute). Pings find a dead relay within 45 seconds; at most 256 streams are open per machine.
+minute). A machine sets up its relay at most once every 5 seconds: the listener refuses a sooner one
+(`429 relay_too_soon`, with `Retry-After`) before it asks the store anything, counting only set-ups that
+passed authorization, and the agent never connects sooner, and waits as long as it's told. Pings find
+a dead relay within 45 seconds; at most 256 streams are open per machine. Once a machine's relay has
+been gone for 20 seconds while it's online, its running workloads' timelines say they can't be opened
+or called, and say so again when it's back, once each per outage: the hub reports it
+(`Hub.Reachable`, the optional `cluster.Reachability`), and the controller notes it, reading what it
+last noted from the timeline when it starts leading.
 
 This component has real TLS/hub integration tests. Enrollment, persisted CA/certificate policy,
 revocation commands, listener configuration, and `einsora agent` are implemented in

@@ -566,3 +566,108 @@ func TestBackendsHearWhenTheirControllerLeads(t *testing.T) {
 		t.Fatal("the backend never heard its controller lead")
 	}
 }
+
+// reacher is a backend whose ready workloads can be cut off from the access proxy, as the agent
+// backend's are when a machine's relay drops.
+type reacher struct {
+	*fake.Backend
+	reachable, tracked atomic.Bool
+}
+
+func (r *reacher) Reachable(cluster.Ref) (bool, bool) { return r.reachable.Load(), r.tracked.Load() }
+
+// A running workload's timeline says when it's cut off from the access proxy and when it can be
+// reached again, once each per outage (rule 14): whatever else the timeline says in between, and
+// across a new controller taking over, which reads what was noted from the timeline. A new outage
+// after the workload starts again is noted again.
+func TestCutOffWorkloadsAreNotedOncePerOutage(t *testing.T) {
+	h := newHarness(t, map[string]int{"l40s-48gb": 1})
+	b := &reacher{Backend: h.backend}
+	b.reachable.Store(true)
+	b.tracked.Store(true)
+	ctrl := func() *controller.Controller {
+		return controller.New(h.st, b, testutil.Catalog(t), controller.Options{ProvisionTimeout: 10 * time.Minute},
+			slog.New(slog.DiscardHandler), h.clock.Now)
+	}
+	h.ctrl = ctrl()
+	w := h.create(testutil.Acme, "nb", 1)
+	h.reconcile()
+	h.reconcile()
+	h.expect(testutil.Acme, w.ID, domain.StateRunning)
+	count := func(reason string) int {
+		t.Helper()
+		n := 0
+		for _, r := range h.reasons(testutil.Acme, w.ID) {
+			if r == reason {
+				n++
+			}
+		}
+		return n
+	}
+	expect := func(what string, down, back int) {
+		t.Helper()
+		if d, u := count(cluster.ReasonUnreachable), count(cluster.ReasonReachable); d != down || u != back {
+			t.Errorf("%s: %d cut-off and %d reachable-again notes; want %d and %d\n%q", what, d, u, down, back, h.reasons(testutil.Acme, w.ID))
+		}
+	}
+	h.reconcile()
+	expect("reachable all along", 0, 0)
+
+	b.reachable.Store(false)
+	h.reconcile()
+	h.reconcile()
+	expect("cut off", 1, 0)
+	if err := h.st.InTx(context.Background(), func(q store.Queries) error { // another note in between, as opening it adds
+		current, err := q.GetWorkloadHistory(context.Background(), w.TenantID, w.ID)
+		if err != nil {
+			return err
+		}
+		return service.Note(context.Background(), q, current, "opening in the browser requested by alice@acme.test (browser session)", h.clock.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.reconcile()
+	expect("cut off, then opened", 1, 0)
+	h.ctrl = ctrl() // a new leader
+	h.reconcile()
+	expect("cut off, under a new leader", 1, 0)
+
+	b.reachable.Store(true)
+	h.reconcile()
+	h.reconcile()
+	expect("back", 1, 1)
+	h.ctrl = ctrl()
+	h.reconcile()
+	expect("back, under a new leader", 1, 1)
+
+	b.reachable.Store(false)
+	h.reconcile()
+	expect("cut off again", 2, 1)
+	h.ctrl = ctrl() // a new leader, as it comes back
+	b.reachable.Store(true)
+	h.reconcile()
+	expect("back again, under a new leader", 2, 2)
+
+	b.tracked.Store(false) // say, its machine is reconnecting
+	b.reachable.Store(false)
+	h.reconcile()
+	expect("nothing to say", 2, 2)
+
+	// Stopped and started again: a new outage is noted, even under a leader that never saw the last.
+	b.tracked.Store(true)
+	h.reconcile()
+	expect("cut off a third time", 3, 2)
+	if _, err := h.svc.StopWorkload(context.Background(), testutil.Acme, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.reconcile()
+	h.expect(testutil.Acme, w.ID, domain.StateStopped)
+	if _, err := h.svc.StartWorkload(context.Background(), testutil.Acme, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.ctrl = ctrl()
+	h.reconcile()
+	h.reconcile()
+	h.expect(testutil.Acme, w.ID, domain.StateRunning)
+	expect("cut off after starting again", 4, 2)
+}

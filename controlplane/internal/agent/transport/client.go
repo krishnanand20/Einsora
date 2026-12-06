@@ -31,6 +31,9 @@ type Conn struct {
 	client  atomic.Pointer[http.Client]
 	cert    atomic.Pointer[tls.Certificate] // the client certificate now, for the relay (relay.go)
 	now     func() time.Time
+	// relayMin is the least time between the relay's connections: relayMinInterval, which the
+	// control plane holds a machine to.
+	relayMin time.Duration
 }
 
 var _ protocol.Conn = (*Conn)(nil)
@@ -67,7 +70,7 @@ func NewConn(endpoint string, config *tls.Config) (*Conn, error) {
 	if now == nil {
 		now = time.Now
 	}
-	c := &Conn{base: u.String(), tls: cfg, machine: machine, now: now}
+	c := &Conn{base: u.String(), tls: cfg, machine: machine, now: now, relayMin: relayMinInterval}
 	c.client.Store(c.newClient(first))
 	c.cert.Store(&first)
 	return c, nil
@@ -113,6 +116,9 @@ func (c *Conn) Renew(ctx context.Context, req agentidentity.RenewalRequest) (age
 type Error struct {
 	Status    int
 	RequestID string
+	// RetryAfter is how long the control plane asked the agent to wait, from Retry-After: set only
+	// for a relay set-up refused as too soon or too busy.
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string {

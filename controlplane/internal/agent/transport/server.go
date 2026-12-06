@@ -50,12 +50,14 @@ type handler struct {
 	renew     Renew
 	relayTo   func(uuid.UUID, protocol.Relay)
 	relayEach time.Duration // how often a relay is checked again: relayCheckEvery
+	relayMin  time.Duration // the least time between a machine's relay set-ups: relayMinInterval
 	log       *slog.Logger
 	now       func() time.Time
 	mu        sync.Mutex
-	active    map[uuid.UUID][3]int // per machine: syncs, other requests, and relay connections being set up
-	total     int                  // requests other than syncs in progress, from every machine (maxWorking)
-	waiting   int                  // syncs in progress, from every machine (maxWaiting)
+	active    map[uuid.UUID][3]int    // per machine: syncs, other requests, and relay connections being set up
+	total     int                     // requests other than syncs in progress, from every machine (maxWorking)
+	waiting   int                     // syncs in progress, from every machine (maxWaiting)
+	relayAt   map[uuid.UUID]time.Time // when each machine last set up its relay, within relayMin
 }
 
 type Options struct {
@@ -80,8 +82,8 @@ func NewHandler(backend Backend, opts Options) (http.Handler, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &handler{backend: backend, authorize: opts.Authorize, renew: opts.Renew, relayTo: opts.Relay, relayEach: relayCheckEvery, log: opts.Log, now: opts.Now,
-		active: map[uuid.UUID][3]int{}}, nil
+	return &handler{backend: backend, authorize: opts.Authorize, renew: opts.Renew, relayTo: opts.Relay, relayEach: relayCheckEvery,
+		relayMin: relayMinInterval, log: opts.Log, now: opts.Now, active: map[uuid.UUID][3]int{}, relayAt: map[uuid.UUID]time.Time{}}, nil
 }
 
 // NewServer supplies bounded headers, body-read time, long-poll writes, and idle connections.
@@ -133,6 +135,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		class = 0
 	case relayPath:
 		class = 2
+		if wait := h.relaySoon(id, false); wait > 0 { // before the store is asked anything
+			tooSoon(w, wait, requestID)
+			return
+		}
 	}
 	if !h.acquire(id, class) {
 		w.Header().Set("Retry-After", "1")

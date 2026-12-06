@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -47,6 +48,10 @@ const (
 	relaySetup = 10 * time.Second
 	// relayLongest is the longest an agent waits before connecting again.
 	relayLongest = time.Minute
+	// relayMinInterval is the least time between a machine's relay set-ups: a sooner one is refused
+	// (429, with Retry-After), so an agent that keeps dropping its relay can't keep the listener busy,
+	// or keep replacing its own relay. An agent never connects sooner itself.
+	relayMinInterval = 5 * time.Second
 )
 
 // Tunnel is a machine's relay connection, on the control plane: it opens connections to the
@@ -180,6 +185,10 @@ func (h *handler) relay(w http.ResponseWriter, r *http.Request, id uuid.UUID, le
 		fail(w, http.StatusBadRequest, "invalid_request", requestID)
 		return
 	}
+	if wait := h.relaySoon(id, true); wait > 0 { // another got in since the first check
+		tooSoon(w, wait, requestID)
+		return
+	}
 	chains := r.TLS.VerifiedChains
 	conn, buffered, err := http.NewResponseController(w).Hijack()
 	if err != nil {
@@ -206,6 +215,36 @@ func (h *handler) relay(w http.ResponseWriter, r *http.Request, id uuid.UUID, le
 	h.log.Info("machine relay connected", "request_id", requestID, "machine", id)
 	h.relayTo(id, t)
 	go h.watchRelay(t, id, leaf, chains, requestID)
+}
+
+// relaySoon is how long machine id must wait before it may set up its relay again: once per
+// relayMin. With take, a set-up that may go ahead counts from now. Only set-ups that passed
+// authorization count, so a revoked certificate can't hold its machine's relay off.
+func (h *handler) relaySoon(id uuid.UUID, take bool) time.Duration {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.now()
+	if last, ok := h.relayAt[id]; ok {
+		if wait := h.relayMin - now.Sub(last); wait > 0 {
+			return wait
+		}
+	}
+	if take && h.relayMin > 0 {
+		for m, at := range h.relayAt {
+			if now.Sub(at) >= h.relayMin {
+				delete(h.relayAt, m)
+			}
+		}
+		h.relayAt[id] = now
+	}
+	return 0
+}
+
+// tooSoon refuses a relay set-up that came sooner than relayMin after the machine's last, saying
+// when to come back.
+func tooSoon(w http.ResponseWriter, wait time.Duration, requestID string) {
+	w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+	fail(w, http.StatusTooManyRequests, "relay_too_soon", requestID)
 }
 
 func (h *handler) watchRelay(t *Tunnel, id uuid.UUID, leaf *x509.Certificate, chains [][]*x509.Certificate, requestID string) {
@@ -246,22 +285,31 @@ func headerHas(h http.Header, name, token string) bool {
 // that's ready, or false: no stream reaches anything else.
 func (c *Conn) Relay(ctx context.Context, socket func(uuid.UUID) (string, bool), log *slog.Logger) error {
 	wait := time.Second
+	var connected time.Time // when the relay last connected
 	for ctx.Err() == nil {
 		conn, err := c.dialRelay(ctx)
+		var asked time.Duration
+		var refused *Error
 		if err == nil {
 			log.Info("relay connected")
-			started := time.Now()
+			connected = time.Now()
 			serveRelay(ctx, conn, socket, log)
-			if time.Since(started) > relayLongest {
+			if time.Since(connected) > relayLongest {
 				wait = time.Second // it worked for a while: connect again soon
 			}
-			if ctx.Err() == nil {
-				log.Info("relay disconnected; connecting again", "in", wait)
-			}
-		} else if ctx.Err() == nil {
-			log.Warn("relay connection failed; trying again", "in", wait, "err", err)
+		} else if errors.As(err, &refused) {
+			asked = refused.RetryAfter
 		}
-		timer := time.NewTimer(wait/2 + rand.N(wait/2+1)) //nolint:gosec // jitter, not a secret
+		jittered := wait/2 + rand.N(wait/2+1) //nolint:gosec // jitter, not a secret
+		delay := relayDelay(jittered, time.Since(connected), c.relayMin, asked)
+		switch {
+		case ctx.Err() != nil:
+		case err == nil:
+			log.Info("relay disconnected; connecting again", "in", delay)
+		default:
+			log.Warn("relay connection failed; trying again", "in", delay, "err", err)
+		}
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 		case <-timer.C:
@@ -270,6 +318,13 @@ func (c *Conn) Relay(ctx context.Context, socket func(uuid.UUID) (string, bool),
 		wait = min(2*wait, relayLongest)
 	}
 	return nil
+}
+
+// relayDelay is how long an agent waits before connecting its relay again: its backoff, with jitter;
+// at least until minGap has passed since it last connected (since), which the control plane holds it
+// to; and at least as long as the control plane asked, up to relayLongest.
+func relayDelay(jittered, since, minGap, asked time.Duration) time.Duration {
+	return max(jittered, minGap-since, min(asked, relayLongest))
 }
 
 func (c *Conn) dialRelay(ctx context.Context) (net.Conn, error) {
@@ -322,7 +377,11 @@ func (c *Conn) dialRelay(ctx context.Context) (net.Conn, error) {
 		if parsed, err := uuid.Parse(resp.Header.Get("X-Request-ID")); err == nil {
 			id = parsed.String()
 		}
-		return nil, &Error{Status: resp.StatusCode, RequestID: id}
+		refused := &Error{Status: resp.StatusCode, RequestID: id}
+		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && resp.StatusCode == http.StatusTooManyRequests && s > 0 {
+			refused.RetryAfter = time.Duration(min(s, int(relayLongest/time.Second))) * time.Second
+		}
+		return nil, refused
 	}
 	if !stop() { // dialCtx ended as the switch arrived
 		return nil, fmt.Errorf("relay: %w", context.Cause(dialCtx))

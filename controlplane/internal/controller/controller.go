@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -58,6 +59,12 @@ type Controller struct {
 	lead    sync.Once
 
 	expired time.Time // when output was last expired
+
+	// cutOff is what this controller knows of running workloads' timelines since they last changed
+	// state: true when the latest reachability note says it can't be reached (cluster.Reachability).
+	// A workload missing from it is looked up in its timeline, once, so a new leader neither repeats
+	// a note nor misses saying an outage ended.
+	cutOff map[uuid.UUID]bool
 }
 
 func New(st store.Store, b cluster.Backend, cat *catalog.Catalog, opts Options, log *slog.Logger, now func() time.Time) *Controller {
@@ -96,6 +103,7 @@ func (c *Controller) Run(ctx context.Context, interval time.Duration) error {
 	leading, stepDown := context.WithCancelCause(ctx)
 	defer stepDown(nil)
 	go c.renew(leading, stepDown, renewed, ttl)
+	c.cutOff = nil // another leader may have noted what happened since: the timelines say
 	c.lead.Do(func() {
 		if l, ok := c.backend.(cluster.Leader); ok {
 			l.Lead()
@@ -304,7 +312,16 @@ func (c *Controller) observe(ctx context.Context) error {
 	if err != nil {
 		return wrap("observe", err)
 	}
+	running := map[uuid.UUID]bool{}
+	defer func() {
+		for id := range c.cutOff {
+			if !running[id] { // it changed state, which ends what its notes were about
+				delete(c.cutOff, id)
+			}
+		}
+	}()
 	for _, w := range ws {
+		running[w.ID] = w.State == domain.StateRunning
 		ref, err := c.ref(ctx, w)
 		var obs cluster.Observed
 		var reason string
@@ -357,6 +374,9 @@ func (c *Controller) observe(ctx context.Context) error {
 			if c.transition(ctx, w, domain.StateRunning, "ready") {
 				continue
 			}
+		case w.State == domain.StateRunning && obs == cluster.ObservedReady:
+			c.noteReachability(ctx, w, ref)
+			continue
 		}
 		// Still provisioning, including when the move to running didn't happen: a workload must
 		// never hold GPUs forever.
@@ -471,6 +491,66 @@ func (c *Controller) noteAgentProblem(ctx context.Context, w domain.Workload, re
 	}
 }
 
+// noteReachability notes when a running workload is cut off from the access proxy, such as by its
+// machine's relay dropping, and when it can be reached again: once each per outage, whatever else its
+// timeline says in between (rule 14). A backend that can't cut workloads off says nothing.
+func (c *Controller) noteReachability(ctx context.Context, w domain.Workload, ref cluster.Ref) {
+	r, ok := c.backend.(cluster.Reachability)
+	if !ok {
+		return
+	}
+	reachable, tracked := r.Reachable(ref)
+	if !tracked {
+		return
+	}
+	cut, known := c.cutOff[w.ID]
+	if !known {
+		var err error
+		if cut, err = c.cutOffInTimeline(ctx, w); err != nil {
+			c.logError("couldn't read its timeline", w, err)
+			return
+		}
+	}
+	switch {
+	case !reachable && !cut:
+		if !c.note(ctx, w, cluster.ReasonUnreachable) {
+			return
+		}
+	case reachable && cut:
+		if !c.note(ctx, w, cluster.ReasonReachable) {
+			return
+		}
+	}
+	if c.cutOff == nil {
+		c.cutOff = map[uuid.UUID]bool{}
+	}
+	c.cutOff[w.ID] = !reachable
+}
+
+// cutOffInTimeline reports whether w's latest reachability note, since it last changed state, says
+// it can't be reached.
+func (c *Controller) cutOffInTimeline(ctx context.Context, w domain.Workload) (bool, error) {
+	var events []domain.Event
+	if err := c.store.InTx(ctx, func(q store.Queries) error {
+		var err error
+		events, err = q.Events(ctx, w.ID)
+		return err
+	}); err != nil {
+		return false, err
+	}
+	for _, e := range slices.Backward(events) {
+		switch {
+		case e.From != e.To:
+			return false, nil
+		case e.Reason == cluster.ReasonUnreachable:
+			return true, nil
+		case e.Reason == cluster.ReasonReachable:
+			return false, nil
+		}
+	}
+	return false, nil
+}
+
 // run asks the runtime to run a placed workload.
 func (c *Controller) run(ctx context.Context, w domain.Workload) error {
 	spec, err := c.spec(ctx, w)
@@ -536,14 +616,18 @@ func (c *Controller) retryLater(ctx context.Context, w domain.Workload, action s
 }
 
 // note adds a timeline entry without a state change, unless the workload has moved on or its
-// latest entry already says the same, so a retry loop adds one entry rather than one per pass.
-func (c *Controller) note(ctx context.Context, w domain.Workload, reason string) {
+// latest entry already says the same, so a retry loop adds one entry rather than one per pass. It
+// reports whether the timeline now ends with it.
+func (c *Controller) note(ctx context.Context, w domain.Workload, reason string) bool {
 	reason = service.CleanReason(reason)
+	noted := false
 	err := c.store.InTx(ctx, func(q store.Queries) error {
+		noted = false // in case the transaction is tried again
 		current, err := q.GetWorkloadHistory(ctx, w.TenantID, w.ID)
 		if err != nil || current.State != w.State {
 			return err
 		}
+		noted = true
 		events, err := q.Events(ctx, w.ID)
 		if err != nil {
 			return err
@@ -555,7 +639,9 @@ func (c *Controller) note(ctx context.Context, w domain.Workload, reason string)
 	})
 	if err != nil {
 		c.log.Warn("note skipped", "workload", w.ID, "err", err)
+		return false
 	}
+	return noted
 }
 
 // logError writes a failure to the operator's log. Runtime errors can echo inputs such as a model
