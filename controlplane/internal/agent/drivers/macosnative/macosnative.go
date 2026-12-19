@@ -175,6 +175,7 @@ func credentialStores() []string {
 		".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".netrc", ".git-credentials", ".npmrc", ".pypirc",
 		".password-store", ".terraform.d", ".config/gcloud", ".config/gh", ".config/git/credentials", ".config/op",
 		".cache/huggingface/token", ".huggingface/token", ".local/share/keyrings",
+		".pgpass", ".pg_service.conf",
 		".zsh_history", ".zsh_sessions", ".bash_history", ".bash_sessions", ".python_history", ".psql_history", ".mysql_history",
 		"Library/Keychains", "Library/Cookies", "Library/Safari", "Library/Mail", "Library/Messages",
 		"Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",

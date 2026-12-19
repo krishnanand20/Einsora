@@ -49,7 +49,7 @@ func runUp(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer
 	if err != nil {
 		return err
 	}
-	st, err := openStore(ctx, cfg, log, false)
+	st, err := openOwnStore(ctx, cfg, log)
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,11 @@ func runUp(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer
 	if cfg.TLSCertFile != "" {
 		url = "https://" + l.Addr().String()
 	}
-	_, _ = fmt.Fprintf(stdout, "\nEinsora %s is running at %s\n  data: %s\n  log:  %s\nPress Ctrl+C to stop.\n\n", version, url, dir, cfg.LogFile)
+	database := ""
+	if db, err := cfg.Database(); err == nil && db.Driver == "postgres" {
+		database = "  database: Postgres, from EINSORA_DATABASE_URL\n" // never the URL: it can hold a password
+	}
+	_, _ = fmt.Fprintf(stdout, "\nEinsora %s is running at %s\n  data: %s\n%s  log:  %s\nPress Ctrl+C to stop.\n\n", version, url, dir, database, cfg.LogFile)
 	log.Info("einsora up", "version", version, "address", url)
 	if !webui.Built(webui.Files()) {
 		_, _ = fmt.Fprintln(stdout, "This binary was built without its dashboard (make build adds it); the API works.")

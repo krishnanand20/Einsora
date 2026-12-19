@@ -46,14 +46,14 @@ func agentCADir(cfg config.Config) (string, error) {
 	if cfg.AgentCADir != "" {
 		return cfg.AgentCADir, nil
 	}
-	db, err := cfg.Database()
+	dir, err := filesDir(cfg)
 	if err != nil {
 		return "", err
 	}
-	if db.Driver != "sqlite" {
-		return "", errors.New("agent CA requires a persistent SQLite store")
+	if dir == "" {
+		return "", errors.New("the agent CA needs a database that keeps its data: SQLite or Postgres")
 	}
-	return filepath.Join(filepath.Dir(db.DSN), "agent-ca", string(cfg.Region)), nil
+	return filepath.Join(dir, "agent-ca", string(cfg.Region)), nil
 }
 
 func loadAgentCA(cfg config.Config, now time.Time) (*agentidentity.Authority, error) {

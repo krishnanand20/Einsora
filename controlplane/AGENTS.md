@@ -78,7 +78,7 @@ internal/agent/         the node agent: syncs with the control plane and runs wo
 internal/metering/      usage accounting: events → metered intervals → hourly usage records per attempt (no money)
 internal/output/        workload output (ADR-0024): stores what agents ship, credentials removed, and trims and expires it, counting what's removed
 internal/devseed/       dev tenants (acme and globex untrusted, internal trusted)
-internal/testutil/      fixtures: real catalog, seeded store, manual clock, self-signed server certificates
+internal/testutil/      fixtures: real catalog, seeded store, manual clock, self-signed server certificates, a Postgres schema per test
 internal/loadtest/      load tests on SQLite: the gateway, the API, agents syncing (EINSORA_LOAD=1, make load-test)
 migrations/             goose SQL files embedded into the binary: postgres/ and sqlite/, one file per version in each
 (planned) internal/agent/drivers/    macosvz, macoscontainer, libvirt (Phase 2)
@@ -119,7 +119,7 @@ told); and `domain` imports nothing internal.
 
 ## Testing
 
-- `go test ./...` runs everything except Postgres tests, on macOS and Linux. `make test-cp-pg` runs those too, using Docker.
+- `go test ./...` runs everything except Postgres tests, on macOS and Linux. `make test-cp-pg` runs those too, using Docker. A Postgres test takes `testutil.PostgresURL(t)`: a new schema of its own, dropped afterwards, and a skip without `EINSORA_TEST_DATABASE_URL`. Something that runs on both stores (a Lab runs on either, ADR-0043) is tested on both.
 - Use `testutil.SeededStore`, `testutil.Catalog`, and `testutil.NewClock` rather than new fixtures.
 - Every new endpoint needs a cross-tenant test: tenant B gets 404 for tenant A's object.
 - Prefer table-driven tests. Controller tests drive `ReconcileOnce` with `fake.Backend` and assert on states.

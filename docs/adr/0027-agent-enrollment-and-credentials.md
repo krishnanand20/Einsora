@@ -4,6 +4,9 @@
 - **Date:** 2026-11-04
 - **Builds on:** [0016](0016-agent-protocol-and-machine-placement.md), [0026](0026-agent-https-transport.md)
 
+> **Amended by [ADR-0043](0043-a-lab-on-postgres.md):** machines join over the network on Postgres
+> too, with one control plane per Lab; the agent CA defaults to `einsora up`'s data directory there.
+
 ## Context
 
 Network transport needs durable registration, bootstrap trust, revocation and recovery. A bearer

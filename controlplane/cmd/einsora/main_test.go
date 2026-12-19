@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/krishnanand20/einsora/controlplane/internal/config"
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
+	"github.com/krishnanand20/einsora/controlplane/internal/store"
 	"github.com/krishnanand20/einsora/controlplane/internal/store/memstore"
 	"github.com/krishnanand20/einsora/controlplane/internal/testutil"
 )
@@ -86,9 +88,19 @@ func TestControllerRegionMustBeInTheCatalog(t *testing.T) {
 }
 
 // einsora setup creates the owner once, on the store itself; a second run is refused.
+// einsora setup on SQLite, and on an empty Postgres database, which it migrates first (ADR-0043).
 func TestSetupCommand(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("EINSORA_DATABASE_URL", "sqlite:"+filepath.Join(dir, "einsora.db"))
+	for _, db := range []string{"sqlite", "postgres"} {
+		t.Run(db, func(t *testing.T) { testSetupCommand(t, db) })
+	}
+}
+
+func testSetupCommand(t *testing.T, db string) {
+	url := "sqlite:" + filepath.Join(t.TempDir(), "einsora.db")
+	if db == "postgres" {
+		url = testutil.PostgresURL(t)
+	}
+	t.Setenv("EINSORA_DATABASE_URL", url)
 	t.Setenv("EINSORA_CATALOG_PATH", testutilCatalogPath(t))
 	t.Setenv("EINSORA_AUTH_MODE", "local")
 	ctx := context.Background()
@@ -179,5 +191,42 @@ func TestMachineIDFile(t *testing.T) {
 	}
 	if path, err := machineIDFile(config.Config{}); err != nil || path != "" {
 		t.Errorf("in-memory store: %q, %v; want nothing kept", path, err)
+	}
+	if dir, err := agentCADir(config.Config{Region: domain.RegionLocal}); err == nil {
+		t.Errorf("in-memory store: agent CA in %q; want none", dir)
+	}
+}
+
+// With Postgres, a machine's files stay in einsora up's data directory, where a Solo install
+// that moved up to Postgres already has them (ADR-0043).
+func TestMachineFilesWithPostgres(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("EINSORA_DATA_DIR", dir)
+	cfg := config.Config{DatabaseURL: "postgres://einsora@db/einsora", Region: domain.RegionLocal}
+	if path, err := machineIDFile(cfg); err != nil || path != filepath.Join(dir, "machine-id") {
+		t.Errorf("machineIDFile = %q, %v; want it in the data directory", path, err)
+	}
+	if ca, err := agentCADir(cfg); err != nil || ca != filepath.Join(dir, "agent-ca", "local") {
+		t.Errorf("agentCADir = %q, %v; want it in the data directory", ca, err)
+	}
+	// What's set explicitly wins.
+	cfg.AgentStateDir, cfg.AgentCADir = filepath.Join(dir, "state"), filepath.Join(dir, "ca")
+	if path, err := machineIDFile(cfg); err != nil || path != filepath.Join(dir, "state", "machine-id") {
+		t.Errorf("machineIDFile = %q, %v; want EINSORA_AGENT_STATE_DIR", path, err)
+	}
+	if ca, err := agentCADir(cfg); err != nil || ca != cfg.AgentCADir {
+		t.Errorf("agentCADir = %q, %v; want EINSORA_AGENT_CA_DIR", ca, err)
+	}
+}
+
+// A Postgres error never shows the URL's password, and a newer database's refusal stays one.
+func TestPostgresErrorRemovesCredentials(t *testing.T) {
+	err := postgresError("open the Postgres database", errors.New(`cannot parse "postgres://einsora:hunter2@db/einsora": bad port`))
+	if strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), "open the Postgres database") {
+		t.Errorf("error = %q", err)
+	}
+	var newer *store.NewerSchemaError
+	if err := postgresError("migrate", &store.NewerSchemaError{Database: 9, Known: 8}); !errors.As(err, &newer) {
+		t.Errorf("error = %v; want a NewerSchemaError still", err)
 	}
 }

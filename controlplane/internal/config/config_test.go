@@ -139,19 +139,30 @@ func TestAgentBackend(t *testing.T) {
 	if err != nil || c.MachineOwner != "home" || len(c.AgentDrivers) != 1 || c.AgentDrivers[0] != "sim" {
 		t.Fatalf("config = %+v, %v", c, err)
 	}
+	// A Lab on Postgres, with machines joining over the network (ADR-0043).
+	for _, db := range []string{"sqlite:/var/lib/einsora/einsora.db", "postgres://einsora@db/einsora"} {
+		if _, err := FromEnv(env(map[string]string{"EINSORA_ENV": "production", "EINSORA_AUTH_MODE": "local",
+			"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_DATABASE_URL": db, "EINSORA_AGENT_LISTEN_ADDR": "0.0.0.0:8443",
+			"EINSORA_AGENT_URL": "https://lab.example:8443"})); err != nil {
+			t.Errorf("networked agents on %s: %v", db, err)
+		}
+	}
+	if _, err := FromEnv(env(map[string]string{"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_AGENT_LISTEN_ADDR": "0.0.0.0:8443",
+		"EINSORA_AGENT_URL": "https://lab.example:8443"})); err == nil || !strings.Contains(err.Error(), "keeps its data") {
+		t.Errorf("networked agents on the in-memory store: %v; want refused", err)
+	}
 	for name, kv := range map[string]map[string]string{
 		"sim outside dev": {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_AGENT_DRIVERS": "sim", "EINSORA_ENV": "production",
 			"EINSORA_DATABASE_URL": "sqlite:/var/lib/einsora/einsora.db", "EINSORA_AUTH_MODE": "local"},
-		"an unknown driver":                            {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_AGENT_DRIVERS": "kata"},
-		"a bad access address":                         {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_ACCESS_ADDR": "8090"},
-		"an access proxy on the network":               {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_ACCESS_ADDR": "0.0.0.0:8090"},
-		"an access proxy on a name":                    {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_ACCESS_ADDR": "myhost.lan:8090"},
-		"a bad owner":                                  {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_MACHINE_OWNER": "My Lab"},
-		"Postgres, until agents join over the network": {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_DATABASE_URL": "postgres://db/einsora"},
-		"a relative state directory":                   {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_AGENT_STATE_DIR": "state"},
-		"a relative run directory":                     {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_AGENT_RUN_DIR": "run"},
-		"a remote Docker socket":                       {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_DOCKER_SOCKET": "tcp://host:2375"},
-		"a relative Docker socket":                     {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_DOCKER_SOCKET": "docker.sock"},
+		"an unknown driver":              {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_AGENT_DRIVERS": "kata"},
+		"a bad access address":           {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_ACCESS_ADDR": "8090"},
+		"an access proxy on the network": {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_ACCESS_ADDR": "0.0.0.0:8090"},
+		"an access proxy on a name":      {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_ACCESS_ADDR": "myhost.lan:8090"},
+		"a bad owner":                    {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_MACHINE_OWNER": "My Lab"},
+		"a relative state directory":     {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_AGENT_STATE_DIR": "state"},
+		"a relative run directory":       {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_AGENT_RUN_DIR": "run"},
+		"a remote Docker socket":         {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_DOCKER_SOCKET": "tcp://host:2375"},
+		"a relative Docker socket":       {"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_DOCKER_SOCKET": "docker.sock"},
 	} {
 		if _, err := FromEnv(env(kv)); err == nil {
 			t.Errorf("%s: accepted", name)

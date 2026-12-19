@@ -29,6 +29,7 @@ import (
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/sim"
 	"github.com/krishnanand20/einsora/controlplane/internal/api"
 	"github.com/krishnanand20/einsora/controlplane/internal/auth"
+	"github.com/krishnanand20/einsora/controlplane/internal/autostart"
 	"github.com/krishnanand20/einsora/controlplane/internal/catalog"
 	"github.com/krishnanand20/einsora/controlplane/internal/cluster"
 	"github.com/krishnanand20/einsora/controlplane/internal/cluster/agents"
@@ -233,7 +234,7 @@ func run(ctx context.Context, cmd string) error {
 		var n int
 		switch db.Driver {
 		case "postgres":
-			n, err = pgstore.Migrate(ctx, db.DSN)
+			n, err = pgstore.Migrate(ctx, db.DSN, false)
 		case "sqlite":
 			log.Info("store: sqlite", "path", db.DSN)
 			n, err = sqlitestore.Migrate(ctx, db.DSN)
@@ -356,6 +357,35 @@ func listensOnlyOnLoopback(addr string) bool {
 	return err == nil && a.IsLoopback()
 }
 
+// openOwnStore opens the database einsora up and setup run on, which this install owns. It
+// migrates Postgres first, as SQLite migrates itself when it opens, so a Lab on Postgres needs no
+// separate step; and both refuse a database a newer einsora has used (ADR-0043).
+func openOwnStore(ctx context.Context, cfg config.Config, log *slog.Logger) (store.Store, error) {
+	db, err := cfg.Database()
+	if err != nil {
+		return nil, err
+	}
+	if db.Driver == "postgres" {
+		n, err := pgstore.Migrate(ctx, db.DSN, true)
+		if err != nil {
+			return nil, postgresError("migrate the Postgres database", err)
+		}
+		if n > 0 {
+			log.Info("store: postgres migrated", "applied", n)
+		}
+	}
+	return openStore(ctx, cfg, log, false)
+}
+
+// postgresError is err with any credentials removed: pgx already leaves the password out of what it
+// reports, and this is a second line. A newer database's refusal is kept as it is, for errors.As.
+func postgresError(what string, err error) error {
+	if newer := (*store.NewerSchemaError)(nil); errors.As(err, &newer) {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	return fmt.Errorf("%s: %s", what, redact.Secrets(err.Error()))
+}
+
 func openStore(ctx context.Context, cfg config.Config, log *slog.Logger, allowMemory bool) (store.Store, error) {
 	db, err := cfg.Database()
 	if err != nil {
@@ -364,7 +394,11 @@ func openStore(ctx context.Context, cfg config.Config, log *slog.Logger, allowMe
 	switch db.Driver {
 	case "postgres":
 		log.Info("store: postgres") // never log the URL: it can hold a password
-		return pgstore.Open(ctx, db.DSN)
+		st, err := pgstore.Open(ctx, db.DSN)
+		if err != nil {
+			return nil, postgresError("open the Postgres database", err)
+		}
+		return st, nil
 	case "sqlite":
 		log.Info("store: sqlite", "path", db.DSN)
 		return sqlitestore.Open(ctx, db.DSN) // applies pending migrations itself
@@ -574,17 +608,34 @@ func runLocalAgent(cfg config.Config, log *slog.Logger, st store.Store, hub *age
 	}
 }
 
-// machineIDFile is where this machine's ID is kept between starts: EINSORA_AGENT_STATE_DIR, or the
-// SQLite database's directory. With the in-memory store (dev) nothing is kept, since the database
-// itself isn't.
+// filesDir is where this machine's files for the control plane (its machine ID, its drivers'
+// state, and the agent CA) are kept when no setting names a place: beside a SQLite database, or,
+// with Postgres, in einsora up's data directory (EINSORA_DATA_DIR, or this OS's usual place), where
+// a Solo install that moved up to Postgres already has them (ADR-0043). With the in-memory store
+// (dev) there's none: nothing is kept, since the database itself isn't.
+func filesDir(cfg config.Config) (string, error) {
+	db, err := cfg.Database()
+	if err != nil {
+		return "", err
+	}
+	switch db.Driver {
+	case "sqlite":
+		return filepath.Dir(db.DSN), nil
+	case "postgres":
+		return dataDir(runtime.GOOS, os.Getenv, os.UserHomeDir)
+	}
+	return "", nil
+}
+
+// machineIDFile is where this machine's ID is kept between starts: EINSORA_AGENT_STATE_DIR, or
+// filesDir. With the in-memory store (dev) nothing is kept.
 func machineIDFile(cfg config.Config) (string, error) {
 	dir := cfg.AgentStateDir
 	if dir == "" {
-		db, err := cfg.Database()
-		if err != nil || db.Driver != "sqlite" {
+		var err error
+		if dir, err = filesDir(cfg); err != nil || dir == "" {
 			return "", err
 		}
-		dir = filepath.Dir(db.DSN)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("agent state directory: %w", err)
@@ -626,7 +677,7 @@ func localDrivers(cfg config.Config, idFile string, log *slog.Logger) []agent.Dr
 			drivers = append(drivers, d)
 		case domain.DriverMacOSNative:
 			if idFile == "" {
-				log.Warn("macos-native needs a state directory: use a SQLite database (EINSORA_DATABASE_URL=sqlite:...) or set EINSORA_AGENT_STATE_DIR")
+				log.Warn("macos-native needs a state directory: use a database that keeps its data (SQLite or Postgres) or set EINSORA_AGENT_STATE_DIR")
 				continue
 			}
 			private, err := privateFiles(cfg)
@@ -673,6 +724,11 @@ func privateFiles(cfg config.Config) ([]string, error) {
 			return nil, fmt.Errorf("EINSORA_LOG_FILE: %w", err)
 		}
 		out = append(out, abs)
+	}
+	// The background service's definition holds the values of variables named with -env, such as
+	// a Postgres database's URL, password and all (einsora service; ADR-0043).
+	if home, err := os.UserHomeDir(); err == nil && home != "" && runtime.GOOS == "darwin" {
+		out = append(out, autostart.LaunchdPath(home))
 	}
 	return out, nil
 }

@@ -64,7 +64,7 @@ type Config struct {
 	// means every real driver this machine can run: macos-native or docker. sim runs nothing, in dev only.
 	AgentDrivers []string
 	// AgentStateDir keeps this machine's identity for the in-process agent (EINSORA_AGENT_STATE_DIR).
-	// Empty means the SQLite database's directory.
+	// Empty means the SQLite database's directory or, with Postgres, einsora up's data directory.
 	AgentStateDir string
 	// Network agents are opt-in. The advertised URL names this region's direct TLS listener.
 	AgentListenAddr string
@@ -193,8 +193,8 @@ func (c Config) validate() error {
 		if _, err := agentidentity.Origin(c.AgentURL); err != nil {
 			errs = append(errs, fmt.Errorf("EINSORA_AGENT_URL: %w", err))
 		}
-		if db, err := c.Database(); err != nil || db.Driver != "sqlite" {
-			errs = append(errs, errors.New("network enrollment currently requires a persistent SQLite store"))
+		if db, err := c.Database(); err != nil || db.Driver == "" {
+			errs = append(errs, errors.New("network enrollment needs a database that keeps its data: SQLite or Postgres"))
 		}
 		if c.AgentCADir != "" && !filepath.IsAbs(c.AgentCADir) {
 			errs = append(errs, errors.New("EINSORA_AGENT_CA_DIR must be an absolute path"))
@@ -227,12 +227,6 @@ func (c Config) validate() error {
 	case "agent":
 		if !domain.ValidSlug(c.MachineOwner) {
 			errs = append(errs, fmt.Errorf("EINSORA_MACHINE_OWNER must be a tenant slug, got %q", c.MachineOwner))
-		}
-		if db, err := c.Database(); err == nil && db.Driver == "postgres" {
-			// With Postgres, controllers on several hosts could share a region, and each would see
-			// only its own machine's agent. One control plane serves every agent once agents join
-			// over the network (Phase 2, ADR-0016).
-			errs = append(errs, errors.New("EINSORA_CLUSTER_BACKEND=agent runs with SQLite (Solo) until agents join over the network (Phase 2)"))
 		}
 		if c.AgentStateDir != "" && !filepath.IsAbs(c.AgentStateDir) {
 			errs = append(errs, errors.New("EINSORA_AGENT_STATE_DIR must be an absolute path"))

@@ -118,10 +118,12 @@ Einsora works.
    Expected: the same output as step 3, saying `the Postgres database in EINSORA_DATABASE_URL`.
    Postgres keeps times to the microsecond, not the nanosecond, and orders JSON keys its own way;
    neither changes what Einsora shows.
-4. Run Einsora with that `EINSORA_DATABASE_URL`. With Postgres, nothing is found from the
-   database's path, so also set `EINSORA_AGENT_STATE_DIR` to the old data directory (it holds
-   `machine-id`, so this machine keeps its identity and its workloads), and `EINSORA_AGENT_CA_DIR`
-   to the agent CA's `agent-ca/<region>` directory, if there is one.
+4. Run `einsora up` with that `EINSORA_DATABASE_URL`, as in
+   [a Lab on Postgres](lab-agents.md#on-postgres-a-larger-lab). It finds `machine-id` and the agent
+   CA in the data directory, where they already are, so this machine keeps its identity and its
+   workloads ([ADR-0043](../adr/0043-a-lab-on-postgres.md)). If the SQLite database was somewhere
+   else, also set `EINSORA_AGENT_STATE_DIR` to its directory, and `EINSORA_AGENT_CA_DIR` to its
+   `agent-ca/<region>`.
 
 Moving back from Postgres to SQLite is the same, the other way round.
 

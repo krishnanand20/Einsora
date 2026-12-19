@@ -5,7 +5,7 @@ The subcommand picks the role:
 
 | Command | Role | Needs | Status |
 |---|---|---|---|
-| `einsora up` | **Solo**: everything below in one process, with the dashboard built in, on `127.0.0.1:8080`. Its data (SQLite, this machine's identity, workloads, and `einsora.log`) is in one owner-only directory: `EINSORA_DATA_DIR`, or `~/Library/Application Support/Einsora` on macOS and `~/.local/share/einsora` on Linux. The first time, it asks for the owner account | Nothing: every `EINSORA_*` setting overrides a Solo default | Built |
+| `einsora up` | **Solo**: everything below in one process, with the dashboard built in, on `127.0.0.1:8080`. Its data (SQLite, this machine's identity, workloads, and `einsora.log`) is in one owner-only directory: `EINSORA_DATA_DIR`, or `~/Library/Application Support/Einsora` on macOS and `~/.local/share/einsora` on Linux. The first time, it asks for the owner account. With a Postgres `EINSORA_DATABASE_URL` (a larger Lab), it migrates that database when it starts and keeps the rest in the same directory ([ADR-0043](../docs/adr/0043-a-lab-on-postgres.md)) | Nothing: every `EINSORA_*` setting overrides a Solo default | Built |
 | `einsora api` | REST API under `/v1`, and the dashboard when the binary carries it | A store: a SQLite file or Postgres | Built |
 | `einsora controller` | Reconciles workload intent with the runtime. With `EINSORA_CLUSTER_BACKEND=agent`, also runs this machine's agent in-process | A store, plus Kubernetes credentials, or the agent backend | Built |
 | `einsora metering` | Usage accounting: lifecycle events → hourly usage records, for quotas and fairness (no money) | A store | Built |
@@ -88,8 +88,9 @@ certificate, read again when renewed) or a TLS proxy in `EINSORA_TRUSTED_PROXIES
 `w-<id>.ws.example.net` ([ADR-0036](../docs/adr/0036-opening-workloads-from-other-computers.md),
 [runbook](../docs/runbooks/lab-agents.md#open-workloads-from-other-computers)). `EINSORA_TLS_CERT_FILE` and
 `EINSORA_TLS_KEY_FILE` serve the API and dashboard over HTTPS the same way.
-The machine's ID is saved in `machine-id` next to the SQLite database (or in `EINSORA_AGENT_STATE_DIR`), so a new
-hostname is only a new label; with the in-memory store nothing is saved. The agent backend currently runs with SQLite for Solo and Lab; Postgres leader routing remains planned. Only one controller reconciles a region: another started for the same
+The machine's ID is saved in `machine-id` next to the SQLite database, in the data directory with Postgres, or in
+`EINSORA_AGENT_STATE_DIR`, so a new hostname is only a new label; with the in-memory store nothing is saved. A Lab runs
+one control plane, on SQLite or Postgres ([ADR-0043](../docs/adr/0043-a-lab-on-postgres.md)). Only one controller reconciles a region: another started for the same
 region stands by until the first stops (a lease in the store). To keep data between restarts without Postgres, use a SQLite
 file: `EINSORA_DATABASE_URL=sqlite:$PWD/einsora.db go run ./cmd/einsora dev`. It's created readable by you
 only and migrated when opened, and the path in use is logged at startup. The file and its `-wal` and `-shm`
@@ -154,7 +155,8 @@ lifecycle, admission, and usage accounting is in [docs/architecture/control-plan
 ## Load
 
 `make load-test` runs the busiest paths with many clients at once, against SQLite on disk, the Solo
-and Lab store (`internal/loadtest`, and the relay's in `internal/agent/transport`). Each phase runs
+and Lab store (`internal/loadtest`, and the relay's in `internal/agent/transport`). `make load-test-pg`
+runs the same phases on Postgres, the store for a larger Lab (it needs Docker; CI runs both). Each phase runs
 for `EINSORA_LOAD_SECONDS` (10 by default) and fails on any error, any request or token not counted,
 a rate limit that lets through more or less than it should, or goroutines left behind. CI runs it for
 2 seconds a phase. Measured on an Apple M3 Pro (11 cores), 10 seconds a phase:

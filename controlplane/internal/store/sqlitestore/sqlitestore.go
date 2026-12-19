@@ -181,10 +181,20 @@ func open(path string, checked os.FileInfo, txlock string, pragmas ...string) (*
 	return db, nil
 }
 
+// migrate applies pending migrations, after refusing a database a newer einsora has migrated
+// (*store.NewerSchemaError): one machine owns a SQLite file, so whatever opens it checks (ADR-0043).
 func migrate(ctx context.Context, db *sql.DB) (int, error) {
 	p, err := goose.NewProvider(goose.DialectSQLite3, db, migrations.SQLite)
 	if err != nil {
 		return 0, fmt.Errorf("load migrations: %w", err)
+	}
+	at, err := p.GetDBVersion(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("read the schema version: %w", err)
+	}
+	sources := p.ListSources()
+	if err := store.CheckSchema(at, sources[len(sources)-1].Version); err != nil {
+		return 0, err
 	}
 	results, err := p.Up(ctx)
 	return len(results), err
@@ -197,8 +207,9 @@ func retry(ctx context.Context, fn func() error) error {
 	delay := 50 * time.Millisecond
 	var err error
 	for attempt := 0; attempt < 8; attempt++ {
-		if err = fn(); err == nil {
-			return nil
+		var newer *store.NewerSchemaError
+		if err = fn(); err == nil || errors.As(err, &newer) {
+			return err // trying again wouldn't make a newer einsora's database older
 		}
 		select {
 		case <-ctx.Done():

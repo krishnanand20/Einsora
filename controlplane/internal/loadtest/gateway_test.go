@@ -82,7 +82,7 @@ type stack struct {
 func newStack(t *testing.T) *stack {
 	t.Helper()
 	ctx := context.Background()
-	s := &stack{st: openSQLite(t)}
+	s := &stack{st: openStore(t)}
 	s.svc = service.New(s.st, testutil.Catalog(t), nil)
 	token, hash, err := credential.NewToken(service.TokenPrefix)
 	if err != nil {

@@ -3,10 +3,13 @@ package pgstore
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/krishnanand20/einsora/controlplane/internal/store"
 	"github.com/krishnanand20/einsora/controlplane/internal/store/storetest"
+	"github.com/krishnanand20/einsora/controlplane/internal/testutil"
 	"github.com/krishnanand20/einsora/controlplane/migrations"
 )
 
@@ -24,7 +28,7 @@ func TestConformance(t *testing.T) {
 		t.Skip("set EINSORA_TEST_DATABASE_URL to run Postgres store tests (make test-cp-pg)")
 	}
 	ctx := context.Background()
-	if _, err := Migrate(ctx, url); err != nil {
+	if _, err := Migrate(ctx, url, true); err != nil {
 		t.Fatal(err)
 	}
 	storetest.Run(t, func(t *testing.T) store.Store {
@@ -48,7 +52,7 @@ func TestSchemaMatchesSQLite(t *testing.T) {
 		t.Skip("set EINSORA_TEST_DATABASE_URL to run Postgres store tests (make test-cp-pg)")
 	}
 	ctx := context.Background()
-	if _, err := Migrate(ctx, url); err != nil {
+	if _, err := Migrate(ctx, url, true); err != nil {
 		t.Fatal(err)
 	}
 	st, err := Open(ctx, url)
@@ -131,7 +135,7 @@ func TestUpgradeRepairsPlacement(t *testing.T) {
 	if _, err := db.ExecContext(ctx, storetest.BadUsageAfter00002("date_trunc('hour', now())")); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := Migrate(ctx, url); err != nil || n == 0 {
+	if n, err := Migrate(ctx, url, true); err != nil || n == 0 {
 		t.Fatalf("upgrade: applied %d, %v", n, err)
 	}
 	st, err := Open(ctx, url)
@@ -140,4 +144,57 @@ func TestUpgradeRepairsPlacement(t *testing.T) {
 	}
 	t.Cleanup(st.Close)
 	storetest.CheckUpgraded(t, st)
+}
+
+// Processes that start together on an empty database migrate it once between them, under the
+// advisory lock, and none fails (ADR-0043).
+func TestMigrateTogether(t *testing.T) {
+	url := testutil.PostgresURL(t)
+	ctx := context.Background()
+	names, err := fs.Glob(migrations.Postgres, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	applied := make([]int, 4)
+	errs := make([]error, 4)
+	for i := range applied {
+		wg.Go(func() { applied[i], errs[i] = Migrate(ctx, url, true) })
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+	if total := applied[0] + applied[1] + applied[2] + applied[3]; total != len(names) {
+		t.Errorf("applied %v between them; want %d migrations, each once", applied, len(names))
+	}
+}
+
+// einsora up and setup refuse a database a newer einsora migrated; the Datacenter's migrate job
+// doesn't (ADR-0043).
+func TestMigrateRefusesANewerDatabase(t *testing.T) {
+	url := testutil.PostgresURL(t)
+	ctx := context.Background()
+	if _, err := Migrate(ctx, url, true); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var newest int64
+	if err := st.pool.QueryRow(ctx, `SELECT max(version_id) FROM goose_db_version`).Scan(&newest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.pool.Exec(ctx, `INSERT INTO goose_db_version (version_id, is_applied) VALUES ($1, true)`, newest+1); err != nil {
+		t.Fatal(err)
+	}
+	var newer *store.NewerSchemaError
+	if _, err := Migrate(ctx, url, true); !errors.As(err, &newer) || newer.Database != newest+1 || newer.Known != newest {
+		t.Fatalf("Migrate = %v; want a NewerSchemaError at %d, knowing %d", err, newest+1, newest)
+	}
+	if n, err := Migrate(ctx, url, false); err != nil || n != 0 {
+		t.Errorf("the migrate job: %d, %v; want nothing applied and no error", n, err)
+	}
 }

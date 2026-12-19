@@ -29,7 +29,7 @@ import (
 func TestLoadAgents(t *testing.T) {
 	loadOnly(t)
 	d := phase()
-	st := openSQLite(t)
+	st := openStore(t)
 	ctx := context.Background()
 	hub := agents.New(st, testutil.Catalog(t), agents.Options{AllowSim: true, PollTimeout: time.Millisecond},
 		slog.New(slog.DiscardHandler), nil)

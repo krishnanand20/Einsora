@@ -272,6 +272,26 @@ type Queries interface {
 
 func NotFound(what string) error { return domain.Errorf(domain.CodeNotFound, "%s not found", what) }
 
+// NewerSchemaError refuses a database a newer einsora has migrated past every migration this one
+// has (ADR-0043): running on it could misread, or damage, what that one wrote.
+type NewerSchemaError struct {
+	Database int64 // the database's schema version
+	Known    int64 // the newest this einsora has
+}
+
+func (e *NewerSchemaError) Error() string {
+	return fmt.Sprintf("this database was last used by a newer einsora: its schema is at version %d, and this einsora "+
+		"knows versions up to %d. Run that einsora or a newer one, or restore a backup made with this one", e.Database, e.Known)
+}
+
+// CheckSchema returns a *NewerSchemaError when database is past known, the newest migration.
+func CheckSchema(database, known int64) error {
+	if database > known {
+		return &NewerSchemaError{Database: database, Known: known}
+	}
+	return nil
+}
+
 // InvalidRegion refuses a record without a valid region: every workload and usage record belongs
 // to exactly one (rule 9).
 func InvalidRegion(what string, r domain.Region) error {

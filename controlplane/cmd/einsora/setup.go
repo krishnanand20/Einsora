@@ -56,7 +56,7 @@ func runSetup(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 	if err != nil {
 		return err
 	}
-	st, err := openStore(ctx, cfg, log, false)
+	st, err := openOwnStore(ctx, cfg, log)
 	if err != nil {
 		return err
 	}

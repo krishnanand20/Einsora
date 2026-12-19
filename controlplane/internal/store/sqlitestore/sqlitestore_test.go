@@ -3,8 +3,11 @@ package sqlitestore
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -392,4 +395,54 @@ func TestUpgradeRepairsPlacement(t *testing.T) {
 	}
 	t.Cleanup(st.Close)
 	storetest.CheckUpgraded(t, st)
+}
+
+// A database a newer einsora migrated is refused at once, not run on (ADR-0043).
+func TestOpenRefusesANewerDatabase(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "einsora.db")
+	if _, err := Migrate(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	newest := newestMigration(t)
+	path, checked, err := prepare(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := connect(path, checked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, 1)`, newest+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = Open(ctx, path)
+	var newer *store.NewerSchemaError
+	if !errors.As(err, &newer) || newer.Database != newest+1 || newer.Known != newest {
+		t.Fatalf("Open = %v; want a NewerSchemaError at %d, knowing %d", err, newest+1, newest)
+	}
+	if time.Since(start) > time.Second {
+		t.Errorf("refused after %v: a newer database isn't worth trying again", time.Since(start))
+	}
+	if _, err := Migrate(ctx, path); !errors.As(err, &newer) {
+		t.Errorf("Migrate = %v; want a NewerSchemaError", err)
+	}
+}
+
+func newestMigration(t *testing.T) int64 {
+	t.Helper()
+	names, err := fs.Glob(migrations.SQLite, "*.sql")
+	if err != nil || len(names) == 0 {
+		t.Fatal(err)
+	}
+	n, _, _ := strings.Cut(slices.Max(names), "_")
+	v, err := strconv.ParseInt(n, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
 }

@@ -1,8 +1,8 @@
 # Join a machine to a Lab
 
 This implements the first network-agent part of Phase 2 ([ADR-0027](../adr/0027-agent-enrollment-and-credentials.md)).
-Local TLS/SQLite tests cover enrollment, reconnects, renewal and revocation. Verification across
-real mixed Mac/Linux machines is pending. Notebooks and endpoints on every joined machine open from
+Local TLS tests cover enrollment, reconnects, renewal and revocation, on SQLite and (in CI) on Postgres.
+Verification across real mixed Mac/Linux machines is pending. Notebooks and endpoints on every joined machine open from
 the dashboard through the control plane: each agent keeps a relay to it over the same listener, with
 nothing to configure and no port opened on the worker ([ADR-0035](../adr/0035-relay-to-other-machines.md)).
 They open in a browser on the control-plane host, and from any other computer once you give workloads
@@ -10,7 +10,8 @@ a domain ([below](#open-workloads-from-other-computers), [ADR-0036](../adr/0036-
 
 ## Control-plane host
 
-Use a persistent SQLite installation with local authentication. Choose a DNS name or IP that the
+Use a persistent installation with local authentication: SQLite, or Postgres for a larger Lab
+([below](#on-postgres-a-larger-lab)). Choose a DNS name or IP that the
 other machines can reach directly. The agent listener terminates TLS itself; its port is separate
 from the dashboard and access proxy. The example assumes you already installed Einsora and set up
 the owner account; change `lab.example` to the real address.
@@ -35,10 +36,45 @@ for renewal. Enter the current account password. The token is shown once with wo
 its fixed region and expiry; it is cleared on Done, navigation or expiry. Enrollment history
 contains no secrets. The Machines page shows certificate expiry/status and confirmed revocation.
 
-Keep `agent-ca/<region>/authority.json` beside the database (or the configured `EINSORA_AGENT_CA_DIR`)
-in backups. Each region has its own CA directory. Do not replace it to fix a failed TLS connection;
+Keep `agent-ca/<region>/authority.json` in backups: it's beside the SQLite database, in the data
+directory with Postgres, or in the configured `EINSORA_AGENT_CA_DIR`. Each region has its own CA directory. Do not replace it to fix a failed TLS connection;
 restore the original authority. Permissions must remain `0700` for the directory and `0600` for
 the authority file. Existing unsafe files are refused.
+
+## On Postgres (a larger Lab)
+
+SQLite writes one transaction at a time: plenty for a few people and machines. With many people
+working at once, or many machines, run the Lab on Postgres ([ADR-0043](../adr/0043-a-lab-on-postgres.md)).
+It's still one control-plane machine: the others reach it at `EINSORA_AGENT_URL` only, and it keeps the
+agent CA in its data directory.
+
+1. Create an empty Postgres database and a user that owns it. Already running Einsora on SQLite?
+   Move its data across first ([backup and restore](backup-and-restore.md#4-move-up-to-postgres-a-larger-lab)).
+2. Put the password in `~/.pgpass` (mode `0600`) rather than in the URL; native workloads can't read
+   that file. Use `sslmode=verify-full` when the database is on another machine.
+3. Start Einsora with the database's URL:
+
+   ```sh
+   export EINSORA_DATABASE_URL='postgres://einsora@db.lab.example:5432/einsora?sslmode=verify-full'
+   export EINSORA_AGENT_LISTEN_ADDR=0.0.0.0:8443
+   export EINSORA_AGENT_URL=https://lab.example:8443
+   einsora up -no-open
+   ```
+
+   Expected: it migrates the database (once, when several start together), then prints
+   `database: Postgres, from EINSORA_DATABASE_URL` under its address. It never prints or logs the URL.
+   On an empty database, create the owner with `einsora setup -email you@example.com` and the same
+   `EINSORA_DATABASE_URL`. `machine-id`, the drivers' state, and `agent-ca/<region>` stay in the data
+   directory (`EINSORA_DATA_DIR`, or this OS's usual place); `EINSORA_AGENT_STATE_DIR` and
+   `EINSORA_AGENT_CA_DIR` override them. To run it in the background, add each setting to the service:
+   `einsora service install -env EINSORA_DATABASE_URL -env EINSORA_AGENT_LISTEN_ADDR -env EINSORA_AGENT_URL`.
+
+Run one control plane per database. Once machines have joined, another `einsora up` with the agent
+listener on a different host, without this one's agent CA, refuses to start; without the listener it
+would wait as a standby, and the other machines couldn't reach it if it took over. Failing over
+between hosts is the Datacenter profile's. Einsora refuses a database that a newer version has used: run that version, or
+restore a backup made with this one. pgx keeps up to the larger of 4 and the CPU count of connections;
+add `pool_max_conns=16` to the URL's query for more.
 
 ## Worker host
 

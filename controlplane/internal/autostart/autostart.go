@@ -133,7 +133,7 @@ func launchd(o Options) Definition {
 	key("StandardErrorPath")
 	str("\t", logs)
 	b.WriteString("</dict>\n</plist>\n")
-	plist := filepath.Join(o.Home, "Library", "LaunchAgents", Label+".plist")
+	plist := LaunchdPath(o.Home)
 	return Definition{
 		Path: plist, Content: b.Bytes(),
 		Reset:  [][]string{{"launchctl", "bootout", domain + "/" + Label}},
@@ -142,6 +142,11 @@ func launchd(o Options) Definition {
 		Status: []string{"launchctl", "print", domain + "/" + Label},
 		Logs:   logs + ", and the complete log, einsora.log, beside it",
 	}
+}
+
+// LaunchdPath is where the launchd agent's definition is kept, in the user's home directory.
+func LaunchdPath(home string) string {
+	return filepath.Join(home, "Library", "LaunchAgents", Label+".plist")
 }
 
 // systemd is a user service: it starts when the user's service manager does (at login, or at boot

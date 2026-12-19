@@ -84,7 +84,8 @@ map to fixed reasons in the control plane, and unknown codes read "its machine r
 - Restarting the control plane is safe, and placement rules live in one function with unit tests.
 - One controller reconciles a region at a time, through a lease in the store (`controller:<region>`); another
   stands by. Each hub sees only the agents that sync with it, so until agents join over the network the
-  agent backend runs with SQLite (one host).
+  agent backend runs with SQLite (one host). (Since ADR-0043, it runs on Postgres too, with one control
+  plane per Lab.)
 - Agents apply desired state beside their sync loop, and every driver call has a time limit, so a long
   driver call never makes a busy machine look offline; anything worth reporting cuts a waiting sync
   short, so the long poll never delays news; drivers return promptly and report long work as

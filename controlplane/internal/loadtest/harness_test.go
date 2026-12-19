@@ -13,6 +13,7 @@ import (
 
 	"github.com/krishnanand20/einsora/controlplane/internal/devseed"
 	"github.com/krishnanand20/einsora/controlplane/internal/store"
+	"github.com/krishnanand20/einsora/controlplane/internal/store/pgstore"
 	"github.com/krishnanand20/einsora/controlplane/internal/store/sqlitestore"
 	"github.com/krishnanand20/einsora/controlplane/internal/testutil"
 )
@@ -33,15 +34,35 @@ func phase() time.Duration {
 	return 10 * time.Second
 }
 
-// openSQLite opens a new SQLite database on disk, with the dev tenants.
-func openSQLite(t *testing.T) store.Store {
+// openStore opens a new database with the dev tenants: SQLite on disk, the Solo and Lab store, or
+// with EINSORA_LOAD_STORE=postgres, a new schema in EINSORA_TEST_DATABASE_URL (make load-test-pg),
+// the store for a larger Lab (ADR-0043).
+func openStore(t *testing.T) store.Store {
 	t.Helper()
 	ctx := context.Background()
-	st, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "einsora.db"))
+	var st store.Store
+	var err error
+	kind := os.Getenv("EINSORA_LOAD_STORE")
+	switch kind {
+	case "", "sqlite":
+		kind = "sqlite"
+		st, err = sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "einsora.db"))
+	case "postgres":
+		if os.Getenv("EINSORA_TEST_DATABASE_URL") == "" {
+			t.Fatal("EINSORA_LOAD_STORE=postgres needs EINSORA_TEST_DATABASE_URL (make load-test-pg)")
+		}
+		url := testutil.PostgresURL(t)
+		if _, err = pgstore.Migrate(ctx, url, true); err == nil {
+			st, err = pgstore.Open(ctx, url)
+		}
+	default:
+		t.Fatalf("EINSORA_LOAD_STORE=%q: sqlite or postgres", kind)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
+	t.Logf("store: %s", kind)
 	if err := devseed.Seed(ctx, st, testutil.T0); err != nil {
 		t.Fatal(err)
 	}

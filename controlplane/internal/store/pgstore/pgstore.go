@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver, used only by goose
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 	"github.com/krishnanand20/einsora/controlplane/internal/store"
@@ -41,8 +42,11 @@ func (s *Store) InTx(ctx context.Context, fn func(store.Queries) error) error {
 func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 func (s *Store) Close()                         { s.pool.Close() }
 
-// Migrate applies pending migrations and returns how many ran.
-func Migrate(ctx context.Context, url string) (applied int, err error) {
+// Migrate applies pending migrations and returns how many ran. It holds a Postgres advisory lock
+// while it does, so processes that start together migrate one at a time. With refuseNewer, it first
+// refuses a database a newer einsora has migrated (*store.NewerSchemaError), as einsora up and setup
+// do (ADR-0043); the Datacenter's migrate job leaves that to its rollout.
+func Migrate(ctx context.Context, url string, refuseNewer bool) (applied int, err error) {
 	db, err := sql.Open("pgx", url)
 	if err != nil {
 		return 0, err
@@ -52,9 +56,24 @@ func Migrate(ctx context.Context, url string) (applied int, err error) {
 			err = fmt.Errorf("close migration connection: %w", cerr)
 		}
 	}()
-	p, err := goose.NewProvider(goose.DialectPostgres, db, migrations.Postgres)
+	// Tried every second, for up to 5 minutes: another process's migration is usually moments away.
+	locker, err := lock.NewPostgresSessionLocker(lock.WithLockTimeout(1, 300))
+	if err != nil {
+		return 0, err
+	}
+	p, err := goose.NewProvider(goose.DialectPostgres, db, migrations.Postgres, goose.WithSessionLocker(locker))
 	if err != nil {
 		return 0, fmt.Errorf("load migrations: %w", err)
+	}
+	if refuseNewer {
+		at, err := p.GetDBVersion(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("read the schema version: %w", err)
+		}
+		sources := p.ListSources()
+		if err := store.CheckSchema(at, sources[len(sources)-1].Version); err != nil {
+			return 0, err
+		}
 	}
 	results, err := p.Up(ctx)
 	return len(results), err

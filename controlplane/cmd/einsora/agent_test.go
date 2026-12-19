@@ -26,7 +26,6 @@ import (
 	"github.com/krishnanand20/einsora/controlplane/internal/devseed"
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 	"github.com/krishnanand20/einsora/controlplane/internal/service"
-	"github.com/krishnanand20/einsora/controlplane/internal/store/sqlitestore"
 	"github.com/krishnanand20/einsora/controlplane/internal/testutil"
 )
 
@@ -56,11 +55,29 @@ func TestControllerWithNetworkListenerDisabledKeepsRunning(t *testing.T) {
 	}
 }
 
+// Machines joining over the network, on SQLite and on Postgres (a larger Lab, ADR-0043).
 func TestRemoteAgentEnrollmentPersistenceRenewalAndRevoke(t *testing.T) {
+	for _, db := range []string{"sqlite", "postgres"} {
+		t.Run(db, func(t *testing.T) { testRemoteAgentEnrollment(t, db) })
+	}
+}
+
+func testRemoteAgentEnrollment(t *testing.T, db string) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	cat := testutil.Catalog(t)
-	st, err := sqlitestore.Open(ctx, filepath.Join(dir, "einsora.db"))
+	url := "sqlite:" + filepath.Join(dir, "einsora.db")
+	if db == "postgres" {
+		url = testutil.PostgresURL(t)
+		t.Setenv("EINSORA_DATA_DIR", dir) // where a Lab on Postgres keeps the agent CA
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Env: "dev", ClusterBackend: "agent", DatabaseURL: url, AgentListenAddr: l.Addr().String(), AgentURL: "https://" + l.Addr().String(), Region: domain.RegionLocal}
+	log := slog.New(slog.DiscardHandler)
+	st, err := openOwnStore(ctx, cfg, log) // migrates Postgres, as einsora up does
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,12 +85,6 @@ func TestRemoteAgentEnrollmentPersistenceRenewalAndRevoke(t *testing.T) {
 	if err = devseed.Seed(ctx, st, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := config.Config{Env: "dev", ClusterBackend: "agent", DatabaseURL: "sqlite:" + filepath.Join(dir, "einsora.db"), AgentListenAddr: l.Addr().String(), AgentURL: "https://" + l.Addr().String(), Region: domain.RegionLocal}
-	log := slog.New(slog.DiscardHandler)
 	svc, ca, err := networkAgentService(cfg, st, cat)
 	if err != nil {
 		t.Fatal(err)
