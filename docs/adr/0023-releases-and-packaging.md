@@ -6,6 +6,8 @@
 - **Builds on:** ADR-0003 (one Go binary), ADR-0012 (Solo runs as one process), ADR-0013 (Apple
   Silicon and Linux)
 
+> **Phases renumbered 2026-12-20 ([roadmap](../roadmap.md)):** Windows, which this record leaves for Phase 5, is now Phase 3.
+
 ## Context
 
 Phase 1 is done when one command installs Einsora on a fresh Mac or Linux box (roadmap). Until
@@ -109,7 +111,7 @@ explicit choice. The definitions are built by a pure function and tested as data
   PATH.
 - **Native workloads keep running when the service stops**, as when `einsora up` stops: they're in
   their own process groups on macOS, and Docker owns them on Linux.
-- **Windows isn't covered** (Phase 3).
+- **Windows isn't covered** (Phase 5).
 
 ## Alternatives considered
 

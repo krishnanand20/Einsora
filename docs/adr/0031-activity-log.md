@@ -6,6 +6,8 @@
 - **Builds on:** ADR-0015 (nothing hidden from its owner), ADR-0029 (teams and roles), ADR-0030
   (limits)
 
+> **Phases renumbered 2026-12-20 ([roadmap](../roadmap.md)):** Windows is now Phase 3, so the Datacenter, which this record calls Phase 3, is Phase 5; Postgres for larger Labs is built ([ADR-0043](0043-a-lab-on-postgres.md)), and retention isn't yet.
+
 ## Context
 
 ADR-0015 promised an activity log: every API action by every person in a team, each with its request
@@ -64,7 +66,7 @@ in both databases, as for workload timelines.
 - Failed sign-ins aren't in a team's log: an unknown email has no team, and recording guesses against
   a known account would tell anyone who can read the log which emails exist. The operator's log has
   them, with their addresses.
-- The log grows until retention is configurable (Phase 5), and until
+- The log grows until retention is configurable (Phase 3, with Postgres for larger Labs), and until
   then rows can't be pruned. An entry is a few hundred bytes; a busy class makes thousands a day, so
   years fit in SQLite. A member trying to fill the disk with refused requests is held to 30 entries a
   minute; one with real actions also spends their quota and their team's machines doing it.

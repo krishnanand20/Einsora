@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-10-22
 
+> **Phases renumbered 2026-12-20 ([roadmap](../roadmap.md)):** the orphan sweep below is the Datacenter's, now Phase 5.
+>
 > **Generalized 2026-10-23 ([ADR-0012](0012-deployment-profiles.md), [ADR-0013](0013-node-agent-and-apple-silicon.md)):** the store may be **SQLite or Postgres**, and the runtime may be **node agents or Kubernetes**. Mentions of customers and billing below are historical (ADR-0011: Tensora is free; usage is accounted, not billed). The principle (store owns intent, runtime owns runtime state, the controller reconciles) is unchanged.
 
 ## Context
@@ -22,7 +24,7 @@ is actually running.
 
 - An API compromise can't touch the cluster directly. The blast radius is the database.
 - The design is eventually consistent: users see `pending` and `provisioning`, so the UI polls.
-- Two sources of truth need a reconciler. Drift (objects without rows, or rows without objects) must be detected; an orphan sweep is planned for Phase 5.
+- Two sources of truth need a reconciler. Drift (objects without rows, or rows without objects) must be detected; an orphan sweep is planned for Phase 3.
 - `tensora dev` can run the whole loop in memory with a fake cluster, which makes development and tests fast.
 
 ## Alternatives considered

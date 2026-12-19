@@ -1,11 +1,13 @@
 # 0024. Keep workload output in the store, shipped by agents, and say what's missing
 
-- **Status:** Proposed (roadmap step 14; built for macos-native and sim; docker next)
+- **Status:** Proposed (roadmap step 14; built for macos-native and sim, and for docker by [ADR-0025](0025-bounded-driver-output.md))
 - **Date:** 2026-11-04
 - **Deciders:** Krishnanand
 - **Builds on:** ADR-0015 (logs and transparency: what's collected, for whom, 14 days), ADR-0016 (the
   agent protocol), ADR-0017 (native drivers)
 
+> **Phases renumbered 2026-12-20 ([roadmap](../roadmap.md)):** Windows is now Phase 3, so the Datacenter, which this record calls Phase 3, is Phase 5.
+>
 > **Amended by [ADR-0025](0025-bounded-driver-output.md):** Docker output is collected, local
 > prefixes are reclaimed with durable offsets, and deletion waits for asynchronous writers to stop.
 > Read errors retain output for retry; Docker history gaps are disclosed even when their size is unknown.
@@ -82,7 +84,7 @@ each stream's position and counts), and never trusts the agent with whose it is:
 - The export's `output_logs` has all of it that's kept, with each stream's counts.
 
 **Not collected, and said so:** the inside of VMs (ADR-0015), and runtimes that don't send output
-yet: the Kubernetes backend (Loki, Phase 5) and, until roadmap step 14b, the docker driver. Their
+yet: the Kubernetes backend (Loki, Phase 3) and, until roadmap step 14b, the docker driver. Their
 readers get a note saying so, never an empty page.
 
 ## Consequences
@@ -115,7 +117,7 @@ readers get a note saying so, never an empty page.
 - **The API reading the agent's files, or asking the agent:** breaks rule 1 and would need the machine
   to be reachable from the API.
 - **Loki (or another log service) in Solo:** a second service to install, run, and back up on every
-  laptop, for what a table holds. The Datacenter profile uses Loki, read through the same API (Phase 5).
+  laptop, for what a table holds. The Datacenter profile uses Loki, read through the same API (Phase 3).
 - **No size limit, only retention:** one chatty workload could fill a laptop's disk in a day.
 - **Server-sent events or WebSockets for follow:** a long poll works through every proxy and the
   existing auth, and the CLI and dashboard need nothing else.

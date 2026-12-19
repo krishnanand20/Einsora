@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-10-22
 
+> **Phases, 2026-12-20 ([roadmap](../roadmap.md)):** the Phase 3 below is the plan's before ADR-0012; an OpenAPI spec isn't in today's roadmap.
+>
 > **Still current.** Mentions of billing and customers below are historical (ADR-0011: Tensora is free). Since 2026-10-23 the Go binary also contains the node agent and must run on macOS (Apple Silicon) and Linux ([ADR-0013](0013-node-agent-and-apple-silicon.md)); the dashboard is embedded in it for Solo installs ([ADR-0012](0012-deployment-profiles.md)).
 
 ## Context
@@ -29,7 +31,7 @@ CLIs or Kubernetes Jobs, with JSON on stdout. The dashboard talks only to the pu
 - client-go is the native Kubernetes client, and Go builds a single static binary for distroless images.
 - Python code stays where its ecosystem is irreplaceable, and isn't on the request path.
 - There are three toolchains in CI. The Makefile and the per-component AGENTS.md files keep this manageable.
-- API types are duplicated between Go (`internal/api/json.go`) and TS (`web/src/api/types.ts`). If that drifts, generate an OpenAPI spec (not yet scheduled).
+- API types are duplicated between Go (`internal/api/json.go`) and TS (`web/src/api/types.ts`). If that drifts, generate an OpenAPI spec (Phase 3).
 
 ## Alternatives considered
 

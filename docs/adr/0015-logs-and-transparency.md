@@ -1,7 +1,9 @@
 # 0015. Logs and transparency: complete, exportable, nothing hidden except secrets
 
-- **Status:** Accepted (timeline, export, CLI, request IDs, and log file built; output logs built for macos-native, [ADR-0024](0024-workload-output.md); activity log built, [ADR-0031](0031-activity-log.md))
+- **Status:** Accepted (timeline, export, CLI, request IDs, and log file built; output logs built for macos-native and docker, [ADR-0024](0024-workload-output.md) and [ADR-0025](0025-bounded-driver-output.md); activity log built, [ADR-0031](0031-activity-log.md))
 - **Date:** 2026-10-24
+
+> **Phases renumbered 2026-12-20 ([roadmap](../roadmap.md)):** Windows is now Phase 3, so the Datacenter, which this record calls Phase 3, is Phase 5. Workload output from agents is built ([ADR-0024](0024-workload-output.md), [ADR-0025](0025-bounded-driver-output.md)).
 
 ## Context
 
@@ -16,7 +18,7 @@ withheld. Operators and hosts need the same for their side.
 | Stream | Contents | Who sees it | Status |
 |---|---|---|---|
 | **Workload timeline** | Every state change, with time, reason, and who triggered it, plus notes for decisions that don't change state (such as "retrying"). Includes placement and fallback decisions and why a workload is waiting. | The workload's tenant | **Built:** `GET /v1/workloads/{id}/events`, `tensora events` |
-| **Workload output** | stdout and stderr of notebooks, model servers, and jobs. Not collected from inside VMs (you have root, so read them over SSH), nor from guest workloads on community hosts beyond driver status lines ([observability](../architecture/observability.md#user-data-in-logs)). | The workload's tenant | Built on agents ([ADR-0024](0024-workload-output.md)); Loki in a datacenter (Phase 5) |
+| **Workload output** | stdout and stderr of notebooks, model servers, and jobs. Not collected from inside VMs (you have root, so read them over SSH), nor from guest workloads on community hosts beyond driver status lines ([observability](../architecture/observability.md#user-data-in-logs)). | The workload's tenant | Planned: agents (Phases 1–2), Loki in a datacenter (Phase 3) |
 | **Activity log** | Every API action by every person in a tenant: launches, stops, deletes, sign-ins, token changes, each with a request ID | The tenant's admins; a member, their own | Built ([ADR-0031](0031-activity-log.md)) |
 | **System logs** | Control plane and agent process logs (`slog`), with detail in debug mode | The operator; hosts for their own agent | **Built:** `TENSORA_LOG_LEVEL=debug`, `TENSORA_LOG_FILE` |
 

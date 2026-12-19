@@ -1,7 +1,7 @@
 # 0033. Request and token counts at the inference gateway
 
 - **Status:** Proposed (roadmap Phase 2, "built-in inference gateway": request and token counts built;
-  rate limits per key in [ADR-0034](0034-rate-limits-per-endpoint-key.md); request failover next)
+  rate limits per key in [ADR-0034](0034-rate-limits-per-endpoint-key.md); request failover built in [ADR-0038](0038-endpoint-replicas-and-request-failover.md))
 - **Date:** 2026-12-06
 - **Deciders:** Krishnanand
 - **Builds on:** ADR-0006 (account for allocation), ADR-0010 (the inference gateway), ADR-0011 (free

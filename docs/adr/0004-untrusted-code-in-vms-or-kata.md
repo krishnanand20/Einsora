@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-10-22
 
+> **Phases renumbered 2026-12-20 ([roadmap](../roadmap.md)):** the Kata gate below is the Datacenter's, now Phase 5.
+>
 > **Updated 2026-10-23 ([ADR-0011](0011-free-for-everyone.md), [ADR-0014](0014-sharing-idle-compute.md)):** Tensora is free and self-hosted, so nothing is "sold". *Untrusted* now means **invited and community users**, and "customers" below means users. The rule below still holds, and the per-driver trust matrix in [tenancy-and-isolation.md](../architecture/tenancy-and-isolation.md) applies it to Macs and node agents.
 
 ## Context
@@ -20,7 +22,7 @@ defend for hostile tenants.
 
 ## Consequences
 
-- **Kata + GPU passthrough must be validated before untrusted notebooks or endpoints are offered** (Phase 5 gate). Until then, external customers get VMs. Notebooks and endpoints are internal-only or offered with that risk accepted explicitly.
+- **Kata + GPU passthrough must be validated before untrusted notebooks or endpoints are offered** (Phase 3 gate). Until then, external customers get VMs. Notebooks and endpoints are internal-only or offered with that risk accepted explicitly.
 - VMs and Kata add overhead (boot time, memory). This is acceptable for GPU workloads that run for minutes to days.
 - The GPU Operator's sandbox features (vfio-manager, sandbox device plugin, and later the kata manager) are on the critical path.
 

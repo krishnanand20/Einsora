@@ -5,6 +5,8 @@
 - **Deciders:** Krishnanand
 - **Builds on:** ADR-0003 (the SDK is in Python, for ML users), ADR-0010 and ADR-0037 (`Idempotency-Key`, `Retry-After`, and clients that retry safely)
 
+> **Phases, 2026-12-20 ([roadmap](../roadmap.md)):** the Phase 3 below is ADR-0003's, from the plan before ADR-0012; an OpenAPI document isn't in today's roadmap.
+
 ## Context
 
 The product spec lists a Python SDK for M2 Lab. The people who launch notebooks and model endpoints
@@ -50,11 +52,11 @@ OpenAI and Anthropic SDKs use and `ml/` already does.
 - It isn't on PyPI yet: publishing needs the project's PyPI account (trusted publishing from the
   release workflow). Until then, `pip install ./sdk/python` from a checkout. CI builds the package.
 - A new API route or field means changing Go, TypeScript, and Python together. If that becomes the
-  usual cost, generate all three from an OpenAPI document (as ADR-0003 notes).
+  usual cost, generate all three from an OpenAPI document (ADR-0003's Phase 3 note).
 
 ## Alternatives considered
 
-- **Generate it from OpenAPI:** the API has no OpenAPI document yet, and writing one isn't scheduled.
+- **Generate it from OpenAPI:** the API has no OpenAPI document yet; writing one first is Phase 3.
 - **Pydantic models:** a large compiled dependency for parsing a few flat shapes the standard library handles.
 - **Sync and async clients from the start:** twice the surface to keep right for a first version
   whose users mostly work in notebooks and scripts.

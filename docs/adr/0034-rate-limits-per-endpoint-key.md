@@ -1,11 +1,13 @@
 # 0034. Rate limits per endpoint key
 
 - **Status:** Proposed (roadmap Phase 2, "built-in inference gateway": rate limits per key built;
-  request failover next)
+  request failover built in [ADR-0038](0038-endpoint-replicas-and-request-failover.md))
 - **Date:** 2026-12-06
 - **Deciders:** Krishnanand
 - **Builds on:** ADR-0010 (the inference gateway), ADR-0011 (free for everyone), ADR-0032 (endpoint
   keys), ADR-0033 (request and token counts)
+
+> **Phases renumbered 2026-12-20 ([roadmap](../roadmap.md)):** Windows is now Phase 3, so the Datacenter, which this record calls Phase 3, is Phase 5.
 
 ## Context
 
@@ -44,7 +46,7 @@ off on by themselves.
 - An admin can give each app a fair share of a shared model, and see on the Usage page which key hit
   its limit and how often, which says whether to raise it or add a replica (with failover, next).
 - Buckets live in the gateway's memory: a restart fills every bucket again, so a key may send one extra
-  burst after a restart. With several gateways (a datacenter's regional gateways, Phase 5), each would
+  burst after a restart. With several gateways (a datacenter's regional gateways, Phase 3), each would
   allow the full limit; sharing buckets between them (Redis or the database) is for then.
 - Limits are on requests, not tokens: a token limit would need the count before answering, which a
   model server reports only at the end (ADR-0033).

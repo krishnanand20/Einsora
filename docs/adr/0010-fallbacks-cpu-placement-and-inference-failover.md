@@ -3,6 +3,8 @@
 - **Status:** Accepted (placement fallback, CPU classes, `Idempotency-Key`, and `Retry-After` built, as [ADR-0037](0037-fallback-placement-and-safe-retries.md) settled them; gateway failover between an endpoint's replicas, CPU ones among them, built as [ADR-0038](0038-endpoint-replicas-and-request-failover.md) settled it; moving back from a fallback built as [ADR-0039](0039-moving-back-from-a-fallback.md) settled it; the shared pool, fallback models, and other regions are planned; see the roadmap)
 - **Date:** 2026-10-23
 
+> **Phases renumbered 2026-12-20 ([roadmap](../roadmap.md)):** the Phase 3 below is the old plan's. The gateway's keys, token counts, and rate limits were built in Phase 2 ([ADR-0032](0032-endpoint-api-keys.md), [ADR-0033](0033-request-and-token-counts.md), [ADR-0034](0034-rate-limits-per-endpoint-key.md)); choosing the Datacenter's regional gateway is Phase 5.
+>
 > **Updated 2026-12-19 ([ADR-0039](0039-moving-back-from-a-fallback.md)):** moving back is built. An endpoint moves back by itself, one replica at a time, never with nothing running: a replica on the class asked for takes the place of one on a fallback, and the endpoint itself restarts there while another replica serves. An endpoint alone with room only for itself isn't moved (it would pause); its timeline says so. Notebooks and VMs are offered the move in their timeline, once, and **Move back** (`einsora move-back`, the workload's page) restarts them; on the dashboard it's offered whenever one runs on a fallback.
 >
 > **Updated 2026-12-19 ([ADR-0038](0038-endpoint-replicas-and-request-failover.md)):** Part B's first two steps are built. An endpoint runs replicas, each a workload of its own, and a replica on a fallback (a CPU class, say) is the "CPU replica". The gateway tries replicas on the class asked for first, then those on fallbacks; it fails over on a connection failure, `429`, `502`, `503`, or `504`, only before the first byte, with a circuit breaker (3 failures, 30 seconds). Responses say which replica answered (`X-Einsora-Replica`, with `X-Einsora-Served-By: replica`). A time-to-first-token deadline isn't used: a long prompt can be slow to answer without being broken.
@@ -51,7 +53,7 @@ CPU inference is roughly 10–50× slower than GPU. The dashboard and API state 
 ### B. Inference request failover (API responses)
 
 A regional **inference gateway** sits in front of all endpoints. It's needed anyway for API keys,
-token metering, and rate limits (built in Phase 2: [ADR-0032](0032-endpoint-api-keys.md), [ADR-0033](0033-request-and-token-counts.md), [ADR-0034](0034-rate-limits-per-endpoint-key.md)). For each request it walks the endpoint's fallback chain:
+token metering, and rate limits (Phase 3). For each request it walks the endpoint's fallback chain:
 
 1. **Another healthy replica** of the same endpoint (automatic)
 2. **A CPU replica** of the same model, if the endpoint enabled CPU fallback
@@ -77,7 +79,7 @@ Rules:
 
 - **Data model:** workloads gain `fallback`, `fallback_after`, `requested_class`, and `placed_class`, and usage is accounted by `placed_class`. *(As built: the requested class keeps its API name, `gpu_class`; `fallback_after` is stored as `fallback_after_s`.)* Add these in the same change as `region` (ADR-0009), before real data exists.
 - **Catalog:** classes gain a `kind` (`gpu` or `cpu`). CPU capacity comes from CPU-node allocatable.
-- **New components:** CPU worker nodes in each region; the `tensora-vllm-cpu` ClusterServingRuntime; the regional inference gateway (Envoy-based or a small Go proxy, decided in Phase 5; in Solo and Lab it's the access proxy, [ADR-0032](0032-endpoint-api-keys.md)).
+- **New components:** CPU worker nodes in each region; the `tensora-vllm-cpu` ClusterServingRuntime; the regional inference gateway (Envoy-based or a small Go proxy, decided in Phase 3).
 - **Admission gets more complex:** fallback placement must not starve customers waiting for the requested class. A GPU freed up goes to queued GPU-requesters first, before promoting CPU-fallback endpoints.
 - **Product:** CPU instances also become a cheap product of their own (data prep, CPU inference for small models), which helps fill idle CPU in GPU servers.
 

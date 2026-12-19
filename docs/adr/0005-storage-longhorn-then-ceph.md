@@ -1,4 +1,4 @@
-# 0005. Use Longhorn and a small S3 store first, then Rook-Ceph from three nodes
+# 0005. Use Longhorn and a small S3 store first, then Rook-Ceph from Phase 2
 
 - **Status:** Accepted (the Datacenter's object store is still open)
 - **Date:** 2026-10-22

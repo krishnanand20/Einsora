@@ -1,6 +1,6 @@
 # 0012. Deployment profiles: Solo, Lab, and Datacenter
 
-- **Status:** Accepted (the SQLite store and `local` auth mode are built; the rest is planned, see the roadmap)
+- **Status:** Accepted (Solo and Lab are built: `einsora up` on SQLite or Postgres, `local` accounts, and agents joining over the network; the Datacenter profile's charts render and validate, and running it on hardware is Phase 5; see the roadmap)
 - **Date:** 2026-10-23
 - **Amends:** ADR-0001, ADR-0002, ADR-0008
 

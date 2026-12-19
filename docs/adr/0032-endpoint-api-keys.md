@@ -2,7 +2,7 @@
 
 - **Status:** Proposed (roadmap Phase 2, "built-in inference gateway": endpoint API keys built;
   request and token counts built in [ADR-0033](0033-request-and-token-counts.md); rate limits per key
-  in [ADR-0034](0034-rate-limits-per-endpoint-key.md); request failover next)
+  in [ADR-0034](0034-rate-limits-per-endpoint-key.md); request failover built in [ADR-0038](0038-endpoint-replicas-and-request-failover.md))
 - **Date:** 2026-12-05
 - **Deciders:** Krishnanand
 - **Builds on:** ADR-0010 (the inference gateway), ADR-0017 (the access proxy and endpoints), ADR-0029

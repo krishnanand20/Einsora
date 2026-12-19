@@ -3,6 +3,8 @@
 - **Status:** Accepted (in code: every workload, machine, and usage record has a region; the catalog lists regions; create takes `region`; each controller reconciles one region, `TENSORA_REGION`. Region-aware workload URLs and cross-region opt-in are planned; see the roadmap)
 - **Date:** 2026-10-23
 
+> **Phases renumbered 2026-12-20 ([roadmap](../roadmap.md)):** the regional buffer below (the old plan's Phase 4) is the Datacenter's, now Phase 5.
+>
 > **Reframed 2026-10-23 ([ADR-0011](0011-free-for-everyone.md), [ADR-0012](0012-deployment-profiles.md)):** Tensora is self-hosted software, not a cloud we operate or sell. Read "global control plane" as *the control plane of one deployment*, and "regional cell" as *one location within it* (a home, an office, a datacenter). Solo installs have one region, `local`. Statements below about selling worldwide or India as a first region **no longer apply**.
 
 ## Context
@@ -34,7 +36,7 @@ The rules:
 ## Consequences
 
 - **Implement it now, before real data exists.** Add a `region` column to `workloads`, a region list to the catalog with each GPU class's available regions, a required `region` field in the create API, region filters in the controller's store queries, and region in the API views and dashboard. Retrofitting this after launch would mean migrating live data and breaking the API.
-- A region outage affects only that region. A global outage stops new launches and the dashboard, but running workloads keep running, and their billing events are written once the controller reconnects. That needs a small local buffer in each regional controller (Phase 5).
+- A region outage affects only that region. A global outage stops new launches and the dashboard, but running workloads keep running, and their billing events are written once the controller reconnects. That needs a small local buffer in each regional controller (Phase 4).
 - **Account data is global, workload data is regional.** Strict-residency customers (EU, some governments) may later require account and personal data to be stored in-region too. That's a v2 option: regional Postgres for personally identifiable data, or a fully independent sovereign stack.
 - Where the global plane runs has legal weight (cross-border data transfers). Put it in a jurisdiction with clear transfer mechanisms, and document it in the privacy policy.
 - Quotas stay global per GPU class for now. Per-region quotas are added if abuse or capacity planning needs them.
