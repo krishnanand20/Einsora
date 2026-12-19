@@ -38,7 +38,7 @@ community pool, under strong host protections ([ADR-0014](docs/adr/0014-sharing-
 
 ```mermaid
 flowchart LR
-  user([User: dashboard · CLI · API]) --> cp
+  user([User: dashboard · CLI · Python SDK · API]) --> cp
   subgraph cp[Control plane · the einsora binary · Go]
     api[API + dashboard] --> store[(SQLite or Postgres)]
     ctrl[Controller] --> store
@@ -57,6 +57,7 @@ Details are in [docs/architecture/overview.md](docs/architecture/overview.md).
 ```
 controlplane/   Go: the einsora binary — API, controller, usage accounting, node agent, dashboard host
 ml/             Python: model validation, ingestion, endpoint benchmarks, GPU burn-in
+sdk/python/     Python: the SDK, a client for the API (the einsora package)
 web/            TypeScript: the dashboard
 deploy/         Datacenter profile: helmfile for cluster add-ons, cluster-config chart, einsora chart
 infra/          Datacenter profile: Ansible bootstrap for Linux GPU servers
@@ -127,6 +128,7 @@ hardware validation is pending.
 | | Built | Planned |
 |---|---|---|
 | Control plane | API, lifecycle, quotas, controller, usage accounting, SQLite, Postgres, and in-memory stores, Kubernetes backend, regions, machines, and placement in the data model, timeline and log export, workload output (`einsora logs`), CLI client, local accounts, `einsora up` (Solo, with the dashboard built in), in-process and network agents (enrollment, manual renewal and revocation), Mac native and Linux Docker drivers, endpoints with vLLM, MLX, and llama.cpp (GGUF, also on CPU), `einsora service` (launchd and systemd), the release pipeline (install script, .deb and .rpm, a Homebrew formula, Sigstore-signed checksums), the activity log, opt-in fallback placement on other classes (CPU among them), requests safe to send again (`Idempotency-Key`, `Retry-After`), endpoint replicas with request failover between them, moving back from a fallback, replicas that restart on their own, and backups that restore into SQLite or Postgres (`einsora backup`, `restore`) | the first full release, `v0.1.0` (`v0.1.0-rc.2` is out), mixed-machine verification, VM drivers, choosing a region, sharing |
+| Python SDK | Everything the CLI does, from Python, with the same retries and safety rules ([sdk/python](sdk/python/README.md)), tested against the real server on Python 3.11 to 3.15 | Publishing to PyPI, an async client |
 | ML layer | Model validator (safetensors and GGUF), ingestion and endpoint model fetching (one GGUF quantization per source), benchmarking, GPU burn-in (CUDA and Metal) | Live runs on Linux with CUDA |
 | Dashboard | Workload list, launch form (with fallbacks and replicas), workload timeline and full-log download, Machines page with enrollment, certificate status, renewal and revocation controls, teams and invites, limits and usage reports, the activity log, endpoint keys, built into the binary | Sharing |
 | Datacenter | Charts, add-ons, Ansible, runbooks (rendered and linted, not yet run on hardware) | Production validation |

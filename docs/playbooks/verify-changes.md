@@ -9,6 +9,7 @@ macOS (Apple Silicon) and Linux.
 | `controlplane/**` | `make lint-cp test-cp build-all` (`make test-cp-pg` too if `store/` or `migrations/` changed; the SQLite store's tests always run). If the gateway (`access/`), the hub (`cluster/agents/`), the agent transport or relay, the API's hot paths, or a store changed, `make load-test` too, and compare its numbers with `controlplane/README.md#load` |
 | `images/catalog.yaml` | `make test-cp` (the tests load the real catalog) |
 | `ml/**` | `make lint-ml test-ml` |
+| `sdk/python/**`, or an API response (`controlplane/internal/api`) | `make lint-sdk test-sdk` (needs Go: the tests build `einsora` and drive `einsora dev`) |
 | `web/**` | `make lint-web test-web` and `cd web && npm run build` |
 | `deploy/**` | `make deploy-check` |
 | `infra/**` | `cd infra/ansible && uvx ansible-lint --offline`, plus `shellcheck infra/scripts/*.sh` |

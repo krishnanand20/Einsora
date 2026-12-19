@@ -36,17 +36,18 @@ add('docs/roadmap.md', 'product/roadmap');
 add('docs/glossary.md', 'product/glossary');
 add('CONTRIBUTING.md', 'contributing', { order: 0 });
 add('AGENTS.md', 'contributing/agents', { title: 'Instructions for AI agents', label: 'AI agents', order: 1 });
-for (const [dir, label] of [
+for (const [dir, label, slug = dir] of [
 	['controlplane', 'Control plane'],
 	['ml', 'ML layer'],
+	['sdk/python', 'Python SDK', 'python-sdk'],
 	['web', 'Dashboard'],
 	['deploy', 'Datacenter deploy'],
 	['infra', 'Server bootstrap'],
 	['images', 'Images and catalog'],
 ]) {
-	add(`${dir}/README.md`, `components/${dir}`, { label });
+	add(`${dir}/README.md`, `components/${slug}`, { label });
 	if (existsSync(join(root, dir, 'AGENTS.md'))) {
-		add(`${dir}/AGENTS.md`, `contributing/rules/${dir}`, { title: `${label}: rules for contributors and agents`, label });
+		add(`${dir}/AGENTS.md`, `contributing/rules/${slug}`, { title: `${label}: rules for contributors and agents`, label });
 	}
 }
 for (const f of md('docs/architecture')) {

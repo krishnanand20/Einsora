@@ -72,7 +72,7 @@ Moving up a profile is a backup and restore (`einsora backup`, `einsora restore`
 
 ```mermaid
 flowchart TB
-  user([User: dashboard · CLI · API])
+  user([User: dashboard · CLI · Python SDK · API])
   subgraph CP["Control plane: the einsora binary"]
     api[API + dashboard]
     ctrl[Controller]

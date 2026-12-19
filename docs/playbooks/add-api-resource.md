@@ -60,6 +60,7 @@ Add `internal/service/<resource>.go`:
 - Update `web/src/api/types.ts` and `web/src/api/client.ts`, plus a page or component if the resource is user-facing.
 - Update [control-plane.md](../architecture/control-plane.md) (lifecycle, API conventions) and `controlplane/README.md` (endpoint list).
 - If users need it from a terminal, add a method to `internal/client` and a command to `cmd/einsora/client.go`, with a test against the real API.
+- Give the Python SDK the same: add the answer to `responseShapes` and run `go test ./internal/api -run TestResponseFields -update`, then add its type to `sdk/python/src/einsora/types.py` and, for a route an API token may use, a method with a test against the real server, another team's object included ([sdk/python/AGENTS.md](../../sdk/python/AGENTS.md)).
 - If it has history users should see, make it readable and exportable ([logs and transparency](../architecture/logs-and-transparency.md)).
 
 ## 8. Verify

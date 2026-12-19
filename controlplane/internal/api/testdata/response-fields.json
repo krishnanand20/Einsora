@@ -1,0 +1,241 @@
+{
+  "Accelerator": [
+    "count",
+    "kind",
+    "memory_mib",
+    "model"
+  ],
+  "Access": [
+    "expires_at",
+    "url"
+  ],
+  "AccountLimit": [
+    "email",
+    "gpu_class",
+    "in_use",
+    "max_gpus",
+    "user_id"
+  ],
+  "ActivityEntry": [
+    "action",
+    "actor",
+    "at",
+    "credential",
+    "detail",
+    "error",
+    "id",
+    "request_id",
+    "status",
+    "target",
+    "user_id"
+  ],
+  "ActivityPage": [
+    "items",
+    "next_before"
+  ],
+  "AgentCertificate": [
+    "expires_at",
+    "revoked_at",
+    "status"
+  ],
+  "Catalog": [
+    "gpu_classes",
+    "images",
+    "regions"
+  ],
+  "EndpointKey": [
+    "created_at",
+    "created_by",
+    "expires_at",
+    "id",
+    "key",
+    "last_used_at",
+    "name",
+    "prefix",
+    "requests_per_minute",
+    "revoked_at"
+  ],
+  "Event": [
+    "at",
+    "attempt",
+    "from",
+    "id",
+    "machine_id",
+    "placed_class",
+    "reason",
+    "to"
+  ],
+  "GPUClass": [
+    "accelerator",
+    "display_name",
+    "id",
+    "regions",
+    "supports_vm",
+    "vram_gb"
+  ],
+  "Image": [
+    "description",
+    "display_name",
+    "id",
+    "kind",
+    "runtimes"
+  ],
+  "Invite": [
+    "accepted_at",
+    "created_at",
+    "email",
+    "expires_at",
+    "id",
+    "revoked_at",
+    "role",
+    "token"
+  ],
+  "Machine": [
+    "accelerators",
+    "agent_certificate",
+    "arch",
+    "cpus",
+    "created_at",
+    "id",
+    "last_seen_at",
+    "memory_mib",
+    "name",
+    "os",
+    "region",
+    "sharing",
+    "status",
+    "workloads"
+  ],
+  "Me": [
+    "auth_mode",
+    "email",
+    "role",
+    "subject",
+    "tenant"
+  ],
+  "Member": [
+    "created_at",
+    "disabled_at",
+    "email",
+    "id",
+    "role"
+  ],
+  "OutputChunk": [
+    "at",
+    "id",
+    "redactions",
+    "stream",
+    "text"
+  ],
+  "OutputPage": [
+    "collected",
+    "items",
+    "next",
+    "notes"
+  ],
+  "Quota": [
+    "gpu_class",
+    "per_person_max_gpus",
+    "team",
+    "you"
+  ],
+  "Quotas": [
+    "accounts",
+    "items"
+  ],
+  "Region": [
+    "display_name",
+    "id"
+  ],
+  "RequestsReport": [
+    "from",
+    "items",
+    "to"
+  ],
+  "RequestsRow": [
+    "account",
+    "completion_tokens",
+    "errors",
+    "key_id",
+    "key_name",
+    "key_prefix",
+    "limited",
+    "prompt_tokens",
+    "requests",
+    "unreported",
+    "via",
+    "workload",
+    "workload_id"
+  ],
+  "Runtime": [
+    "accelerators",
+    "model_format",
+    "server"
+  ],
+  "Team": [
+    "created_at",
+    "name",
+    "slug",
+    "tier"
+  ],
+  "TeamLimit": [
+    "in_use",
+    "max_gpus"
+  ],
+  "TeamUsage": [
+    "gpu_class",
+    "gpu_seconds",
+    "seconds",
+    "team",
+    "workloads"
+  ],
+  "TeamsUsageReport": [
+    "from",
+    "items",
+    "to"
+  ],
+  "UsageReport": [
+    "from",
+    "items",
+    "to"
+  ],
+  "UsageRow": [
+    "email",
+    "gpu_class",
+    "gpu_seconds",
+    "region",
+    "seconds",
+    "user_id",
+    "workloads"
+  ],
+  "Workload": [
+    "created_at",
+    "created_by",
+    "driver",
+    "fallback",
+    "fallback_after",
+    "gpu_class",
+    "gpu_count",
+    "id",
+    "image_id",
+    "kind",
+    "machine_id",
+    "name",
+    "placed_class",
+    "region",
+    "replaces",
+    "replica",
+    "replica_of",
+    "replicas",
+    "restart_at",
+    "restarting",
+    "restarts",
+    "state",
+    "updated_at"
+  ],
+  "YourLimit": [
+    "in_use",
+    "max_gpus",
+    "own"
+  ]
+}

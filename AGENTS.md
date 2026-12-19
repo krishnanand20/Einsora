@@ -30,6 +30,7 @@ guests from each other, and be honest that hosts can see guest data. See
 |---|---|---|
 | `controlplane/` | The `einsora` binary: REST API, controller, usage accounting (`metering`), the node agent (in-process for Solo) and its drivers, and `einsora up`; the inference gateway is planned. Must build for linux/amd64, linux/arm64, and darwin/arm64. | Go 1.27, stdlib `net/http`, pgx, modernc.org/sqlite (pure Go), client-go, goose, golangci-lint |
 | `ml/` | ML layer: model validation (safetensors and GGUF), ingestion, endpoint benchmarking, GPU burn-in (CUDA and Metal) | Python 3.12, uv, ruff, mypy, pytest |
+| `sdk/python/` | The Python SDK ([ADR-0042](docs/adr/0042-a-python-sdk.md)): the `einsora` package, a client for the `/v1` API that behaves like the CLI | Python 3.11+, httpx, uv, ruff, mypy, pytest |
 | `web/` | Dashboard (to be embedded in the binary for Solo) | TypeScript, React, Vite, TanStack Query |
 | `deploy/` | **Datacenter profile:** cluster add-ons (helmfile), `cluster-config` chart, `einsora` chart | Helm, helmfile, Kustomize |
 | `infra/` | **Datacenter profile:** Linux server bootstrap (OS, IOMMU/VFIO, k3s, WireGuard) | Ansible, bash |
@@ -46,7 +47,7 @@ Run from the repo root (`make help` lists everything):
 - `make setup` — install dev dependencies for all components
 - `make dev` — **all-in-one local stack**: API + controller + usage accounting in one process, in-memory store, fake backend, seeded tenants. No GPU, Kubernetes, or Docker needed. Runs on macOS and Linux. API on `:8080`.
 - `make web-dev` — dashboard on `:5173`, proxied to the local API
-- `make test` — all tests (`make test-cp`, `make test-ml`, `make test-web` for one component)
+- `make test` — all tests (`make test-cp`, `make test-ml`, `make test-sdk`, `make test-web` for one component; `test-sdk` builds `einsora` and drives `einsora dev`, so it needs Go)
 - `make lint` — gofmt, go vet, golangci-lint, ruff, mypy, tsc, yamllint
 - `make build-all` — cross-compile `einsora` for linux/amd64, linux/arm64, and darwin/arm64
 - `make load-test` — the gateway, API, agent syncs, and relay under many clients at once, on SQLite: throughput and latency, and a failure if any count, limit, or connection doesn't add up (CI runs it briefly)
@@ -86,7 +87,8 @@ touched and report the actual output. If a tool is missing, say so — do not cl
 
 - **Go:** `gofmt`/`goimports`; `context.Context` first parameter; wrap errors with `fmt.Errorf("...: %w", err)`; domain errors from `internal/domain/errors.go`; table-driven tests; no package-level mutable state; everything under `internal/`. CGO-free, so cross-compiles stay trivial.
 - **Python (ml/):** type hints everywhere (mypy strict), ruff, pytest. Heavy deps (`torch`, `mlx`) are optional extras and imported lazily.
-- **TypeScript (web/):** strict mode; API types in `web/src/api/types.ts` mirror the Go JSON shapes — update both together.
+- **Python SDK (sdk/python/):** behaves exactly like the CLI's Go client (retries, `Idempotency-Key`, the token only over HTTPS); one dependency, `httpx`; Python 3.11+ ([sdk/python/AGENTS.md](sdk/python/AGENTS.md)).
+- **TypeScript (web/):** strict mode; API types in `web/src/api/types.ts` mirror the Go JSON shapes, as the Python SDK's `types.py` does — update all three together. `TestResponseFields` (`controlplane/internal/api`) lists every field, and the SDK's tests fail until its types match ([ADR-0042](docs/adr/0042-a-python-sdk.md)).
 - **API:** JSON over HTTP, versioned under `/v1`. Errors are `{"error": {"code", "message", "request_id"}}`, and every response carries a server-generated `X-Request-ID`; log it with every request-scoped line. Responses never expose runtime internals (node names, object names, IPs, host paths).
 - **Config:** environment variables prefixed `EINSORA_` (see `.env.example`). No secrets in code, values files, tests, or docs.
 - **Kubernetes/Helm (Datacenter):** pin every chart and image version; never `latest`.

@@ -8,10 +8,11 @@ export
 CP  := controlplane
 ML  := ml
 WEB := web
+SDK := sdk/python
 
-# macOS can mark ml/.venv hidden (seen with repos in iCloud-synced folders), and Python 3.12+ then
+# macOS can mark a .venv hidden (seen with repos in iCloud-synced folders), and Python 3.12+ then
 # ignores its .pth files, so `import einsora_ml` fails. Clear the flag before running Python tools.
-UNHIDE_VENV   = if [ "$$(uname)" = Darwin ] && [ -d $(ML)/.venv ]; then chflags -R nohidden $(ML)/.venv; fi
+UNHIDE_VENV   = for d in $(ML) $(SDK); do if [ "$$(uname)" = Darwin ] && [ -d $$d/.venv ]; then chflags -R nohidden $$d/.venv; fi; done
 
 PG_URL        ?= postgres://einsora:einsora@localhost:5432/einsora?sslmode=disable
 GOLANGCI_LINT ?= golangci-lint
@@ -52,6 +53,7 @@ doctor: ## Check that the tools Einsora needs are installed (macOS or Linux)
 setup: doctor ## Install dev dependencies for all components
 	cd $(CP) && go mod download
 	cd $(ML) && uv sync
+	cd $(SDK) && uv sync
 	@$(UNHIDE_VENV)
 	cd $(WEB) && npm install
 	cd site && npm install
@@ -82,8 +84,8 @@ migrate: ## Apply DB migrations to $$EINSORA_DATABASE_URL
 	cd $(CP) && go run ./cmd/einsora migrate
 
 # ---------------------------------------------------------------- test
-.PHONY: test test-cp test-cp-pg test-ml test-web test-packaging release-check load-test
-test: test-cp test-ml test-web test-packaging ## Run all tests
+.PHONY: test test-cp test-cp-pg test-ml test-sdk test-web test-packaging release-check load-test
+test: test-cp test-ml test-sdk test-web test-packaging ## Run all tests
 
 test-cp: ## Go tests (in-memory store; Postgres tests skip without EINSORA_TEST_DATABASE_URL)
 	cd $(CP) && go test ./...
@@ -99,6 +101,10 @@ test-ml: ## Python ML layer tests
 	@$(UNHIDE_VENV)
 	cd $(ML) && uv run pytest
 
+test-sdk: ## Python SDK tests, including against `einsora dev` built from this checkout (needs Go)
+	@$(UNHIDE_VENV)
+	cd $(SDK) && uv run pytest
+
 test-web: ## Dashboard tests
 	cd $(WEB) && npm test
 
@@ -111,8 +117,8 @@ release-check: ## Check .goreleaser.yaml and build a release snapshot into dist/
 	goreleaser release --snapshot --clean --skip=sign,sbom
 
 # ---------------------------------------------------------------- lint / format
-.PHONY: lint lint-cp lint-ml lint-web lint-yaml fmt
-lint: lint-cp lint-ml lint-web lint-yaml ## Run all linters
+.PHONY: lint lint-cp lint-ml lint-sdk lint-web lint-yaml fmt
+lint: lint-cp lint-ml lint-sdk lint-web lint-yaml ## Run all linters
 
 lint-cp:
 	cd $(CP) && test -z "$$(gofmt -l .)" || (gofmt -l . && echo 'run: make fmt' && exit 1)
@@ -124,6 +130,10 @@ lint-ml:
 	@$(UNHIDE_VENV)
 	cd $(ML) && uv run ruff check . && uv run ruff format --check . && uv run mypy
 
+lint-sdk:
+	@$(UNHIDE_VENV)
+	cd $(SDK) && uv run ruff check . && uv run ruff format --check . && uv run mypy
+
 lint-web:
 	cd $(WEB) && npm run typecheck
 
@@ -134,6 +144,7 @@ fmt: ## Format all code
 	cd $(CP) && gofmt -w .
 	@$(UNHIDE_VENV)
 	cd $(ML) && uv run ruff format . && uv run ruff check --fix .
+	cd $(SDK) && uv run ruff format . && uv run ruff check --fix .
 
 # ---------------------------------------------------------------- deploy (render only, never applies)
 .PHONY: deploy-check

@@ -75,6 +75,9 @@ jobs:
       - name: ml tests (darwin/arm64)
         working-directory: ml
         run: uv sync --frozen && uv run pytest
+      - name: Python SDK tests (darwin/arm64), against einsora dev built from this commit
+        working-directory: sdk/python
+        run: uv sync --frozen && uv run pytest
       - name: install script (macOS's own tools)
         run: make test-packaging
       - name: Homebrew formula, built and installed from this commit
@@ -96,6 +99,30 @@ jobs:
       - run: uv run ruff check . && uv run ruff format --check .
       - run: uv run mypy
       - run: uv run pytest
+
+  # The Python SDK (ADR-0042), on the oldest and newest Python it supports. Its tests build the
+  # einsora server from this commit and drive it, so the job needs Go too.
+  sdk:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.15"]
+    defaults:
+      run:
+        working-directory: sdk/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: controlplane/go.mod
+          cache-dependency-path: controlplane/go.sum
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen --python ${{ matrix.python }}
+      - run: uv run ruff check . && uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run pytest
+      - name: build the package (sdist and wheel; nothing is published)
+        run: uv build
 
   web:
     runs-on: ubuntu-latest

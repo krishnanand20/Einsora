@@ -14,7 +14,6 @@ The subcommand picks the role:
 | `einsora restore <file>` | Loads a backup into an empty SQLite or Postgres database, in one transaction, and migrates it to this version ([runbook](../docs/runbooks/backup-and-restore.md)) | An empty database: `einsora up`'s, or `EINSORA_DATABASE_URL` | Built |
 | `einsora dev` | API, controller, and usage accounting in one process with seeded tenants | Nothing | Built |
 | `einsora setup -email you@example.com` | Creates the first account, the machine's owner, for `EINSORA_AUTH_MODE=local`, with a trusted tenant and a quota on every class. Asks for the password without echoing it (or `-password-stdin`). Refused once an account exists. With `-reset-password`, sets a new password for an existing account and signs it out everywhere: the way back in, since there's no email reset. | A store | Built |
-| `einsora up` | Solo: everything in one process, with SQLite and the embedded dashboard | Nothing | Planned |
 | `einsora agent` | Node agent on other machines (Linux, macOS), joining over the network | HTTPS server URL, pinned CA fingerprint and a short-lived enrollment token | Built; see [Lab agents](../docs/runbooks/lab-agents.md) |
 
 The same binary is a **CLI client** for a running API ([logs and transparency](../docs/architecture/logs-and-transparency.md)):

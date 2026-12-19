@@ -47,6 +47,8 @@ web/dist/
 
 # GoReleaser's output (make release-check, and the release workflow)
 /dist/
+# The Python SDK built (uv build)
+sdk/python/dist/
 
 # Ansible
 *.retry
