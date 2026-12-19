@@ -4,14 +4,16 @@
 
 | Data | Where | Notes |
 |---|---|---|
-| Control plane store | SQLite file in the data directory, or Postgres for larger Labs | `einsora backup` (planned) takes a consistent copy |
+| Control plane store | SQLite file in the data directory, or Postgres for larger Labs | `einsora backup` takes a consistent copy while Einsora runs, and `einsora restore` loads it into SQLite or Postgres ([ADR-0041](../adr/0041-backups-that-restore-into-sqlite-or-postgres.md), [runbook](../runbooks/backup-and-restore.md)) |
 | Data directory | macOS: `~/Library/Application Support/Einsora`. Linux: `/var/lib/einsora` (service) or `~/.local/share/einsora` (user). | Planned |
 | Workload disks (VM images, notebook workspaces) | Local disk on the machine that runs the workload | **No replication.** A workload is tied to its machine's disk. |
 | Model cache | One per machine, deduplicated by sha256 and shared between workloads | Validated before first use |
 | Disk caps | Per workload, and a total for guests on shared machines (ADR-0014) | Planned |
 
-**Durability:** a Solo or Lab machine's disk is as safe as the machine. Back up the store, and keep
-anything precious off community hosts.
+**Durability:** a Solo or Lab machine's disk is as safe as the machine. Back up the store with
+`einsora backup` and keep copies off the machine, copy the agent CA once, separately (a backup
+leaves its private key out), and keep anything precious off community hosts. Workloads' own disks
+aren't in a backup.
 
 ## Datacenter (Kubernetes)
 

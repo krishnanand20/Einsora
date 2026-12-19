@@ -157,11 +157,14 @@ func sidecarNames(path string) []string {
 }
 
 func connect(path string, checked os.FileInfo) (*sql.DB, error) {
-	dsn := path + "?" + url.Values{
-		// recursive_triggers makes INSERT OR REPLACE fire the append-only DELETE trigger too.
-		"_pragma": {"foreign_keys(1)", "recursive_triggers(1)", "busy_timeout(15000)", "journal_mode(WAL)"},
-		"_txlock": {"immediate"},
-	}.Encode()
+	// recursive_triggers makes INSERT OR REPLACE fire the append-only DELETE trigger too.
+	return open(path, checked, "immediate", "foreign_keys(1)", "recursive_triggers(1)", "busy_timeout(15000)", "journal_mode(WAL)")
+}
+
+// open opens the checked file with pragmas, beginning transactions with txlock (immediate, to
+// write; deferred, to read a snapshot), on one connection.
+func open(path string, checked os.FileInfo, txlock string, pragmas ...string) (*sql.DB, error) {
+	dsn := path + "?" + url.Values{"_pragma": pragmas, "_txlock": {txlock}}.Encode()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %s: %w", path, err)

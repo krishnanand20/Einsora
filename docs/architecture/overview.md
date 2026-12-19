@@ -46,7 +46,8 @@ flowchart LR
 ```
 
 One binary (`einsora`) provides the control plane, the agent, and the dashboard in every profile.
-Moving up a profile is a backup and restore (`einsora backup`, `einsora restore`), not a rebuild.
+Moving up a profile is a backup and restore (`einsora backup`, `einsora restore`), not a rebuild
+([ADR-0041](../adr/0041-backups-that-restore-into-sqlite-or-postgres.md)).
 
 ## Components
 

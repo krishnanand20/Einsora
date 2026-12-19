@@ -9,8 +9,9 @@ darwin/arm64** (rule 11): run `make build-all` from the repo root.
 
 ```
 cmd/einsora/            main: wiring only. Server subcommands: up (Solo: everything in one process) | service | api | controller |
-                        metering | migrate | seed | dev | agent | enroll-token (planned: gateway | backup | restore). up.go: the
+                        metering | migrate | seed | dev | agent | enroll-token | backup | restore (planned: gateway). up.go: the
                         data directory per OS, Solo's defaults, and the first-run account
+                        backup.go: einsora backup and restore, on einsora up's database unless EINSORA_DATABASE_URL names one (ADR-0041)
                         client.go: CLI client commands workloads | machines | catalog | launch | stop | start | delete | events | logs | export
                         client_teams.go: teams | members | invites (ADR-0029); client_quotas.go: quotas | usage (ADR-0030);
                         client_activity.go: activity (ADR-0031); client_keys.go: keys and their rate limits (ADR-0032, ADR-0034)
@@ -23,6 +24,8 @@ internal/store/         Store/Queries interfaces
   pgstore/              Postgres implementation (pgx), plus Migrate()
   sqlitestore/          SQLite implementation for Solo and Lab (modernc.org/sqlite: pure Go, no CGO)
   storetest/            conformance suite every implementation must pass
+  backup/               backups (ADR-0041): every table as JSON Lines in one zip with a manifest, written from a Source
+                        and restored into a Target, which sqlitestore and pgstore provide; Tables lists what a backup holds
 internal/service/       business operations, tenant-scoped; Transition() is the single path for state changes
                         teams.go: teams, roles, invites, members, and who sees which workload (ADR-0029)
                         quotas.go, usage.go: GPU limits per team, person, and account, and usage reports (ADR-0030)
@@ -93,7 +96,7 @@ told); and `domain` imports nothing internal.
 ## Rules specific to this module
 
 - **New store method:** add it to `store.Queries`, implement it in **every** store (memstore, pgstore, and sqlitestore), and add a case to `storetest`. Tenant-scoped methods take `tenantID` and filter by it.
-- **Schema change:** add `migrations/postgres/NNNNN_*.sql` and the same change in `migrations/sqlite/NNNNN_*.sql` (`TestDialectsMatch` checks both exist), and update `storetest.SchemaColumns` and `SchemaIndexes` (both stores' tests compare their schema with them). Never edit an applied migration. SQLite tables are `STRICT`, UUIDs are text, and times are fixed-width UTC text, so text order is time order (ADR-0012).
+- **Schema change:** add `migrations/postgres/NNNNN_*.sql` and the same change in `migrations/sqlite/NNNNN_*.sql` (`TestDialectsMatch` checks both exist), and update `storetest.SchemaColumns` and `SchemaIndexes` (both stores' tests compare their schema with them). Never edit an applied migration. SQLite tables are `STRICT`, UUIDs are text, and times are fixed-width UTC text, so text order is time order (ADR-0012). Put a new table or column in `backup.Tables`, with its type, or a table in `backup.Skips` with why (`TestTablesMatchTheSchema` fails otherwise); a table goes after those it refers to. Once released, a table's place in `Tables` or `Skips` is part of the backup format: a restore checks backups against both, so retiring a table must keep older backups restorable (keep its name in `Skips`, for one).
 - **SQLite runs one transaction at a time** (one connection, `BEGIN IMMEDIATE`). That replaces Postgres's row locks, so never hold a transaction open while waiting on something else, never start one inside another, and keep transactions short: another process sharing the file waits at most 15 seconds.
 - **The SQLite file is private:** it and its `-wal`, `-shm`, and `-journal` files must be `0600` regular files, in a directory others can't write to. Paths are resolved to absolute file paths; `:memory:` and `file:` URIs are refused, because SQLite would read them as something other than the file that was checked. Keep `workload_events` append-only (a trigger enforces this).
 - **New cluster kind:** add the builder in `manifests/`, add the GVK to `kube.allowed`, and add the RBAC rule in `deploy/charts/einsora/templates/controller.yaml`. `TestBuildersOnlyEmitAllowedKinds` fails if the allowlist is missing an entry.

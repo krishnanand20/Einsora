@@ -78,6 +78,14 @@ Server commands:
               create the first account, the machine's owner, for EINSORA_AUTH_MODE=local; asks for
               the password without echoing it (or reads one line from stdin). Without
               EINSORA_DATABASE_URL, it uses the same database as einsora up
+  backup [-o file]
+              copy everything in the store into one new file, readable only by you, while Einsora
+              runs (einsora-backup-<time>.zip here, unless -o names one; -o - writes to stdout).
+              Sign-ins and the agent CA's private key aren't in it. Without EINSORA_DATABASE_URL,
+              it backs up einsora up's database
+  restore <file>
+              load a backup into an empty database (EINSORA_DATABASE_URL, or einsora up's), SQLite
+              or Postgres whichever it came from, and bring it up to this version
   dev         api + controller + metering in one process with seeded data; uses an in-memory
               store unless EINSORA_DATABASE_URL is set (postgres://… or sqlite:<path>)
 
@@ -185,6 +193,10 @@ func main() {
 		err = runEnrollmentToken(ctx, args, os.Stdout)
 	case cmd == "setup":
 		err = runSetup(ctx, args, os.Stdin, os.Stdout)
+	case cmd == "backup":
+		err = runBackup(ctx, args, os.Stdout, os.Stderr, time.Now())
+	case cmd == "restore":
+		err = runRestore(ctx, args, os.Stdout)
 	case cmd == "up":
 		err = runUp(ctx, args, os.Stdin, os.Stdout)
 	case cmd == "service":

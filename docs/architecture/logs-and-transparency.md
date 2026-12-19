@@ -16,6 +16,7 @@ Nothing is hidden except secrets, and every redaction is reported ([ADR-0015](..
 | **A member** | Your own actions: what you did through Einsora, refused ones too, with request IDs ([below](#the-activity-log)) | `einsora activity`, `einsora activity export` | **Activity** | `GET /v1/activity`, `GET /v1/activity/export` |
 | **A team admin** | The activity log: everything anyone in the team did ([below](#the-activity-log)) | `einsora activity [-member …]`, `einsora activity export` | **Activity**, **Download log** | `GET /v1/activity`, `GET /v1/activity/export` |
 | **An operator** | Every log line from the control plane and agents, at any detail level | `EINSORA_LOG_LEVEL=debug`, `EINSORA_LOG_FILE=/path` | — | — |
+| **An operator** | Everything in the store, every team's: workloads, timelines, output, usage, and activity, in a backup ([ADR-0041](../adr/0041-backups-that-restore-into-sqlite-or-postgres.md)) | `einsora backup` on the server | — | — |
 | **Anyone with an error** | A request ID that finds the exact log lines | Printed with every CLI error | Shown in error messages | `X-Request-ID` header, `request_id` in error bodies |
 
 A member's view stops at their own workloads: another member's workload, like another team's, is not
