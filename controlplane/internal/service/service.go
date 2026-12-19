@@ -172,7 +172,13 @@ func (s *Service) StopWorkload(ctx context.Context, p domain.Principal, id uuid.
 			return ""
 		}
 		all := append([]*domain.Workload{w}, ptrs(rs)...)
-		if !slices.ContainsFunc(all, func(r *domain.Workload) bool { return stopTo(r.State) != "" }) {
+		// Stopping ends moving back (ADR-0039): a restart not yet begun is called off, and a replica
+		// taking another's place is removed, so the endpoint starts again as it was. One already
+		// starting again is stopped like any other.
+		ends := func(r *domain.Workload) bool {
+			return r.Restarting && r.State == domain.StateStopping || r.TakingPlace() && r.State != domain.StateDeleting
+		}
+		if !slices.ContainsFunc(all, ends) && !slices.ContainsFunc(all, func(r *domain.Workload) bool { return stopTo(r.State) != "" }) {
 			if len(rs) > 0 {
 				return domain.Errorf(domain.CodeInvalidTransition, "none of this endpoint's replicas is waiting, provisioning, or running")
 			}
@@ -180,7 +186,23 @@ func (s *Service) StopWorkload(ctx context.Context, p domain.Principal, id uuid.
 		}
 		reason := "stop requested by " + p.Actor()
 		for _, r := range all {
-			if to := stopTo(r.State); to != "" {
+			to := stopTo(r.State)
+			if r.Restarting && (r.State == domain.StateStopping || to != "") {
+				// Only as it was read: one that has started again since is a conflict, not called off.
+				if err := q.SetRestarting(ctx, r.TenantID, r.ID, r.State, false); err != nil {
+					return err
+				}
+				r.Restarting = false
+				if err := Note(ctx, q, *r, reason+": it won't start again to move back", s.now()); err != nil {
+					return err
+				}
+			}
+			switch {
+			case r.TakingPlace() && r.State != domain.StateDeleting:
+				if err := Transition(ctx, q, r, domain.StateDeleting, "removed: "+reason+", which ends moving back from a fallback", s.now()); err != nil {
+					return err
+				}
+			case to != "":
 				if err := Transition(ctx, q, r, to, reason, s.now()); err != nil {
 					return err
 				}

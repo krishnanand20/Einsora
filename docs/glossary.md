@@ -40,6 +40,7 @@
 | **Metal** | Apple's GPU API, used by MLX, llama.cpp, and PyTorch's MPS backend |
 | **MetalLB** | Gives bare-metal clusters LoadBalancer IPs (Datacenter) |
 | **Metered** | The workload states whose time is counted by usage accounting (`running`) |
+| **Move back** | Moving a workload from a fallback to the class it asked for, once that has room. An endpoint moves by itself, one replica at a time, never with nothing running; a notebook or VM restarts when its user asks (ADR-0039). |
 | **MIG** | Multi-Instance GPU: hardware partitioning of A100, H100, and later cards |
 | **MLX** | Apple's array framework for machine learning on Apple Silicon. Uses safetensors weights. |
 | **Notarization** | Apple's check of a macOS program before Gatekeeper lets it run when it arrives with the quarantine flag (from a browser or a Homebrew cask). It needs a paid Apple Developer Program membership, so Einsora's builds aren't notarized: install them with the script or the Homebrew formula (ADR-0023). |

@@ -28,10 +28,11 @@ const (
 // routes that answer with a token, a key, or a link never take one. Any other route refuses the
 // header, rather than ignore it and leave a client thinking it's safe to send again.
 var idempotentRoutes = map[string]bool{
-	"POST /v1/workloads":            true,
-	"POST /v1/workloads/{id}/stop":  true,
-	"POST /v1/workloads/{id}/start": true,
-	"POST /v1/workloads/{id}/scale": true,
+	"POST /v1/workloads":                true,
+	"POST /v1/workloads/{id}/stop":      true,
+	"POST /v1/workloads/{id}/start":     true,
+	"POST /v1/workloads/{id}/scale":     true,
+	"POST /v1/workloads/{id}/move-back": true,
 }
 
 // refuseIdempotencyKeys answers 400 to a request with an Idempotency-Key for a route that doesn't
@@ -41,7 +42,7 @@ func (s *Server) refuseIdempotencyKeys(mux *http.ServeMux) http.Handler {
 		if _, sent := r.Header[IdempotencyKeyHeader]; sent {
 			if _, pattern := mux.Handler(r); pattern != "" && !idempotentRoutes[pattern] {
 				s.writeError(w, r, domain.Errorf(domain.CodeInvalid,
-					"%s isn't accepted here: only when launching, stopping, starting, or scaling a workload", IdempotencyKeyHeader))
+					"%s isn't accepted here: only when launching, stopping, starting, scaling, or moving back a workload", IdempotencyKeyHeader))
 				return
 			}
 		}

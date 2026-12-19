@@ -491,13 +491,13 @@ func (q *queries) ListMachines(ctx context.Context, tenantID uuid.UUID) ([]domai
 // ---- workloads
 
 const workloadCols = `id, tenant_id, name, kind, state, image_id, gpu_class, gpu_count, params, created_by, created_at, updated_at,
-	region, machine_id, placed_class, driver, attempt, fallback, fallback_after_s, user_id, replica_of, replica`
+	region, machine_id, placed_class, driver, attempt, fallback, fallback_after_s, user_id, replica_of, replica, replaces, restarting`
 
 // workloadSelect reads workloadCols, with NULL placement read back as "not placed", and a NULL
 // creator as none.
 const workloadSelect = `id, tenant_id, name, kind, state, image_id, gpu_class, gpu_count, params, created_by, created_at, updated_at,
 	region, COALESCE(machine_id, ` + nilUUID + `), COALESCE(placed_class, ''), COALESCE(driver, ''), attempt, fallback, fallback_after_s,
-	COALESCE(user_id, ` + nilUUID + `), COALESCE(replica_of, ` + nilUUID + `), replica`
+	COALESCE(user_id, ` + nilUUID + `), COALESCE(replica_of, ` + nilUUID + `), replica, COALESCE(replaces, ` + nilUUID + `), restarting`
 
 func scanWorkload(row pgx.Row) (domain.Workload, error) {
 	var w domain.Workload
@@ -506,7 +506,7 @@ func scanWorkload(row pgx.Row) (domain.Workload, error) {
 	err := row.Scan(&w.ID, &w.TenantID, &w.Name, &kind, &state, &w.ImageID, &w.GPUClass,
 		&w.GPUCount, &w.Params, &w.CreatedBy, &w.CreatedAt, &w.UpdatedAt,
 		&region, &w.MachineID, &w.PlacedClass, &w.Driver, &w.Attempt, &w.Fallback, &fallbackAfter, &w.UserID,
-		&w.ReplicaOf, &w.Replica)
+		&w.ReplicaOf, &w.Replica, &w.Replaces, &w.Restarting)
 	w.Kind, w.State, w.Region = domain.WorkloadKind(kind), domain.State(state), domain.Region(region)
 	w.FallbackAfter = time.Duration(fallbackAfter) * time.Second
 	return w, err
@@ -534,6 +534,15 @@ func (q *queries) CreateWorkload(ctx context.Context, w domain.Workload) error {
 			return mapErr(err, "endpoint")
 		}
 	}
+	if w.TakingPlace() {
+		// Another of the same endpoint's replicas, or the endpoint itself (ADR-0039).
+		var one int
+		err := q.db.QueryRow(ctx, `SELECT 1 FROM workloads WHERE id = $1 AND tenant_id = $2 AND (id = $3 OR replica_of = $3)`,
+			w.Replaces, w.TenantID, w.ReplicaOf).Scan(&one)
+		if err != nil {
+			return mapErr(err, "replica")
+		}
+	}
 	params, fallback := w.Params, w.Fallback
 	if params == nil {
 		params = map[string]string{}
@@ -542,11 +551,11 @@ func (q *queries) CreateWorkload(ctx context.Context, w domain.Workload) error {
 		fallback = []string{}
 	}
 	_, err := q.db.Exec(ctx, `INSERT INTO workloads (`+workloadCols+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''), NULLIF($16, ''), $17, $18, $19, $20, $21, $22)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''), NULLIF($16, ''), $17, $18, $19, $20, $21, $22, $23, $24)`,
 		w.ID, w.TenantID, w.Name, string(w.Kind), string(w.State), w.ImageID, w.GPUClass,
 		w.GPUCount, params, w.CreatedBy, w.CreatedAt, w.UpdatedAt,
 		string(w.Region), nullID(w.MachineID), w.PlacedClass, w.Driver, w.Attempt, fallback, int64(w.FallbackAfter/time.Second),
-		nullID(w.UserID), nullID(w.ReplicaOf), max(w.Replica, 1))
+		nullID(w.UserID), nullID(w.ReplicaOf), max(w.Replica, 1), nullID(w.Replaces), w.Restarting)
 	return mapErr(err, "workload")
 }
 
@@ -635,6 +644,39 @@ func (q *queries) SetPlacement(ctx context.Context, id uuid.UUID, placedClass st
 	_, err = q.db.Exec(ctx, `UPDATE workloads SET placed_class = NULLIF($2, ''), machine_id = $3, driver = NULLIF($4, ''), attempt = attempt + 1 WHERE id = $1`,
 		id, placedClass, nullID(machineID), driver)
 	return mapErr(err, "machine")
+}
+
+func (q *queries) ClearReplaces(ctx context.Context, tenantID, id uuid.UUID) error {
+	return q.updateWorkload(ctx, `UPDATE workloads SET replaces = NULL WHERE id = $1 AND tenant_id = $2`, id, tenantID)
+}
+
+func (q *queries) SetRestarting(ctx context.Context, tenantID, id uuid.UUID, state domain.State, restarting bool) error {
+	err := q.updateWorkload(ctx, `UPDATE workloads SET restarting = $4 WHERE id = $1 AND tenant_id = $2 AND state = $3`,
+		id, tenantID, string(state), restarting)
+	if !domain.IsNotFound(err) {
+		return err
+	}
+	// Not updated: unknown, or no longer in state.
+	var one int
+	switch err := q.db.QueryRow(ctx, `SELECT 1 FROM workloads WHERE id = $1 AND tenant_id = $2`, id, tenantID).Scan(&one); {
+	case errors.Is(err, pgx.ErrNoRows):
+		return store.NotFound("workload")
+	case err != nil:
+		return err
+	}
+	return store.StaleState(id, state)
+}
+
+// updateWorkload runs an update of one workload, by its ID and tenant; none updated is not found.
+func (q *queries) updateWorkload(ctx context.Context, sql string, args ...any) error {
+	tag, err := q.db.Exec(ctx, sql, args...)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return store.NotFound("workload")
+	}
+	return nil
 }
 
 func (q *queries) GPUsAllocated(ctx context.Context, region domain.Region) (map[string]int, error) {

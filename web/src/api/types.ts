@@ -41,6 +41,10 @@ export interface Workload {
   /** On one of an endpoint's other replicas: the endpoint's ID, and its number (2 to 8). */
   replica_of?: string;
   replica?: number;
+  /** Moving back from a fallback (ADR-0039): the replica (or endpoint) a replica is taking the place of, on the class asked for. */
+  replaces?: string;
+  /** Stopping only to start again, on the class it asked for (ADR-0039). */
+  restarting?: boolean;
 }
 
 export interface CreateWorkload {

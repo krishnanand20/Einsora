@@ -108,4 +108,109 @@ func testReplicas(t *testing.T, st store.Store) {
 		}
 		return nil
 	})
+
+	testMovingBack(t, st, a, b, endpoint, three, notebook)
+}
+
+// Moving back from a fallback (ADR-0039): a replica takes the place of another of its own endpoint's
+// replicas, or of the endpoint, until that's cleared; and a workload is marked as restarting.
+func testMovingBack(t *testing.T, st store.Store, a, b domain.Tenant, endpoint, three, notebook domain.Workload) {
+	ctx := context.Background()
+	taking := func(n int, replaces uuid.UUID) domain.Workload {
+		r := endpoint
+		r.ID, r.ReplicaOf, r.Replica, r.Replaces = uuid.New(), endpoint.ID, n, replaces
+		return r
+	}
+	five, six := taking(5, three.ID), taking(6, endpoint.ID)
+	tx(t, st, func(q store.Queries) error {
+		for _, r := range []domain.Workload{five, six} {
+			if err := q.CreateWorkload(ctx, r); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	get := func(id uuid.UUID) domain.Workload {
+		var w domain.Workload
+		tx(t, st, func(q store.Queries) error {
+			var err error
+			w, err = q.GetWorkload(ctx, a.ID, id)
+			return err
+		})
+		return w
+	}
+	if got := get(five.ID); got.Replaces != three.ID || !got.TakingPlace() {
+		t.Errorf("replica 5 = %+v; want it taking replica 3's place", got)
+	}
+	if got := get(six.ID); got.Replaces != endpoint.ID {
+		t.Errorf("replica 6 = %+v; want it taking the endpoint's place", got)
+	}
+	tx(t, st, func(q store.Queries) error { return q.ClearReplaces(ctx, a.ID, five.ID) })
+	if got := get(five.ID); got.TakingPlace() {
+		t.Errorf("replica 5 after ClearReplaces = %+v; want an ordinary replica", got)
+	}
+
+	if got := get(notebook.ID); got.Restarting {
+		t.Errorf("a new workload is restarting: %+v", got)
+	}
+	notebook = get(notebook.ID)
+	tx(t, st, func(q store.Queries) error { return q.SetRestarting(ctx, a.ID, notebook.ID, notebook.State, true) })
+	if got := get(notebook.ID); !got.Restarting {
+		t.Errorf("after SetRestarting(true): %+v", got)
+	}
+	tx(t, st, func(q store.Queries) error { return q.SetRestarting(ctx, a.ID, notebook.ID, notebook.State, false) })
+	if got := get(notebook.ID); got.Restarting {
+		t.Errorf("after SetRestarting(false): %+v", got)
+	}
+	six = get(six.ID)
+	for name, update := range map[string]func(store.Queries) error{
+		"ClearReplaces of an unknown workload":     func(q store.Queries) error { return q.ClearReplaces(ctx, a.ID, uuid.New()) },
+		"SetRestarting of an unknown workload":     func(q store.Queries) error { return q.SetRestarting(ctx, a.ID, uuid.New(), domain.StatePending, true) },
+		"ClearReplaces of another team's replica":  func(q store.Queries) error { return q.ClearReplaces(ctx, b.ID, six.ID) },
+		"SetRestarting of another team's workload": func(q store.Queries) error { return q.SetRestarting(ctx, b.ID, notebook.ID, notebook.State, true) },
+	} {
+		if err := st.InTx(ctx, update); !domain.IsNotFound(err) {
+			t.Errorf("%s = %v; want not found", name, err)
+		}
+	}
+	if got := get(six.ID); got.Replaces != endpoint.ID {
+		t.Errorf("replica 6 after another team cleared it = %+v; want it unchanged", got)
+	}
+	if got := get(notebook.ID); got.Restarting {
+		t.Errorf("the notebook after another team marked it = %+v; want it unchanged", got)
+	}
+	// A compare-and-swap, as UpdateWorkloadState: one that has moved on since it was read is a conflict.
+	stale := domain.StateStopping
+	if notebook.State == stale {
+		stale = domain.StateRunning
+	}
+	err := st.InTx(ctx, func(q store.Queries) error { return q.SetRestarting(ctx, a.ID, notebook.ID, stale, true) })
+	if code, _ := domain.CodeOf(err); code != domain.CodeConflict {
+		t.Errorf("SetRestarting of a workload no longer %s = %v; want a conflict", stale, err)
+	}
+	if got := get(notebook.ID); got.Restarting {
+		t.Errorf("the notebook after a stale SetRestarting = %+v; want it unchanged", got)
+	}
+
+	var other domain.Workload // another endpoint in the same team
+	tx(t, st, func(q store.Queries) error {
+		other = endpoint
+		other.ID = uuid.New()
+		return q.CreateWorkload(ctx, other)
+	})
+	for name, r := range map[string]domain.Workload{
+		"another endpoint's replica": taking(7, other.ID),
+		"a notebook":                 taking(7, notebook.ID),
+		"an unknown workload":        taking(7, uuid.New()),
+		"another team's replica":     func() domain.Workload { r := taking(7, three.ID); r.TenantID = b.ID; return r }(),
+		"not as a replica": func() domain.Workload {
+			r := taking(7, three.ID)
+			r.ReplicaOf, r.Replica = uuid.Nil, 1
+			return r
+		}(),
+	} {
+		if err := st.InTx(ctx, func(q store.Queries) error { return q.CreateWorkload(ctx, r) }); err == nil {
+			t.Errorf("taking the place of %s: created; want refused", name)
+		}
+	}
 }

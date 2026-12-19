@@ -211,5 +211,6 @@ export const api = {
   startWorkload: (id: string) => request<Workload>("POST", workloadPath(id, "/start")),
   /** How many replicas an endpoint runs, itself included (ADR-0038). */
   scaleWorkload: (id: string, replicas: number) => request<Workload>("POST", workloadPath(id, "/scale"), { replicas }),
+  moveBackWorkload: (id: string) => request<Workload>("POST", workloadPath(id, "/move-back")),
   deleteWorkload: (id: string) => request<Workload>("DELETE", workloadPath(id)),
 };

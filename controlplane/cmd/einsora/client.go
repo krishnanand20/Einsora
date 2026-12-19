@@ -23,7 +23,7 @@ import (
 
 func isClientCommand(cmd string) bool {
 	switch cmd {
-	case "workloads", "machines", "catalog", "launch", "stop", "start", "scale", "delete", "events", "logs", "export",
+	case "workloads", "machines", "catalog", "launch", "stop", "start", "scale", "move-back", "delete", "events", "logs", "export",
 		"teams", "members", "invites", "quotas", "usage", "activity", "keys":
 		return true
 	}
@@ -192,7 +192,7 @@ func runClient(ctx context.Context, cmd string, args []string, term cli) error {
 			printable(w.Name), printable(w.ID), w.Replicas, printable(w.State))
 		return err
 
-	case "stop", "start", "delete":
+	case "stop", "start", "move-back", "delete":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		asJSON := fs.Bool("json", false, "print the workload as JSON")
 		yes := fs.Bool("y", false, "delete without asking")
@@ -216,7 +216,9 @@ func runClient(ctx context.Context, cmd string, args []string, term cli) error {
 				return err
 			}
 		}
-		act := map[string]func(context.Context, string) (client.Workload, error){"stop": c.Stop, "start": c.Start, "delete": c.Delete}[cmd]
+		act := map[string]func(context.Context, string) (client.Workload, error){
+			"stop": c.Stop, "start": c.Start, "move-back": c.MoveBack, "delete": c.Delete,
+		}[cmd]
 		w, err := act(ctx, id)
 		if err != nil {
 			return err
@@ -351,20 +353,28 @@ func writePrivate(path string, data []byte, replace bool) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// classShown is what a workload runs on: the placed class, saying so when it differs from the
-// class requested (an opt-in fallback, ADR-0010), or the requested class before it's admitted.
 // nameShown is a workload's name, with its replicas (ADR-0038): "llm (3 replicas)" for an endpoint
-// that runs more than one, "llm (replica 2)" for one of its others.
+// that runs more than one, "llm (replica 2)" for one of its others; and "moving back" while it, or
+// a replica taking another's place, moves back from a fallback (ADR-0039).
 func nameShown(w client.Workload) string {
+	var notes []string
 	switch {
 	case w.ReplicaOf != "":
-		return fmt.Sprintf("%s (replica %d)", printable(w.Name), w.Replica)
+		notes = append(notes, fmt.Sprintf("replica %d", w.Replica))
 	case w.Replicas > 1:
-		return fmt.Sprintf("%s (%d replicas)", printable(w.Name), w.Replicas)
+		notes = append(notes, fmt.Sprintf("%d replicas", w.Replicas))
 	}
-	return printable(w.Name)
+	if w.Replaces != "" || w.Restarting {
+		notes = append(notes, "moving back")
+	}
+	if len(notes) == 0 {
+		return printable(w.Name)
+	}
+	return fmt.Sprintf("%s (%s)", printable(w.Name), strings.Join(notes, ", "))
 }
 
+// classShown is what a workload runs on: the placed class, saying so when it differs from the
+// class requested (an opt-in fallback, ADR-0010), or the requested class before it's admitted.
 func classShown(w client.Workload) string {
 	if w.PlacedClass == "" || w.PlacedClass == w.GPUClass {
 		return w.GPUClass

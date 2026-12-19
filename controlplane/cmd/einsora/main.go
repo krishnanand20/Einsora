@@ -102,6 +102,10 @@ what the API returned):
                         queue a stopped or failed workload (or endpoint's replicas) to run again
   scale <endpoint> <replicas> [-json]
                         set how many copies an endpoint runs, itself included (1 to 8)
+  move-back <workload> [-json]
+                        restart a workload on a fallback, so it runs on the class it asked for
+                        (a notebook or VM loses what's in memory; an endpoint moves back by itself
+                        when it can do so without a pause)
   delete <workload> [-y] [-json]
                         remove it with its disk and data, after asking (-y doesn't ask); its
                         timeline and export stay

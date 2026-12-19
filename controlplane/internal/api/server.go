@@ -65,6 +65,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /v1/workloads/{id}/start", s.authed(s.workloadAction(s.svc.StartWorkload)))
 	mux.Handle("DELETE /v1/workloads/{id}", s.authed(s.workloadAction(s.svc.DeleteWorkload)))
 	mux.Handle("POST /v1/workloads/{id}/scale", s.authed(s.scaleWorkload))
+	mux.Handle("POST /v1/workloads/{id}/move-back", s.authed(s.workloadAction(s.svc.MoveBack)))
 	mux.Handle("GET /v1/workloads/{id}/events", s.authed(s.workloadEvents))
 	mux.Handle("GET /v1/workloads/{id}/export", s.authed(s.exportWorkload))
 	mux.Handle("GET /v1/workloads/{id}/logs", s.authed(s.workloadOutput))
@@ -239,7 +240,7 @@ func includeDeleted(r *http.Request) (bool, error) {
 	return b, nil
 }
 
-// workloadAction adapts stop/start/delete. They return 202: the controller does the work.
+// workloadAction adapts stop, start, delete, and move back. They return 202: the controller does the work.
 func (s *Server) workloadAction(fn func(context.Context, domain.Principal, uuid.UUID) (domain.Workload, error)) handlerFunc {
 	return func(w http.ResponseWriter, r *http.Request, p domain.Principal) error {
 		id, err := pathID(r, "workload")

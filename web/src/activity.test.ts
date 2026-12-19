@@ -6,6 +6,7 @@ describe("activity", () => {
   it("labels known actions and keeps unknown ones as they are", () => {
     expect(actionLabel("workload.create")).toBe("Launched a workload");
     expect(actionLabel("workload.scale")).toBe("Scaled an endpoint's replicas");
+    expect(actionLabel("workload.move_back")).toBe("Moved a workload back from a fallback");
     expect(actionLabel("api POST /v1/something")).toBe("api POST /v1/something");
   });
 

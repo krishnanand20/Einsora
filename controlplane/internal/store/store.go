@@ -163,6 +163,13 @@ type Queries interface {
 	// for, or one of its fallbacks (domain.Workload.CheckClass, rule 10). Call it in the transaction
 	// that moves the workload to provisioning.
 	SetPlacement(ctx context.Context, id uuid.UUID, placedClass string, machineID uuid.UUID, driver string) error
+	// ClearReplaces says a replica's move is done (ADR-0039): from then on it's one of its endpoint's
+	// replicas like any other. Another tenant's workload is not found.
+	ClearReplaces(ctx context.Context, tenantID, id uuid.UUID) error
+	// SetRestarting marks whether a workload is moving back by starting again, on the class it asked
+	// for (ADR-0039), until it runs again. Like UpdateWorkloadState, it's a compare-and-swap: it fails
+	// with CodeConflict unless the workload is still in state. Another tenant's workload is not found.
+	SetRestarting(ctx context.Context, tenantID, id uuid.UUID, state domain.State, restarting bool) error
 	// WorkloadsForMetering returns workloads that are metered now or had an event at or after since.
 	WorkloadsForMetering(ctx context.Context, since time.Time) ([]domain.Workload, error)
 

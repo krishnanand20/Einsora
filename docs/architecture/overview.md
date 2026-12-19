@@ -98,9 +98,11 @@ flowchart TB
 
 Today's code implements the control plane with its SQLite and Postgres stores and its fake, Kubernetes,
 and agent backends; the node agent with its Mac native and Linux Docker drivers; the built-in gateway's
-endpoint keys, request counts, and rate limits; regions in the data model; and fallback placement on other
-classes ([ADR-0037](../adr/0037-fallback-placement-and-safe-retries.md)). VM drivers, sharing, gateway
-failover, and moving back from a fallback are designed but not built yet ([roadmap](../roadmap.md)).
+endpoint keys, request counts, and rate limits; regions in the data model; fallback placement on other
+classes ([ADR-0037](../adr/0037-fallback-placement-and-safe-retries.md)); endpoint replicas with gateway
+failover between them ([ADR-0038](../adr/0038-endpoint-replicas-and-request-failover.md)); and moving back
+from a fallback ([ADR-0039](../adr/0039-moving-back-from-a-fallback.md)). VM drivers and sharing are
+designed but not built yet ([roadmap](../roadmap.md)).
 
 ## Request flow: a model endpoint on a Mac (Solo)
 

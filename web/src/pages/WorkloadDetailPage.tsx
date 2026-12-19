@@ -5,7 +5,18 @@ import { Link, useParams } from "react-router";
 import { api } from "../api/client";
 import { machineName } from "../machines";
 import { mergeOutput, type OutputView, outputText } from "../output";
-import { canOpen, classShown, describeChange, fallbackShown, isReplica, isSettling, maxReplicas } from "../workloads";
+import {
+  canMoveBack,
+  canOpen,
+  classShown,
+  describeChange,
+  fallbackShown,
+  isReplica,
+  isSettling,
+  maxReplicas,
+  moveBackEffect,
+  movingBackText,
+} from "../workloads";
 import { EndpointKeys } from "./EndpointKeys";
 
 /** How many pages of output one refresh reads at most; the next refresh reads on. */
@@ -40,6 +51,15 @@ export function WorkloadDetailPage() {
     onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: ["workloads"] });
       await queryClient.invalidateQueries({ queryKey: ["workload", id] });
+    },
+  });
+  // Moving back from a fallback (ADR-0039): its user's choice for anything that would restart.
+  const moveBack = useMutation({
+    mutationFn: () => api.moveBackWorkload(id),
+    onSettled: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["workloads"] });
+      await queryClient.invalidateQueries({ queryKey: ["workload", id] });
+      await queryClient.invalidateQueries({ queryKey: ["workload-events", id] });
     },
   });
   const events = useQuery({
@@ -110,6 +130,8 @@ export function WorkloadDetailPage() {
   const others = isEndpoint ? (replicas.data ?? []) : [];
   // An endpoint answers while any of its replicas runs on a machine.
   const serving = !isReplica(w) && [w, ...others].some((r) => r.state === "running" && !!r.machine_id);
+  // A replica moves back through its endpoint (ADR-0039).
+  const movable = !isReplica(w) && canMoveBack(w, others);
 
   function onScale(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -134,11 +156,26 @@ export function WorkloadDetailPage() {
               {connection.isPending ? "Loading…" : "API connection"}
             </button>
           )}
+          {movable && (
+            <button disabled={moveBack.isPending} onClick={() => moveBack.mutate()}>
+              {moveBack.isPending ? "Moving back…" : `Move back to ${w.gpu_class}`}
+            </button>
+          )}
           <button disabled={download.isPending} onClick={() => download.mutate()}>
             {download.isPending ? "Preparing…" : "Download full log"}
           </button>
         </span>
       </div>
+      {movable && <p className="muted">Move back: {moveBackEffect(w)}</p>}
+      {w.restarting && <p>{movingBackText(w)}</p>}
+      {w.replaces && (
+        <p>
+          Moving back from a fallback: this replica is taking the place of{" "}
+          <Link to={`/workloads/${w.replaces}`}>{w.replaces === w.replica_of ? "its endpoint" : "another replica"}</Link> on{" "}
+          {w.gpu_class}, and isn&apos;t counted among the endpoint&apos;s replicas until that&apos;s done.
+        </p>
+      )}
+      {moveBack.isError && <p className="error">{moveBack.error.message}</p>}
       {download.isError && <p className="error">{download.error.message}</p>}
       {open.isError && <p className="error">{open.error.message}</p>}
       {connection.isError && <p className="error">{connection.error.message}</p>}

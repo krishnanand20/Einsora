@@ -126,6 +126,12 @@ einsora delete chat             # asks first (-y doesn't); its timeline and expo
 Commands take a workload's name, or its ID when several share a name, and `-json` prints what the API
 returned, for scripts.
 
+**If it's busy:** a launch can accept other classes when the one it asks for has no room
+(`-fallback cpu-4c-16g -fallback-after 10m`, or **If it's busy** on the launch form). Once that class has
+room again, an endpoint moves back to it by itself, without a pause, when it can. A notebook or VM isn't
+moved, since it would restart: its timeline says the class has room, and `einsora move-back lab` (or
+**Move back** on its page) restarts it there ([ADR-0039](../adr/0039-moving-back-from-a-fallback.md)).
+
 ## See what happened
 
 Every workload keeps a full timeline: each state change, when, why, and by whom. Its page also shows

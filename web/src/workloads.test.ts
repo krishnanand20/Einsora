@@ -4,6 +4,7 @@ import { filenameFromDisposition, safeNext, toApiError, workloadPath } from "./a
 import type { CatalogImage, GpuClass } from "./api/types";
 import {
   availableActions,
+  canMoveBack,
   canOpen,
   classShown,
   describeChange,
@@ -14,6 +15,9 @@ import {
   isSettling,
   launchableClasses,
   modelField,
+  moveBackEffect,
+  movingBack,
+  movingBackText,
   replicaStates,
   runtimeFor,
 } from "./workloads";
@@ -223,5 +227,46 @@ describe("safeNext", () => {
     expect(safeNext("https://evil.example")).toBe("/");
     expect(safeNext("//evil.example")).toBe("/");
     expect(safeNext("/\\evil.example")).toBe("/");
+  });
+});
+
+describe("moving back from a fallback", () => {
+  const on = (state: "running" | "provisioning" | "pending" | "stopping", placed?: string, restarting = false) => ({
+    state,
+    gpu_class: "l40s-48gb",
+    placed_class: placed,
+    restarting,
+  });
+  it("is offered for what runs on a fallback, and not while it already moves", () => {
+    expect(canMoveBack(on("running", "a100-80gb"))).toBe(true);
+    expect(canMoveBack(on("provisioning", "cpu-4c-16g"))).toBe(true);
+    expect(canMoveBack(on("running", "l40s-48gb"))).toBe(false);
+    expect(canMoveBack(on("pending"))).toBe(false);
+    expect(canMoveBack(on("stopping", "a100-80gb", true))).toBe(false);
+    expect(canMoveBack(on("running", "a100-80gb", true))).toBe(false);
+  });
+  it("is offered on an endpoint when any of its replicas runs on a fallback", () => {
+    expect(canMoveBack(on("running", "l40s-48gb"), [on("running", "l40s-48gb"), on("running", "a100-80gb")])).toBe(true);
+    expect(canMoveBack(on("running", "l40s-48gb"), [on("running", "l40s-48gb")])).toBe(false);
+  });
+  it("says what it does before it's done", () => {
+    expect(moveBackEffect({ kind: "notebook", gpu_class: "l40s-48gb" })).toContain("losing what's in memory");
+    expect(moveBackEffect({ kind: "endpoint", gpu_class: "l40s-48gb" })).toContain("unavailable while they start");
+  });
+  it("says what a workload moving back is doing, until it runs again", () => {
+    expect(movingBackText({ state: "stopping", gpu_class: "l40s-48gb" })).toBe(
+      "Moving back to l40s-48gb: it stops where it runs, then starts again, on l40s-48gb if that has room.",
+    );
+    for (const state of ["pending", "queued", "provisioning"] as const) {
+      expect(movingBackText({ state, gpu_class: "l40s-48gb" })).toBe(
+        "Moving back to l40s-48gb: it's starting again, on l40s-48gb if that has room.",
+      );
+    }
+  });
+
+  it("marks what's moving back", () => {
+    expect(movingBack({ restarting: true })).toBe(true);
+    expect(movingBack({ replaces: "r" })).toBe(true);
+    expect(movingBack({})).toBe(false);
   });
 });

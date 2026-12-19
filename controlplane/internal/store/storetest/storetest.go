@@ -166,8 +166,8 @@ var (
 		},
 		"workloads": {
 			"attempt", "created_at", "created_by", "driver", "fallback", "fallback_after_s", "gpu_class", "gpu_count", "id",
-			"image_id", "kind", "machine_id", "name", "params", "placed_class", "region", "replica", "replica_of", "state", "tenant_id",
-			"updated_at", "user_id",
+			"image_id", "kind", "machine_id", "name", "params", "placed_class", "region", "replaces", "replica", "replica_of", "restarting", "state",
+			"tenant_id", "updated_at", "user_id",
 		},
 		"workload_events":     {"at", "attempt", "from_state", "id", "machine_id", "placed_class", "reason", "to_state", "workload_id"},
 		"usage_records":       {"attempt", "created_at", "gpu_class", "gpu_count", "machine_id", "period_start", "region", "seconds", "tenant_id", "workload_id"},

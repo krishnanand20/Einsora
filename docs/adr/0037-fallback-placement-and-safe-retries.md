@@ -82,9 +82,8 @@ told to wait more than 10 seconds. It sends again only what's safe to: reads, `P
   without one, the timeline says the fallback would pass its limit.
 - An hour split between placements is two usage records, each for what ran. Exports and the events
   API show each event's placement and each record's attempt.
-- **Not moved back yet.** A workload on a fallback stays there until it stops. ADR-0010 wants an
-  endpoint moved back automatically when its class frees, and the dashboard to offer "restart on GPU"
-  for notebooks and VMs: that's a roadmap item of its own.
+- **Moving back** came later, in [ADR-0039](0039-moving-back-from-a-fallback.md): an endpoint moves
+  back by itself when its class frees, without a pause, and notebooks and VMs when their user asks.
 - **Not exactly once.** A key is claimed in one transaction and the request runs in its own. If the
   server dies after the request committed but before its answer was kept, a retry more than 2 minutes
   later runs it again. Stripe accepts the same gap; closing it would mean running every request in

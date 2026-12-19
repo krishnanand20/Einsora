@@ -595,6 +595,16 @@ func (q *queries) CreateWorkload(_ context.Context, w domain.Workload) error {
 			}
 		}
 	}
+	if w.TakingPlace() {
+		// As the databases' constraint and check do (ADR-0039).
+		t, ok := q.d.workloads[w.Replaces]
+		if !w.IsReplica() {
+			return domain.Errorf(domain.CodeInvalid, "only a replica takes another's place")
+		}
+		if !ok || t.TenantID != w.TenantID || (t.ID != w.ReplicaOf && t.ReplicaOf != w.ReplicaOf) {
+			return store.NotFound("replica")
+		}
+	}
 	q.d.workloads[w.ID] = cloneWorkload(w)
 	return nil
 }
@@ -676,6 +686,28 @@ func (q *queries) WorkloadsInStates(_ context.Context, region domain.Region, sta
 	}
 	sortWorkloads(out)
 	return out, nil
+}
+
+func (q *queries) ClearReplaces(_ context.Context, tenantID, id uuid.UUID) error {
+	return q.updateWorkload(tenantID, id, func(w *domain.Workload) { w.Replaces = uuid.Nil })
+}
+
+func (q *queries) SetRestarting(_ context.Context, tenantID, id uuid.UUID, state domain.State, restarting bool) error {
+	if w, ok := q.d.workloads[id]; ok && w.TenantID == tenantID && w.State != state {
+		return store.StaleState(id, state)
+	}
+	return q.updateWorkload(tenantID, id, func(w *domain.Workload) { w.Restarting = restarting })
+}
+
+// updateWorkload updates one workload, by its ID and tenant; none is not found.
+func (q *queries) updateWorkload(tenantID, id uuid.UUID, update func(*domain.Workload)) error {
+	w, ok := q.d.workloads[id]
+	if !ok || w.TenantID != tenantID {
+		return store.NotFound("workload")
+	}
+	update(&w)
+	q.d.workloads[id] = w
+	return nil
 }
 
 func (q *queries) GPUsAllocated(_ context.Context, region domain.Region) (map[string]int, error) {

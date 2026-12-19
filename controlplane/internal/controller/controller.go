@@ -66,6 +66,12 @@ type Controller struct {
 	// A workload missing from it is looked up in its timeline, once, so a new leader neither repeats
 	// a note nor misses saying an outage ended.
 	cutOff map[uuid.UUID]bool
+
+	// Moving back from a fallback (ADR-0039): noted is what was last noted on each workload that
+	// could move back, so it's said once while the same holds; paused is when each endpoint's moves
+	// may be tried again, after a replica taking another's place failed.
+	noted  map[uuid.UUID]movesNote
+	paused map[uuid.UUID]time.Time
 }
 
 func New(st store.Store, b cluster.Backend, cat *catalog.Catalog, opts Options, log *slog.Logger, now func() time.Time) *Controller {
@@ -230,23 +236,35 @@ func (c *Controller) ReconcileOnce(ctx context.Context) error {
 	return errors.Join(c.admit(ctx), c.observe(ctx), c.park(ctx), c.remove(ctx))
 }
 
-// admit places pending and queued workloads where there's room, then runs them. Capacity comes from
-// the backend; allocation comes from the store, because every workload goes through Einsora.
+// admit places pending and queued workloads where there's room, then runs them, and then moves
+// workloads on a fallback back to the class they asked for with what's left (ADR-0039). Capacity
+// comes from the backend; allocation comes from the store, because every workload goes through
+// Einsora.
 func (c *Controller) admit(ctx context.Context) error {
 	var waiting, holding []domain.Workload
 	var machines []domain.Machine
 	err := c.store.InTx(ctx, func(q store.Queries) error {
 		var err error
-		if waiting, err = q.WorkloadsInStates(ctx, c.opts.Region, domain.StatePending, domain.StateQueued); err != nil || len(waiting) == 0 {
+		if waiting, err = q.WorkloadsInStates(ctx, c.opts.Region, domain.StatePending, domain.StateQueued); err != nil {
 			return err
 		}
-		if holding, err = q.WorkloadsInStates(ctx, c.opts.Region, domain.StatesWhere(domain.State.HoldsCapacity)...); err != nil {
-			return err
-		}
-		machines, err = q.MachinesInRegion(ctx, c.opts.Region)
+		holding, err = q.WorkloadsInStates(ctx, c.opts.Region, domain.StatesWhere(domain.State.HoldsCapacity)...)
 		return err
 	})
-	if err != nil || len(waiting) == 0 {
+	if err != nil {
+		return wrap("admit", err)
+	}
+	// Moves under way finish first; they need no capacity.
+	c.settleMoves(ctx, slices.Concat(waiting, holding))
+	if len(waiting) == 0 && !slices.ContainsFunc(holding, mayMoveBack) {
+		clear(c.noted)
+		return nil
+	}
+	if err := c.store.InTx(ctx, func(q store.Queries) error {
+		var err error
+		machines, err = q.MachinesInRegion(ctx, c.opts.Region)
+		return err
+	}); err != nil {
 		return wrap("admit", err)
 	}
 	capacity, err := c.backend.Capacity(ctx)
@@ -292,7 +310,7 @@ func (c *Controller) admit(ctx context.Context) error {
 			c.transition(ctx, w, domain.StateFailed, "can't start: "+noRuntimeReason(img, g, pl.driver))
 			continue
 		}
-		placed, err := c.place(ctx, w, pl, runtime.Server, "")
+		placed, err := c.place(ctx, w, pl, runtime.Server, "", nil)
 		if err != nil {
 			continue // counted anyway; the next pass sees what happened
 		}
@@ -325,6 +343,8 @@ func (c *Controller) admit(ctx context.Context) error {
 			c.note(ctx, w, tried)
 		}
 	}
+	// Last, so a move back never takes room a waiting workload asked for (ADR-0010).
+	c.moveBack(ctx, free, holding)
 	return nil
 }
 
@@ -396,7 +416,7 @@ func (c *Controller) admitFallback(ctx context.Context, free *pool, w domain.Wor
 		for _, s := range skipped {
 			why += "; " + s
 		}
-		placedW, err := c.place(ctx, w, pl, runtime.Server, why)
+		placedW, err := c.place(ctx, w, pl, runtime.Server, why, nil)
 		if code, _ := domain.CodeOf(err); code == domain.CodeQuotaExceeded {
 			skipped = append(skipped, overLimit(class)) // another launch took it since the check
 			continue
@@ -491,7 +511,7 @@ func (c *Controller) observe(ctx context.Context) error {
 				c.retryLater(ctx, w, "start it on the runtime", err)
 			}
 		case w.State == domain.StateProvisioning && obs == cluster.ObservedReady:
-			if c.transition(ctx, w, domain.StateRunning, "ready") {
+			if c.ready(ctx, w) {
 				continue
 			}
 		case w.State == domain.StateRunning && obs == cluster.ObservedReady:
@@ -549,11 +569,11 @@ func (c *Controller) park(ctx context.Context) error {
 		}
 		switch obs {
 		case cluster.ObservedStopped, cluster.ObservedAbsent:
-			c.transition(ctx, w, domain.StateStopped, "stopped")
+			c.stopped(ctx, w, "stopped")
 		case cluster.ObservedFailed:
 			// It isn't running either way, such as when its machine has been offline too long; it's
 			// parked when the machine returns.
-			c.transition(ctx, w, domain.StateStopped, "stopped: "+reason)
+			c.stopped(ctx, w, "stopped: "+reason)
 		case cluster.ObservedUnknown:
 			c.noteIf(ctx, w, reason)
 		case cluster.ObservedProgressing:
@@ -706,7 +726,10 @@ func (c *Controller) fail(ctx context.Context, w domain.Workload, reason string)
 		c.retryLater(ctx, w, "release its GPUs on the runtime after it failed", err)
 		return
 	}
-	c.transition(ctx, w, domain.StateFailed, reason)
+	if c.transition(ctx, w, domain.StateFailed, reason) && w.TakingPlace() {
+		w.State = domain.StateFailed
+		c.replacementFailed(ctx, w)
+	}
 }
 
 // waitingReason says why a workload waits for capacity. Only trusted tenants (a machine's owner
@@ -717,7 +740,7 @@ func (c *Controller) waitingReason(ctx context.Context, w domain.Workload, free 
 	if g, ok := c.catalog.GPUClass(w.GPUClass); ok && g.Accelerator == domain.AcceleratorCPU {
 		units = "unit(s)"
 	}
-	if t, err := c.tenant(ctx, w); err == nil && t.Tier == domain.TierTrusted {
+	if c.trusted(ctx, w) {
 		return fmt.Sprintf("waiting for %s capacity: requested %d %s, %d free", w.GPUClass, w.GPUCount, units, free)
 	}
 	return fmt.Sprintf("waiting for %s capacity: requested %d %s, not enough free right now", w.GPUClass, w.GPUCount, units)
@@ -774,7 +797,11 @@ func (c *Controller) logError(msg string, w domain.Workload, err error) {
 // so a workload is never provisioning without a placement. The reason says the machine and driver
 // on agents, and the model server for endpoints, so where and how it runs is never silent (rule 10).
 // It returns the workload as placed.
-func (c *Controller) place(ctx context.Context, w domain.Workload, pl placement, server, fallback string) (domain.Workload, error) {
+// first, if any, runs at the start of the same transaction: a replica taking another's place is
+// created there (ADR-0039).
+func (c *Controller) place(ctx context.Context, w domain.Workload, pl placement, server, fallback string,
+	first func(store.Queries) error,
+) (domain.Workload, error) {
 	reason := fmt.Sprintf("admitted: %d × %s", w.GPUCount, pl.class)
 	if pl.machineID != uuid.Nil {
 		reason += fmt.Sprintf(" on %s with %s", pl.machine, pl.driver)
@@ -788,6 +815,11 @@ func (c *Controller) place(ctx context.Context, w domain.Workload, pl placement,
 	}
 	err := c.tryTransition(ctx, w, domain.StateProvisioning, reason,
 		func(q store.Queries, w *domain.Workload) error {
+			if first != nil {
+				if err := first(q); err != nil {
+					return err
+				}
+			}
 			if pl.class != w.GPUClass {
 				// A fallback: its limits, checked under the team's quota lock (ADR-0037).
 				if err := service.CheckQuota(ctx, q, *w, pl.class); err != nil {
@@ -858,6 +890,13 @@ func (c *Controller) tenant(ctx context.Context, w domain.Workload) (domain.Tena
 		return err
 	})
 	return t, err
+}
+
+// trusted reports whether w's tenant is trusted, so may hear how much room there is. A tenant that
+// can't be read isn't.
+func (c *Controller) trusted(ctx context.Context, w domain.Workload) bool {
+	t, err := c.tenant(ctx, w)
+	return err == nil && t.Tier == domain.TierTrusted
 }
 
 // ref names the workload in its runtime.

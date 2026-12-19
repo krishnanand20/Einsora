@@ -13,6 +13,7 @@ import {
   groupReplicas,
   isReplica,
   isSettling,
+  movingBack,
   replicaStates,
 } from "../workloads";
 
@@ -86,6 +87,7 @@ export function WorkloadsPage() {
                     <Link to={`/workloads/${w.id}`}>{w.name}</Link>
                     {isReplica(w) && <span className="muted"> · replica {w.replica}</span>}
                     {!isReplica(w) && (w.replicas ?? 1) > 1 && <span className="muted"> · {w.replicas} replicas</span>}
+                    {movingBack(w) && <span className="muted"> · moving back</span>}
                   </td>
                   <td>{w.kind}</td>
                   <td>

@@ -358,3 +358,52 @@ func TestReplicasPreferDifferentMachines(t *testing.T) {
 		t.Errorf("another endpoint's replica placed on %v (ok=%v); want alpha", pl.machine, ok)
 	}
 }
+
+// Moving back asks what would fit once a workload stopped (ADR-0039): release gives back exactly
+// what it held, and a clone answers without changing the pass's pool. Metal stays reserved while any
+// native CPU workload is left on the Mac.
+func TestReleaseGivesBackWhatWasHeld(t *testing.T) {
+	cat := testutil.Catalog(t)
+	f := machines()
+	f.capacity.Machines = f.capacity.Machines[:1]
+	f.capacity.Machines[0].VCPUs = 64
+	f.capacity.Machines[0].MemoryMiB = 128 * 1024
+	cpu, _ := cat.GPUClass("cpu-2c-8g")
+	apple, _ := cat.GPUClass("apple-silicon-32gb")
+	running := func() domain.Workload {
+		return domain.Workload{ID: uuid.New(), TenantID: f.owner, Region: domain.RegionLocal, Kind: domain.KindNotebook,
+			ImageID: "pytorch-notebook", GPUClass: apple.ID, PlacedClass: cpu.ID, GPUCount: 1, State: domain.StateRunning,
+			MachineID: f.mac.ID, Driver: domain.DriverMacOSNative}
+	}
+	a, b := running(), running()
+	p := newPool(cat, f.capacity, []domain.Machine{f.mac}, []domain.Workload{a, b})
+	if _, _, _, ok := p.choose(a, apple); ok {
+		t.Fatal("Metal offered while native CPU workloads run")
+	}
+	one := p.clone()
+	one.release(a)
+	if _, _, _, ok := one.choose(a, apple); ok {
+		t.Error("Metal offered with one native CPU workload still running")
+	}
+	one.release(b)
+	if _, _, _, ok := one.choose(a, apple); !ok {
+		t.Error("Metal not offered once both had stopped")
+	}
+	if _, _, _, ok := p.choose(a, apple); ok {
+		t.Error("releasing in a clone changed the pass's pool")
+	}
+
+	scheduled := newPool(cat, cluster.Capacity{Classes: map[string]int{"l40s-48gb": 1}}, nil, []domain.Workload{
+		{GPUClass: "l40s-48gb", PlacedClass: "l40s-48gb", GPUCount: 1, State: domain.StateRunning},
+	})
+	l40s, _ := cat.GPUClass("l40s-48gb")
+	w := domain.Workload{Kind: domain.KindNotebook, ImageID: "pytorch-notebook", GPUClass: "l40s-48gb", PlacedClass: "l40s-48gb", GPUCount: 1}
+	trial := scheduled.clone()
+	trial.release(w)
+	if _, _, _, ok := trial.choose(w, l40s); !ok {
+		t.Error("a cluster's class not offered once what held it was released")
+	}
+	if _, _, _, ok := scheduled.choose(w, l40s); ok {
+		t.Error("releasing in a clone changed a cluster's pool")
+	}
+}

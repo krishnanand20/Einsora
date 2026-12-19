@@ -26,6 +26,13 @@ func Transition(ctx context.Context, q store.Queries, w *domain.Workload, to dom
 	if err := q.AppendEvent(ctx, event(*w, to, reason, at)); err != nil {
 		return err
 	}
+	// Moving back by starting again (ADR-0039) is over once it runs again, fails, or is removed.
+	if w.Restarting && (to == domain.StateRunning || to == domain.StateFailed || to == domain.StateDeleting || to == domain.StateDeleted) {
+		if err := q.SetRestarting(ctx, w.TenantID, w.ID, to, false); err != nil {
+			return err
+		}
+		w.Restarting = false
+	}
 	w.State, w.UpdatedAt = to, at
 	return nil
 }

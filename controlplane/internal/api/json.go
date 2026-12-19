@@ -44,6 +44,11 @@ type workloadView struct {
 	Replicas  int    `json:"replicas,omitempty"`
 	ReplicaOf string `json:"replica_of,omitempty"`
 	Replica   int    `json:"replica,omitempty"`
+	// Moving back from a fallback (ADR-0039): replaces is the replica (or endpoint) a replica is
+	// taking the place of, on the class asked for, until that's done; restarting says a workload
+	// is stopping only to start again, on the class it asked for.
+	Replaces   string `json:"replaces,omitempty"`
+	Restarting bool   `json:"restarting,omitempty"`
 }
 
 type listView[T any] struct {
@@ -111,6 +116,7 @@ func toWorkloadView(w domain.Workload) workloadView {
 	if w.IsReplica() {
 		v.ReplicaOf, v.Replica = w.ReplicaOf.String(), w.Replica
 	}
+	v.Replaces, v.Restarting = idOrEmpty(w.Replaces), w.Restarting
 	if len(w.Fallback) > 0 {
 		v.FallbackAfter = w.FallbackAfter.String()
 	}

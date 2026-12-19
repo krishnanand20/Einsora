@@ -140,6 +140,10 @@ type Workload struct {
 	Replicas  int    `json:"replicas"`
 	ReplicaOf string `json:"replica_of"`
 	Replica   int    `json:"replica"`
+	// Moving back from a fallback (ADR-0039): Replaces is the replica (or endpoint) a replica is
+	// taking the place of; Restarting, that it stops only to start again on the class it asked for.
+	Replaces   string `json:"replaces"`
+	Restarting bool   `json:"restarting"`
 	// JSON is the workload exactly as the server sent it, with every field, for -json output.
 	JSON json.RawMessage `json:"-"`
 }
@@ -461,6 +465,12 @@ func (c *Client) Stop(ctx context.Context, id string) (Workload, error) {
 // Start queues a stopped or failed workload to run again.
 func (c *Client) Start(ctx context.Context, id string) (Workload, error) {
 	return c.act(ctx, http.MethodPost, id, "/start")
+}
+
+// MoveBack restarts a workload that runs on a fallback, so it can run on the class it asked for
+// (ADR-0039). It carries an Idempotency-Key, so it's safe to send again.
+func (c *Client) MoveBack(ctx context.Context, id string) (Workload, error) {
+	return c.act(ctx, http.MethodPost, id, "/move-back")
 }
 
 // Scale sets how many replicas endpoint id runs, itself included (ADR-0038). It carries an

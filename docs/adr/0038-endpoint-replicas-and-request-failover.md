@@ -89,8 +89,8 @@ with the request ID; it isn't in the timeline, which would grow by a line per re
   KServe's own replicas could replace that later.
 - **Not yet:** a failed replica isn't restarted on its own (start the endpoint); there's no
   autoscaling; and a stream that stops sending tokens isn't failed over, since its response has begun.
-  Moving back from a fallback, the next roadmap item, uses replicas: a replica on the class asked for
-  first, then the fallback's removed.
+  Moving back from a fallback uses replicas: a replica on the class asked for first, then the
+  fallback's removed ([ADR-0039](0039-moving-back-from-a-fallback.md)).
 
 ## Alternatives considered
 

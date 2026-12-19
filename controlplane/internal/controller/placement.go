@@ -3,6 +3,7 @@ package controller
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/google/uuid"
@@ -45,7 +46,9 @@ type slot struct {
 	memMiB    int64
 	running   map[string]int // workloads holding capacity here, per driver (for DriverSpec.MaxPerMachine)
 	appleHeld int
-	nativeCPU bool // a native CPU notebook or endpoint can still use Metal, so it reserves the Apple GPU
+	// nativeCPUs is how many native CPU notebooks or endpoints run here: they can still use Metal, so
+	// while any does, it reserves the Apple GPU.
+	nativeCPUs int
 }
 
 // newPool builds the pass's view: capacity from the backend, minus what holding workloads use.
@@ -118,7 +121,7 @@ func (s *slot) take(g catalog.GPUClass, n int, driver string) {
 		s.appleHeld += devices
 	}
 	if driver == domain.DriverMacOSNative && g.Accelerator == domain.AcceleratorCPU {
-		s.nativeCPU = true
+		s.nativeCPUs++
 	}
 	s.devices[g.ID] -= devices
 	s.vcpus -= vcpus
@@ -128,9 +131,26 @@ func (s *slot) take(g catalog.GPUClass, n int, driver string) {
 	}
 }
 
+// give is take undone: w's n units of g, run with driver, stop holding s.
+func (s *slot) give(g catalog.GPUClass, n int, driver string) {
+	devices, vcpus, mem := needs(g, n)
+	if g.Accelerator == domain.AcceleratorApple {
+		s.appleHeld -= devices
+	}
+	if driver == domain.DriverMacOSNative && g.Accelerator == domain.AcceleratorCPU {
+		s.nativeCPUs--
+	}
+	s.devices[g.ID] += devices
+	s.vcpus += vcpus
+	s.memMiB += mem
+	if driver != "" {
+		s.running[driver]--
+	}
+}
+
 // saturate marks everything on s as taken, by a workload whose size isn't known.
 func (s *slot) saturate(driver string) {
-	s.nativeCPU = true
+	s.nativeCPUs++
 	for class := range s.devices {
 		s.devices[class] = 0
 	}
@@ -142,8 +162,8 @@ func (s *slot) saturate(driver string) {
 
 // fits reports how many units of g fit in what's free on s, run with driver.
 func (s *slot) fits(g catalog.GPUClass, driver string) int {
-	if g.Accelerator == domain.AcceleratorApple && s.nativeCPU ||
-		driver == domain.DriverMacOSNative && g.Accelerator == domain.AcceleratorCPU && (s.nativeCPU || s.appleHeld > 0) {
+	if g.Accelerator == domain.AcceleratorApple && s.nativeCPUs > 0 ||
+		driver == domain.DriverMacOSNative && g.Accelerator == domain.AcceleratorCPU && (s.nativeCPUs > 0 || s.appleHeld > 0) {
 		return 0
 	}
 	if spec, ok := domain.LookupDriver(driver); ok && spec.MaxPerMachine > 0 && s.running[driver] >= spec.MaxPerMachine {
@@ -298,6 +318,42 @@ func (p *pool) take(pl placement, w domain.Workload) {
 	for _, s := range p.machines {
 		if s.m.ID == pl.machineID {
 			s.take(g, w.GPUCount, pl.driver)
+		}
+	}
+}
+
+// clone copies p, so a pass can ask what would fit if something changed, without changing p.
+func (p *pool) clone() *pool {
+	c := &pool{cat: p.cat, classes: maps.Clone(p.classes)}
+	for _, s := range p.machines {
+		cs := *s
+		cs.devices, cs.running = maps.Clone(s.devices), maps.Clone(s.running)
+		c.machines = append(c.machines, &cs)
+	}
+	if p.replicasOn != nil {
+		c.replicasOn = map[uuid.UUID]map[uuid.UUID]bool{}
+		for e, on := range p.replicasOn {
+			c.replicasOn[e] = maps.Clone(on)
+		}
+	}
+	return c
+}
+
+// release gives back what w holds where it's placed, as if it had stopped: moving it back stops
+// it first (ADR-0039). What a workload whose class left the catalog holds isn't known, so nothing is
+// given back for it. Its machine stays among its endpoint's: that's only a preference.
+func (p *pool) release(w domain.Workload) {
+	if p.classes != nil {
+		p.classes[classOf(w)] += w.GPUCount
+		return
+	}
+	g, ok := p.cat.GPUClass(classOf(w))
+	if !ok {
+		return
+	}
+	for _, s := range p.machines {
+		if s.m.ID == w.MachineID {
+			s.give(g, w.GPUCount, w.Driver)
 		}
 	}
 }

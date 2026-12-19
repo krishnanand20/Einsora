@@ -51,6 +51,42 @@ export function replicaStates(items: Pick<Workload, "replica_of" | "state">[], i
   return items.filter((w) => w.replica_of === id).map((w) => w.state);
 }
 
+type Placed = Pick<Workload, "state" | "gpu_class" | "placed_class" | "restarting">;
+
+function onFallback(w: Placed): boolean {
+  return (w.state === "provisioning" || w.state === "running") && !!w.placed_class && w.placed_class !== w.gpu_class && !w.restarting;
+}
+
+/**
+ * Whether w, or one of an endpoint's replicas, runs on a fallback and can be moved back to the class
+ * it asked for (ADR-0039). Mirrors the checks in controlplane/internal/service/moveback.go.
+ */
+export function canMoveBack(w: Placed, replicas: Placed[] = []): boolean {
+  return onFallback(w) || replicas.some(onFallback);
+}
+
+/** What moving back does, said before it's done: it restarts, so nothing is lost by surprise. */
+export function moveBackEffect(w: Pick<Workload, "kind" | "gpu_class">): string {
+  if (w.kind === "endpoint") {
+    return `Its replicas on a fallback stop, then start again on ${w.gpu_class}. It's unavailable while they start unless another replica runs on ${w.gpu_class}. It moves back by itself when it can do so without a pause.`;
+  }
+  return `It stops, then starts again on ${w.gpu_class} if that has room, losing what's in memory; its disk is kept. It isn't moved by itself for that reason.`;
+}
+
+/**
+ * What a workload moving back by starting again is doing: it's moving back until it runs again, on the
+ * class it asked for if that has room (ADR-0039).
+ */
+export function movingBackText(w: Pick<Workload, "state" | "gpu_class">): string {
+  const doing = w.state === "stopping" ? "it stops where it runs, then starts again" : "it's starting again";
+  return `Moving back to ${w.gpu_class}: ${doing}, on ${w.gpu_class} if that has room.`;
+}
+
+/** Whether w is moving back from a fallback: restarting to, or a replica taking another's place (ADR-0039). */
+export function movingBack(w: Pick<Workload, "restarting" | "replaces">): boolean {
+  return !!w.restarting || !!w.replaces;
+}
+
 /** Whether the dashboard can open a workload in the browser: a running notebook on a machine (ADR-0017). */
 export function canOpen(w: Pick<Workload, "kind" | "state" | "machine_id">): boolean {
   return w.kind === "notebook" && w.state === "running" && !!w.machine_id;

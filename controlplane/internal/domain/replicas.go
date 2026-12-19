@@ -15,3 +15,11 @@ func (w Workload) EndpointID() uuid.UUID {
 	}
 	return w.ID
 }
+
+// OnFallback reports whether w was placed on a class other than the one it asked for (ADR-0037).
+func (w Workload) OnFallback() bool { return w.PlacedClass != "" && w.PlacedClass != w.GPUClass }
+
+// TakingPlace reports whether w is a replica added to take another's place on the class its
+// endpoint asked for, and the move isn't done yet (ADR-0039). It isn't counted among its endpoint's
+// replicas until then, so scaling means what it says.
+func (w Workload) TakingPlace() bool { return w.Replaces != uuid.Nil }

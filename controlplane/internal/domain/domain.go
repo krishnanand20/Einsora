@@ -115,8 +115,12 @@ type Workload struct {
 	ReplicaOf uuid.UUID // the endpoint this is a replica of; uuid.Nil for the endpoint itself and any other workload
 	Replica   int       // its number: 1 for the endpoint itself and any other workload, 2 to MaxReplicas for the rest
 	// Replicas is how many replicas an endpoint has, itself included, for its view: the service fills
-	// it in, and stores don't keep it.
+	// it in, and stores don't keep it. A replica still taking another's place isn't counted.
 	Replicas int
+
+	// Moving back from a fallback (ADR-0039).
+	Replaces   uuid.UUID // the replica this one was added to take the place of, on the class asked for, until that's done; uuid.Nil for none
+	Restarting bool      // stopping only to start again, so it can run on the class it asked for
 }
 
 // Keys used in Workload.Params.
