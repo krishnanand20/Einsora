@@ -29,7 +29,7 @@ CLIs or Kubernetes Jobs, with JSON on stdout. The dashboard talks only to the pu
 - client-go is the native Kubernetes client, and Go builds a single static binary for distroless images.
 - Python code stays where its ecosystem is irreplaceable, and isn't on the request path.
 - There are three toolchains in CI. The Makefile and the per-component AGENTS.md files keep this manageable.
-- API types are duplicated between Go (`internal/api/json.go`) and TS (`web/src/api/types.ts`). If that drifts, generate an OpenAPI spec (Phase 3).
+- API types are duplicated between Go (`internal/api/json.go`) and TS (`web/src/api/types.ts`). If that drifts, generate an OpenAPI spec (not yet scheduled).
 
 ## Alternatives considered
 

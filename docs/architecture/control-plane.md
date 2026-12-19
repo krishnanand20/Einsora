@@ -4,11 +4,11 @@ One Go binary (`controlplane/`), `einsora`, whose subcommand picks the role.
 
 | Command | Role | Used in | Status |
 |---|---|---|---|
-| `einsora up` | API, controller, usage accounting, in-process agent, and dashboard in one process, using SQLite | Solo | Planned (Phase 1) |
+| `einsora up` | API, controller, usage accounting, in-process agent, and dashboard in one process, using SQLite (or Postgres, [ADR-0043](../adr/0043-a-lab-on-postgres.md)) | Solo; a Lab's control plane | Built |
 | `einsora api` | Authn/z, validation, quota checks, recording intent | Lab, Datacenter | Built |
 | `einsora controller` | Admission, placement, running and observing workloads through a backend, lifecycle transitions; with the agent backend, also this machine's in-process agent | Lab; Datacenter (one per region) | Built (fake, Kubernetes, and agent backends) |
 | `einsora metering` | Usage accounting: turns lifecycle events into hourly usage records (no money, ADR-0011) | Lab, Datacenter | Built |
-| `einsora agent` | Node agent on other machines, joining over the network (ADR-0013, ADR-0016) | Lab | Planned (Phase 2). The agent itself is built and runs in-process (below). |
+| `einsora agent` | Node agent on other machines, joining over the network (ADR-0013, ADR-0016) | Lab | Built: enrollment, mutual TLS, renewal, revocation, and the relay ([ADR-0027](../adr/0027-agent-enrollment-and-credentials.md), [ADR-0028](../adr/0028-automatic-agent-certificate-renewal.md), [ADR-0035](../adr/0035-relay-to-other-machines.md)). The same agent runs in-process in Solo (below). |
 | `einsora migrate` | Applies the embedded SQL migrations | Lab (Postgres), Datacenter | Built |
 | `einsora dev` | Development all-in-one: in-memory store (or SQLite or Postgres via `EINSORA_DATABASE_URL`), fake backend (or the agent backend with `EINSORA_CLUSTER_BACKEND=agent`), seeded users | Development | Built; runs on macOS and Linux |
 | `einsora catalog`, `launch`, `stop`, `start`, `delete`, `workloads`, `machines`, `events`, `logs`, `export` | CLI client for a running API: every workload action, the full timeline, workload output, and the complete log export ([API](#api), [logs](logs-and-transparency.md)) | Every profile | Built |
@@ -29,7 +29,7 @@ class, image, and runtime, and on agents its machine and driver; each backend tu
 |---|---|---|---|
 | `fake` | Nothing (in memory) | Units per class (`EINSORA_FAKE_CAPACITY`) | Built; used by `einsora dev` and tests |
 | `kubernetes` | A Kubernetes cluster, through server-side apply and an allowlist of kinds; builds manifests from specs | Units per class over Ready nodes; Kubernetes picks the node | Built |
-| `agent` (`internal/cluster/agents`) | Node agents, which sync with it (below) | The machines connected now: devices per class, usable CPUs and memory, drivers; the controller picks the machine | Built, with the in-process agent (Solo). Agents joining over the network: Phase 2. |
+| `agent` (`internal/cluster/agents`) | Node agents, which sync with it (below) | The machines connected now: devices per class, usable CPUs and memory, drivers; the controller picks the machine | Built, with the in-process agent (Solo) and agents joining over the network ([ADR-0027](../adr/0027-agent-enrollment-and-credentials.md)). |
 
 **Agents** ([ADR-0016](../adr/0016-agent-protocol-and-machine-placement.md)) make one call, `Sync`. The agent sends
 the status of every workload it has (as codes from a fixed vocabulary) and its inventory when it changes. The
@@ -43,7 +43,7 @@ anything:
 
 `Run`, `Park`, and `Delete` only wake the machine's agent. A machine that hasn't synced for 45 seconds is offline:
 it isn't offered for placement, and its workloads' status reads as unknown. In Solo the agent runs in the
-controller's process, on this machine, owned by the tenant `EINSORA_MACHINE_OWNER`. Over the network (Phase 2) the
+controller's process, on this machine, owned by the tenant `EINSORA_MACHINE_OWNER`. Over the network the
 same call is `POST /agent/v1/sync` over HTTPS with mutual TLS.
 
 ### Opening workloads: the access proxy
@@ -323,7 +323,7 @@ Stopping an endpoint ends a move back under way: the replica taking a place is r
 | Failure | Effect | Notes |
 |---|---|---|
 | Two controllers for one region | Only one reconciles: each takes the lease `controller:<region>` in the store (three intervals, at least 30 seconds), and another stands by until it's free. The leader renews it in the background every third of that time, so a long pass never lets it lapse; if another holds it, or renewing fails for two thirds of its time, the leader cancels what it's doing and stops, so its supervisor restarts it as a standby. A clean stop releases the lease once the in-process agent has stopped too, so a standby takes over at once. With the agent backend, the in-process agent runs only in the leader, an OS lock on its state directory keeps it to one agent per machine whatever the timing, and machines get their reconnect window from when the leader starts leading. Leases use each controller's clock, so controllers sharing Postgres need synchronized clocks (chrony). | Built |
-| Controller down | New work stays `pending`; running workloads are unaffected | A workload that dies meanwhile stays `running` in the records until the controller returns. Usage accounting corrects for it later (Phase 3). |
+| Controller down | New work stays `pending`; running workloads are unaffected | A workload that dies meanwhile stays `running` in the records until the controller returns. Usage accounting corrects for it later (Phase 5). |
 | Store down | API not ready (503, with `Retry-After`); the controller pauses; workloads keep running | |
 | Runtime unreachable (the Kubernetes API; for agents, see "Agent offline") | Admission and observation stop for that runtime | Each affected workload gets one note in its timeline (`couldn't check for free GPUs`, `couldn't read its status`). A provisioning workload still fails at the provisioning timeout. |
 | A GPU class or image removed from the catalog | Waiting workloads fail with `can't start: … is no longer offered by this installation` | *Known gap:* a running or stopping workload of that class can't be parked, because releasing it rebuilds its objects from the catalog. Its timeline says so, and the operator has to restore the entry. Planned: release from what the runtime already has. |
@@ -347,11 +347,11 @@ Stopping an endpoint ends a move back under way: the replica taking a place is r
 
 - **Machines** (agents): the in-process agent registers this machine and reports its inventory (built). The `/v1/machines` API, `einsora machines`, and the dashboard's Machines page (built). Network enrollment/renewal and revocation are built (ADR-0027); dashboard enrollment is built (0027); sharing levels (Phase 4) remain.
 - **Users, teams, invites**: local accounts, teams, roles, invites, limits per person, and the activity log (built, ADR-0029, ADR-0030, ADR-0031)
-- **Models:** `einsora-ml ingest` validates, then caches per machine or region (Phases 2–3)
+- **Models:** `einsora-ml ingest` validates, then caches per machine or region (Phases 2 and 5)
 - **Access:** the access proxy opens notebooks and serves endpoints to API tokens and endpoint keys (built, ADR-0017), on any of the region's machines through their agents' relays (built, ADR-0035), on the control plane's machine or, with a domain for workloads, from other computers over HTTPS (built, ADR-0036). VM SSH (Phase 2).
 - **Usage API:** `GET /v1/usage` and `/v1/usage/teams`, hours per person, team, and class, never money (built, ADR-0030); fair share on top (Phase 4)
 - **Logs** ([ADR-0015](../adr/0015-logs-and-transparency.md)): workload output (native and Docker, [ADR-0024](../adr/0024-workload-output.md), with bounded local retention and explicit gaps in [ADR-0025](../adr/0025-bounded-driver-output.md)), and the per-team activity log (built, [ADR-0031](../adr/0031-activity-log.md))
-- **Operations:** `/metrics`, admission aging (Phase 3). Leader election is the region lease (built).
+- **Operations:** `/metrics`, admission aging (Phase 5). Leader election is the region lease (built).
 
 ## Network agent transport foundation
 

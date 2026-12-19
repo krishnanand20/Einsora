@@ -82,7 +82,7 @@ each stream's position and counts), and never trusts the agent with whose it is:
 - The export's `output_logs` has all of it that's kept, with each stream's counts.
 
 **Not collected, and said so:** the inside of VMs (ADR-0015), and runtimes that don't send output
-yet: the Kubernetes backend (Loki, Phase 3) and, until roadmap step 14b, the docker driver. Their
+yet: the Kubernetes backend (Loki, Phase 5) and, until roadmap step 14b, the docker driver. Their
 readers get a note saying so, never an empty page.
 
 ## Consequences
@@ -115,7 +115,7 @@ readers get a note saying so, never an empty page.
 - **The API reading the agent's files, or asking the agent:** breaks rule 1 and would need the machine
   to be reachable from the API.
 - **Loki (or another log service) in Solo:** a second service to install, run, and back up on every
-  laptop, for what a table holds. The Datacenter profile uses Loki, read through the same API (Phase 3).
+  laptop, for what a table holds. The Datacenter profile uses Loki, read through the same API (Phase 5).
 - **No size limit, only retention:** one chatty workload could fill a laptop's disk in a day.
 - **Server-sent events or WebSockets for follow:** a long poll works through every proxy and the
   existing auth, and the CLI and dashboard need nothing else.

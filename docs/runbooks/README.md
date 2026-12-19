@@ -6,7 +6,7 @@ draft and review them, but they never execute steps that change hosts, clusters,
 | Runbook | Profile | When | Status |
 |---|---|---|---|
 | [00-quickstart.md](00-quickstart.md) | Solo | Install on one Mac or Linux machine | Works from source, and with the install script for `v0.1.0-rc.2` |
-| [mac-host.md](mac-host.md) | Solo, Lab, sharing | Run an Apple Silicon Mac as a host | Planned (Phases 1–4) |
+| [mac-host.md](mac-host.md) | Solo, Lab, sharing | Run an Apple Silicon Mac as a host | Planned (Phases 1, 2, and 4) |
 | [01-node-bootstrap.md](01-node-bootstrap.md) | Datacenter | A new server, from bare metal to a Ready k3s node | Written; not yet run on hardware |
 | [02-gpu-passthrough.md](02-gpu-passthrough.md) | Datacenter | GPU smoke test, burn-in, then the first passthrough VM | Written; not yet run |
 | [03-first-model-endpoint.md](03-first-model-endpoint.md) | Datacenter | The first vLLM endpoint through KServe | Written; not yet run |

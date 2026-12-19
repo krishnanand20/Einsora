@@ -4,14 +4,14 @@
 
 | Signal | Source | Status |
 |---|---|---|
-| Machine health: online, CPU, RAM, disk, temperature where available | Agent heartbeat | Inventory and last-seen time recorded (built, ADR-0016); disk, temperature, and the dashboard planned (Phase 1–2) |
+| Machine health: online, CPU, RAM, disk, temperature where available | Agent heartbeat | Inventory and last-seen time recorded, and online status on the dashboard's Machines page (built, ADR-0016); disk and temperature planned (Phase 2) |
 | NVIDIA GPU use and memory | NVML, through the agent | Planned |
 | Apple GPU use and unified memory | macOS IOKit, through the agent (no root needed) | Planned (approach to validate) |
 | Workload timeline | Every state change and note with its reason; readable and exportable by the owner ([logs and transparency](logs-and-transparency.md)) | **Built** |
-| Workload output logs | The agent ships the driver's stdout and stderr to the control plane, for the workload's owner only, kept 14 days and up to 64 MiB per workload ([ADR-0024](../adr/0024-workload-output.md)) | **Built** for macos-native; docker next (roadmap step 14b) |
+| Workload output logs | The agent ships the driver's stdout and stderr to the control plane, for the workload's owner only, kept 14 days and up to 64 MiB per workload ([ADR-0024](../adr/0024-workload-output.md)) | **Built** for macos-native and docker ([ADR-0025](../adr/0025-bounded-driver-output.md)); Docker's live check on Linux is pending |
 | Control plane logs | `slog` to stderr; `EINSORA_LOG_LEVEL=debug` for detail and `EINSORA_LOG_FILE` for a complete copy on disk; `request_id` on every request line | **Built** |
 | Alerts | Dashboard notifications: machine offline, disk nearly full, workload failed | Planned (Phase 2) |
-| Prometheus | `/metrics` on the control plane and agents, for people who already run Prometheus | Planned (Phase 3) |
+| Prometheus | `/metrics` on the control plane and agents, for people who already run Prometheus | Planned (Phase 5) |
 
 ## Datacenter
 

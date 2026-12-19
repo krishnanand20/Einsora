@@ -38,7 +38,8 @@ api:
     requests: { cpu: 100m, memory: 128Mi }
     limits: { memory: 512Mi }
 
-# One replica: reconcile passes are idempotent but not yet leader-elected (Phase 3).
+# One replica. A second would only stand by: one controller reconciles a region at a time, holding
+# its lease in the store (ADR-0016).
 controller:
   resources:
     requests: { cpu: 100m, memory: 128Mi }

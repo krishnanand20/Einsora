@@ -1,6 +1,6 @@
 # Object store (Datacenter profile: models, datasets, backups)
 
-**Open decision for the Datacenter profile (Phase 3, ADR-0005).** Solo and Lab installs don't need
+**Open decision for the Datacenter profile (Phase 5, ADR-0005).** Solo and Lab installs don't need
 this; they keep models in each machine's local cache. A datacenter needs S3-compatible storage for:
 
 - model weights, written by `einsora-ml ingest` and read by the KServe storage initializer

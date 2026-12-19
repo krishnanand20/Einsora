@@ -224,11 +224,11 @@ checks each machine:
 
 | Risk | Status | Plan |
 |---|---|---|
-| **GPU memory remanence** between users: VFIO passthrough, and Metal on shared Macs | Open | Test both (Phase 3 for passthrough; Phase 4 before Macs serve untrusted users). Add a scrub step if data survives. |
+| **GPU memory remanence** between users: VFIO passthrough, and Metal on shared Macs | Open | Test both (Phase 5 for passthrough; Phase 4 before Macs serve untrusted users). Add a scrub step if data survives. |
 | Strength of the macOS sandbox for native workloads | Accepted for owners only | The trust matrix limits non-owners to managed inference or VMs |
-| Kata + GPU passthrough not yet validated | Open | Phase 3 gate |
+| Kata + GPU passthrough not yet validated | Open | Phase 5 gate |
 | Block storage isn't zeroed on reuse (datacenter) | Open | Encrypted volumes with per-volume keys |
-| Datacenter admin network not firewalled | Open | Phase 3 |
+| Datacenter admin network not firewalled | Open | Phase 5 |
 | The controller's ServiceAccount can create pods in any namespace | Accepted | Kind allowlist, RBAC limited to listed resources, audit logging |
 | Hosts can see guest data | **Accepted and disclosed** | Product warnings; confidential computing out of scope |
 | Before machines are shared (Phase 4) | Required safeguards implemented for current drivers | Native CPU workloads count as holding Metal access in controller placement and agent checks (ADR-0019). Both `macos-native` and `docker` refuse to replace missing saved notebook data. Future drivers need the same safeguards; placement still uses only the tenant's own machines, and sharing remains planned. |

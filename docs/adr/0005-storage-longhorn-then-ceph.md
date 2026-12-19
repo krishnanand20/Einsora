@@ -1,9 +1,9 @@
-# 0005. Use Longhorn and a small S3 store first, then Rook-Ceph from Phase 2
+# 0005. Use Longhorn and a small S3 store first, then Rook-Ceph from three nodes
 
-- **Status:** Accepted (the Phase 1 object store is still open)
+- **Status:** Accepted (the Datacenter's object store is still open)
 - **Date:** 2026-10-22
 
-> **Scope since 2026-10-23 ([ADR-0012](0012-deployment-profiles.md)):** this covers the **Datacenter profile**. Solo and Lab installs use local disk on each machine and a SQLite or Postgres store. The "Phase 1" below refers to the old plan; it's now Phase 3 (Datacenter). Mentions of customers below mean users.
+> **Scope since 2026-10-23 ([ADR-0012](0012-deployment-profiles.md)):** this covers the **Datacenter profile**. Solo and Lab installs use local disk on each machine and a SQLite or Postgres store. The phases below are the old plan's; all of them are now the Datacenter, [Phase 5](../roadmap.md). Mentions of customers below mean users.
 
 ## Context
 

@@ -175,8 +175,8 @@ Who you invite into your own team becomes a **member**: they see only their own 
 **admin** sees everyone's. Only you, the owner, invite into your own team, because it's trusted. Members of your own team run on your machines natively, beside your
 workloads and not isolated from them, so invite only people you trust. For anyone else, create a
 separate, invited team (**Teams**, or `einsora teams create class -name "My class"`, then
-`EINSORA_TEAM=class einsora invites create …`): its workloads get strong isolation. Until machine
-sharing and the VM drivers arrive (Phase 2), an invited team runs only on machines enrolled into it,
+`EINSORA_TEAM=class einsora invites create …`): its workloads get strong isolation. Until the VM
+drivers (Phase 2) and machine sharing (Phase 4) arrive, an invited team runs only on machines enrolled into it,
 not on yours.
 
 Limits count GPUs of a class held at once ([ADR-0030](../adr/0030-gpu-limits-and-usage-reports.md)):
@@ -403,7 +403,7 @@ controller's explicit removal intent. Running containers survive an Einsora rest
 again; interrupted preparation and cleanup resume. Changed worker policies stop old endpoints and
 ask for a restart. Lost saved notebook disks fail rather than creating empty replacements.
 These containers are only for the owner's own workloads: runc shares the host kernel and outbound
-network access includes the LAN. Disk quotas and exporting container output are still planned.
+network access includes the LAN. Disk quotas are still planned.
 
 On a Linux test host with the notebook image built, verify real Jupyter startup, private socket
 access, file persistence across stop/start, and cleanup:

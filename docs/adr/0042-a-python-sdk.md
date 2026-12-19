@@ -50,11 +50,11 @@ OpenAI and Anthropic SDKs use and `ml/` already does.
 - It isn't on PyPI yet: publishing needs the project's PyPI account (trusted publishing from the
   release workflow). Until then, `pip install ./sdk/python` from a checkout. CI builds the package.
 - A new API route or field means changing Go, TypeScript, and Python together. If that becomes the
-  usual cost, generate all three from an OpenAPI document (ADR-0003's Phase 3 note).
+  usual cost, generate all three from an OpenAPI document (as ADR-0003 notes).
 
 ## Alternatives considered
 
-- **Generate it from OpenAPI:** the API has no OpenAPI document yet; writing one first is Phase 3.
+- **Generate it from OpenAPI:** the API has no OpenAPI document yet, and writing one isn't scheduled.
 - **Pydantic models:** a large compiled dependency for parsing a few flat shapes the standard library handles.
 - **Sync and async clients from the start:** twice the surface to keep right for a first version
   whose users mostly work in notebooks and scripts.

@@ -27,7 +27,7 @@ Einsora is **pre-release**. Built from source, `einsora up` runs it today: noteb
 endpoints on Apple Silicon Macs (Metal or CPU) and on Linux (Docker, with NVIDIA or CPU), with the
 dashboard, API, CLI, and complete logs. The release pipeline (an install script, Linux packages, signed
 checksums) is built, and the latest release candidate, `v0.1.0-rc.2`, is out. Workload output is kept
-and followed live on Macs (`einsora logs -f`); Docker's output and `v0.1.0` are next. See the
+and followed live (`einsora logs -f`), from Macs and Docker alike; `v0.1.0` is next. See the
 [roadmap](product/roadmap/) for exactly what's built.
 </Aside>
 
@@ -63,22 +63,23 @@ Code written against your Mac works unchanged against a cluster.
 
 **One machine.** A single binary with SQLite and a built-in dashboard. Your Mac or Linux PC is the
 whole cloud: `make build`, then `einsora up`, which asks for your account and opens the dashboard.
-Packages come next. **In progress: this is Phase 1.**
+Packages come next. **In progress: this is Phase 1.** Windows PCs follow, through WSL2 (Phase 3).
 
 </TabItem>
 <TabItem label="Lab">
 
 **2 to ~20 machines**, mixing Macs and Linux. One machine runs the control plane; the others run a
 node agent that connects outbound (it works behind NAT). Users, invites, quotas, VMs, and fallbacks.
-**In progress: Phase 2.** Machines join over the network, people join teams by invite link, and admins
-cap what each person holds and see hours of use; VMs and fallbacks are next.
+**In progress: Phase 2.** Machines join over the network, people join teams by invite link, admins
+cap what each person holds and see hours of use, and fallbacks, endpoint replicas, backups, and a Lab on
+Postgres are built; VMs come after Windows.
 
 </TabItem>
 <TabItem label="Datacenter">
 
 **3 to thousands of servers** on Kubernetes: KubeVirt for VMs, KServe for endpoints, the NVIDIA GPU
 Operator, Ceph, Postgres HA, and SSO, deployed with helmfile and Ansible. The charts render and
-validate today. **Planned: Phase 3.**
+validate today. **Planned: Phase 5.**
 
 </TabItem>
 </Tabs>
@@ -246,11 +247,12 @@ commercially.
 | Phase | What it delivers | Status |
 |---|---|---|
 | **0. Foundations** | Architecture, core platform, ML validator, dashboard, logs and transparency | <span class="status-built">Done</span> |
-| **1. Solo** | One-command install on a Mac or Linux box; notebooks and model endpoints on the local GPU | <span class="status-next">In progress</span>: `einsora up`, the drivers, and the release pipeline done, and `v0.1.0-rc.2` out; `v0.1.0` next |
-| **2. Lab** | Mixed Mac and Linux machines; users, invites, quotas; VMs; fallbacks; a relay for remote access | <span class="status-next">In progress</span>: machines joining over the network; teams, roles, and invites; GPU limits per person, usage reports, an activity log, endpoint API keys, request and token counts, rate limits per key, and a relay to workloads on other machines, built. VMs and fallbacks next |
-| **3. Datacenter** | Kubernetes in production: KubeVirt, KServe, Ceph, Postgres HA, SSO, audit logs | <span class="status-later">Planned</span> |
+| **1. Solo** | One-command install on a Mac or Linux box; notebooks and model endpoints on the local GPU | <span class="status-next">In progress</span>: `einsora up`, the drivers, and the release pipeline done, and `v0.1.0-rc.2` out; detecting any GPU, and `v0.1.0`, next |
+| **2. Lab** | Mixed Mac and Linux machines; users, invites, quotas; VMs; fallbacks; a relay for remote access | <span class="status-next">In progress</span>: machines joining over the network; teams, roles, and invites; GPU limits per person, usage reports, an activity log, endpoint API keys, request and token counts, rate limits per key, a relay to workloads on other machines, fallbacks, endpoint replicas with failover, backups, a Lab on Postgres, and a Python SDK, built. VMs after Windows |
+| **3. Windows** | A Windows PC with an NVIDIA GPU, alone or in a Lab: notebooks and model endpoints on CUDA through WSL2, or CPU | <span class="status-next">Next</span>, after detecting any GPU |
 | **4. Sharing** | Invite-only and community pools: idle detection, preemption, managed inference, fair share | <span class="status-later">Planned</span> |
-| **5. Ecosystem** | Windows (WSL2), AMD ROCm, a serverless model API across pools, Terraform | <span class="status-later">Planned</span> |
+| **5. Datacenter** | Kubernetes in production: KubeVirt, KServe, Ceph, Postgres HA, SSO, audit logs | <span class="status-later">Planned</span> |
+| **6. Ecosystem** | AMD ROCm, a serverless model API across pools, Terraform | <span class="status-later">Planned</span> |
 
 ## How it compares
 
@@ -266,7 +268,7 @@ commercially.
 
 <CardGrid>
 	<LinkCard title="Contribute" description="Build, test, and the conventions every change follows." href="contributing/" />
-	<LinkCard title="Architecture decisions" description="Twenty-one ADRs: what was decided, and why." href="decisions/" />
+	<LinkCard title="Architecture decisions" description="Every architecture decision record: what was decided, and why." href="decisions/" />
 	<LinkCard title="Security" description="How to report a vulnerability." href="project/security/" />
 	<LinkCard title="GitHub" description="Source, issues, and discussions." href="https://github.com/krishnanand20/Einsora" />
 </CardGrid>

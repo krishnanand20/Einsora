@@ -33,7 +33,7 @@ lend your idle machines to others. The same software runs from one laptop to a d
 | **Model endpoint** | An OpenAI-compatible API for an open model | vLLM or llama.cpp | MLX or llama.cpp on Metal | llama.cpp on CPU (small models) |
 | **CPU instance** | A VM or container without a GPU, and the opt-in fallback when GPUs are busy | ✓ | ✓ | ✓ |
 
-AMD GPUs (ROCm) and Windows (through WSL2) come later (M5).
+Windows PCs come next, through WSL2 with CUDA (M3); AMD GPUs (ROCm) come later (M6).
 
 ## How you deploy it
 
@@ -52,7 +52,7 @@ lend idle machines to its users.
 ## Principles
 
 1. **Free for everyone, forever** ([ADR-0011](../adr/0011-free-for-everyone.md)). No pricing, no paid tiers, and no paywalled enterprise features.
-2. **Runs on what you have.** Linux and Apple Silicon Macs are first-class, and CPU-only machines are welcome.
+2. **Runs on what you have.** Linux and Apple Silicon Macs are first-class, Windows PCs are next (M3), and CPU-only machines are welcome.
 3. **One API everywhere.** Code written against a laptop works unchanged against a datacenter.
 4. **Private by default, safe when shared.** A machine is shared only by its owner's choice. Strangers' code never runs without strong isolation, and the dashboard is honest about what a host can see.
 5. **No dead ends.** If the GPU you wanted is busy, opt-in fallbacks keep you working: another GPU, CPU, or another machine ([ADR-0010](../adr/0010-fallbacks-cpu-placement-and-inference-failover.md)).
@@ -61,22 +61,22 @@ lend idle machines to its users.
 
 ## Feature map
 
-| Area | M1 Solo | M2 Lab | M3 Datacenter | M4 Sharing | M5 Ecosystem |
-|---|---|---|---|---|---|
-| **Platforms** | macOS (Apple Silicon), Linux (amd64 and arm64) | Mixed Linux and Mac machines | Kubernetes clusters | Any host type | Windows (WSL2), AMD ROCm |
-| **Workloads** | Notebooks, model endpoints, CPU instances | VMs (libvirt, macOS VZ); fallbacks | KubeVirt VMs, KServe endpoints | Preemptible guest workloads on shared machines | Batch jobs, fine-tuning jobs |
-| **Machines** | The local machine | Agents join over LAN, WireGuard, or the internet (outbound only) | Node pools, regions | Idle detection, schedules, caps, preemption | Auto-discovery on LAN |
-| **Users and access** | One local account, API tokens | Users, invites, teams, quotas | SSO (OIDC/SAML), RBAC | Community accounts, fair share, reports and bans | SCIM |
-| **Inference** | Endpoints from Hugging Face (safetensors, GGUF) | API keys, request failover | Autoscaling, regional inference gateway | Managed inference on shared hosts | Serverless model API across a pool; model registry; LoRA adapters |
-| **Logs** ([details](../architecture/logs-and-transparency.md)) | Workload timeline with reasons, complete export, request IDs, workload output and `einsora logs -f` (built; docker output next) | Activity log per team (who did what); output from remote machines | Output logs through Loki; activity log (audit log) retention | Hosts see their machine's activity, never guests' output | — |
-| **Reliability and ops** | `einsora backup` | Machine health, alerts in the dashboard | HA control plane, Prometheus, backups | Host reputation | Upgrades without downtime |
-| **Developer tools** | REST API, dashboard, `einsora` CLI | Python SDK | Verified Datacenter install docs and charts | Pool directory | Terraform provider, templates gallery |
+| Area | M1 Solo | M2 Lab | M3 Windows | M4 Sharing | M5 Datacenter | M6 Ecosystem |
+|---|---|---|---|---|---|---|
+| **Platforms** | macOS (Apple Silicon), Linux (amd64 and arm64) | Mixed Linux and Mac machines | Windows 11 (amd64), through WSL2 | Any host type | Kubernetes clusters | AMD ROCm |
+| **Workloads** | Notebooks, model endpoints, CPU instances | VMs (libvirt, macOS VZ); fallbacks | Notebooks and model endpoints in WSL2, on CUDA or CPU | Preemptible guest workloads on shared machines | KubeVirt VMs, KServe endpoints | Batch jobs, fine-tuning jobs |
+| **Machines** | The local machine | Agents join over LAN, WireGuard, or the internet (outbound only) | A Windows PC on its own (Solo), or as a Lab's agent | Idle detection, schedules, caps, preemption | Node pools, regions | Auto-discovery on LAN |
+| **Users and access** | One local account, API tokens | Users, invites, teams, quotas | As in Solo and Lab | Community accounts, fair share, reports and bans | SSO (OIDC/SAML), RBAC | SCIM |
+| **Inference** | Endpoints from Hugging Face (safetensors, GGUF) | API keys, request failover | vLLM and llama.cpp on NVIDIA, through WSL2 | Managed inference on shared hosts | Autoscaling, regional inference gateway | Serverless model API across a pool; model registry; LoRA adapters |
+| **Logs** ([details](../architecture/logs-and-transparency.md)) | Workload timeline with reasons, complete export, request IDs, workload output and `einsora logs -f` (built, native and Docker) | Activity log per team (who did what); output from remote machines | Workload output from WSL2 | Hosts see their machine's activity, never guests' output | Output logs through Loki; activity log (audit log) retention | — |
+| **Reliability and ops** | `einsora backup` | Machine health, alerts in the dashboard | `einsora service` on Windows | Host reputation | HA control plane, Prometheus, backups | Upgrades without downtime |
+| **Developer tools** | REST API, dashboard, `einsora` CLI | Python SDK | An install script for PowerShell; the CLI and Python SDK on Windows | Pool directory | Verified Datacenter install docs and charts | Terraform provider, templates gallery |
 
 ## Quality bar
 
 | Property | Target |
 |---|---|
-| Install to first notebook (Solo) | **10 minutes or less** on a fresh Mac or Linux box |
+| Install to first notebook (Solo) | **10 minutes or less** on a fresh Mac or Linux box, and on a Windows PC from M3 |
 | Install footprint (Solo) | One binary plus the runtimes it downloads on demand. No Kubernetes, no Docker required on macOS. |
 | Isolation | Untrusted code only behind strong isolation, per the trust matrix in tenancy-and-isolation.md. Never a shared kernel between strangers. |
 | Host safety (sharing) | Guests never touch the owner's files or LAN. Reclaim within seconds when the owner returns. Community workloads get no internet by default. |
@@ -120,8 +120,8 @@ One person with AI agents can build the software, and this repo is set up for th
 
 | Constraint | Mitigation |
 |---|---|
-| **Hardware for testing** | Solo and Lab need none beyond your own machines. **The founder's Mac is the first test host.** Datacenter testing needs one Linux GPU server, which can be borrowed or shared. |
-| **Breadth of platforms** | Build in order: Mac and Linux Solo, then Lab, then Datacenter. CI covers linux/amd64, linux/arm64, and darwin/arm64. |
+| **Hardware for testing** | Solo and Lab need none beyond your own machines. **The founder's Mac is the first test host.** Windows testing needs a Windows 11 PC with an NVIDIA GPU, and Datacenter testing one Linux GPU server, which can be borrowed or shared. |
+| **Breadth of platforms** | Build in order: Mac and Linux Solo, then Lab, then Windows, then sharing, then Datacenter. CI covers linux/amd64, linux/arm64, and darwin/arm64, and windows/amd64 from M3. |
 | **Trust in a solo project** | Open source, clear security docs, reproducible releases, and a public issue tracker |
 | **Moderating community pools** | Pools are run by their operators. The project only ships the tools (reports, bans, rate limits). |
 
@@ -132,9 +132,10 @@ One person with AI agents can build the software, and this repo is set up for th
 | **M0 Foundation** ✓ | Repo, architecture, core platform on a fake cluster, ML validator, dashboard skeleton | Phase 0 |
 | **M1 Solo** | On a fresh Mac (Apple Silicon) or Linux box: one-command install; `einsora up`; launch a notebook and a model endpoint on the local GPU (Metal or CUDA) or CPU from the dashboard, CLI, or API | Phase 1 |
 | **M2 Lab** | Mixed Mac and Linux machines in one instance; invites, users, and quotas; VMs (libvirt, macOS VZ); fallbacks; API keys for endpoints; usage reports | Phase 2 |
-| **M3 Datacenter** | The Kubernetes profile in production use: KubeVirt, KServe, Ceph, Postgres HA, SSO, regions, audit logs, published install docs | Phase 3 |
+| **M3 Windows** | On a fresh Windows 11 PC with an NVIDIA GPU: one-command install; `einsora up`, or joining a Lab as an agent; a notebook and a model endpoint on its GPU (CUDA, through WSL2) or CPU, from the dashboard, CLI, or API | Phase 3 |
 | **M4 Sharing** | Invite-only sharing, then community pools: idle detection, caps, preemption, managed inference, fair share, abuse tools | Phase 4 |
-| **M5 Ecosystem** | Windows (WSL2), AMD ROCm, serverless model API across pools, Terraform, templates | Phase 5 |
+| **M5 Datacenter** | The Kubernetes profile in production use: KubeVirt, KServe, Ceph, Postgres HA, SSO, regions, audit logs, published install docs | Phase 5 |
+| **M6 Ecosystem** | AMD ROCm, serverless model API across pools, Terraform, templates | Phase 6 |
 
 ## Not doing (until a milestone says so)
 
@@ -159,4 +160,5 @@ machines; crypto mining on shared hosts; training fabrics (InfiniBand) before th
 | 2026-10-23 | ~~"Tensora" is a working name; choose and clear a final name before the first release~~ | Superseded by ADR-0020 |
 | 2026-11-01 | ~~Name: TensoraFi~~; licence: MIT (ADR-0020) | Name superseded by ADR-0021; the licence still applies |
 | 2026-11-01 | **Name: Einsora** (ADR-0021): a US mark TENSORA is registered in the same class | Current |
+| 2026-12-20 | **Windows before the Datacenter**: Windows PCs (through WSL2, with CUDA) become M3 and Phase 3, after detecting any GPU (roadmap, Phase 1 step 15); sharing stays M4; the Datacenter moves to M5 and Phase 5, and the rest of the ecosystem to M6 | Current |
 | 2026-10-23 | ~~Paid cloud with USD pricing, payments, and a first region in India~~ | Superseded by ADR-0011 and ADR-0012 |

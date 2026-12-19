@@ -44,6 +44,6 @@ vfioManager:
 sandboxDevicePlugin:
   enabled: true
 
-# Phase 3, after validating Kata + GPU passthrough (ADR-0004).
+# Phase 5, after validating Kata + GPU passthrough (ADR-0004).
 kataManager:
   enabled: false

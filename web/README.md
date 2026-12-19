@@ -43,11 +43,7 @@ How it's served:
 - **Solo:** built into the `einsora` binary (`make build`) and served by `einsora up` on localhost.
 - **Datacenter:** the static build is served by nginx (see `Dockerfile`). The Gateway routes `app.<domain>` here and `api.<domain>` to the control plane.
 
-Planned (ADR-0009, 0010, 0013, 0014):
+Planned (ADR-0014, ADR-0016):
 
-- a machine picker on the launch form, and a fallback opt-in once the controller can place fallbacks (Phase 2)
-- invites, teams, and admin pages (Phase 2); today there's sign-in, sign-out, and an **API tokens** page for local accounts (it already picks a region, when there's more than one, and offers only classes that can run the image there)
-- a fallback badge on each workload (the placed class, and the machine it runs on, are shown today)
-- sharing settings and host disclosures
-- usage reports in hours (never money)
-- the team activity log (Phase 2); workload output is on each workload's page (ADR-0024)
+- a machine picker on the launch form (placement chooses the machine today)
+- sharing settings and host disclosures (Phase 4)

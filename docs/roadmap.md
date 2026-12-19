@@ -2,16 +2,22 @@
 
 This is the engineering plan. **What** each milestone must deliver is defined in the
 [product spec](product/product-spec.md#milestones). The order follows the product: one machine first
-(a Mac or a Linux box), then many machines, then datacenters, then sharing.
+(a Mac or a Linux box), then many machines, then Windows PCs, then sharing, then datacenters.
 
 | Phase | Delivers | Needs hardware |
 |---|---|---|
 | 0. Foundations | M0 ✓ and the redesign | — |
 | 1. Solo | M1: install on one Mac or Linux machine and use its GPU | Your own Mac or PC |
 | 2. Lab | M2: many mixed machines, many users | 2+ of your own machines |
-| 3. Datacenter | M3: the Kubernetes profile | One Linux NVIDIA server (borrowed is fine), more later |
+| 3. Windows | M3: install on a Windows PC and use its NVIDIA GPU, through WSL2 | A Windows 11 PC with an NVIDIA GPU (a gaming PC is fine) |
 | 4. Sharing | M4: invite-only sharing and community pools | Any |
-| 5. Ecosystem | M5: Windows, AMD, serverless API across pools | Any |
+| 5. Datacenter | M5: the Kubernetes profile | One Linux NVIDIA server (borrowed is fine), more later |
+| 6. Ecosystem | M6: AMD, serverless API across pools | Any |
+
+**Next** (decided on 2026-12-20, [product spec](product/product-spec.md#decision-log)): any GPU an agent
+detects gets a class (Phase 1, step 15), then Windows (Phase 3), then Phase 2's VM drivers and VM SSH.
+Phases overlap: Phase 1 stays open until step 15, `v0.1.0`, and its checks on fresh machines, and Phase 2
+until its VMs and the mixed-machine check.
 
 ## Phase 0: Foundations
 
@@ -55,6 +61,7 @@ Each step keeps `make lint test deploy-check build-all` green. Do the data-model
 | 12 | Docs | The website (`site/`) is built: a landing page, the thinking behind Einsora, the licence, and every document in this repository, rendered at build time and published by Cloudflare Pages to einsora.com. [control-plane.md](architecture/control-plane.md#api) has a table of every endpoint, with its CLI command. Left: turn [runbook 00](runbooks/00-quickstart.md) from planned into verified; remove "planned" notes as each item lands |
 | 13 | CLI | ✅ **Done.** `einsora catalog`, `launch`, `stop`, `start`, and `delete`, through the same API as the dashboard ([API table](architecture/control-plane.md#api)). Commands take a workload's name or ID: a name shared by several workloads is refused with their IDs, and `events` and `export` find deleted workloads by name too. `-json` prints the API's objects as sent (also on `workloads` and `machines`). `delete` asks on a terminal and needs `-y` without one. `launch -ssh-key` takes a key or a `.pub` file and refuses anything else before sending, so a private key never leaves the machine. Tested end to end through the API and the controller, including another tenant's workloads (not found by name or ID). |
 | 14 | Logs | **14a** ✅ **Built** ([ADR-0024](adr/0024-workload-output.md)): workload output, stdout and stderr. Drivers keep it in files (`agent.OutputReader`: macos-native, and sim for development); the agent sends whole lines every second with a new protocol call, `Output`, at offsets the control plane confirms, so restarts neither repeat nor drop it, cutting only between lines; removing a workload waits until its output is all sent. The control plane accepts it only for workloads placed on that machine, removes credentials in URLs (`REDACTED`, counted), and keeps it in the store (`workload_output`, numbered per workload), 14 days (`EINSORA_OUTPUT_RETENTION`, expired hourly by the region's controller) and up to 64 MiB per workload (`EINSORA_OUTPUT_MAX_MIB`, oldest first). `GET /v1/workloads/{id}/logs` (with `follow=true`), `einsora logs <workload> [-f] [-json]` (terminal escapes removed), the dashboard's **Output** section, and `output_logs` in the export. Lost, trimmed, and expired output, and output that isn't collected (VMs, Kubernetes, docker), is always said. **14b** ✅ **Implemented** ([ADR-0025](adr/0025-bounded-driver-output.md)): Docker output through the local Engine API, demultiplexed and mirrored in private files with durable per-container resume anchors. New containers keep four 16 MiB daemon log files. Native and Docker files reclaim old blocks at about 64 MiB per stream while the agent reads them, preserving open descriptors and absolute offsets. Skipped local bytes are counted; unknown-size Docker history gaps are explicit system notes. Initial/incomplete lines after gaps are omitted to protect credentials, and logs/export notes explain this. Deletion waits for asynchronous stop and successful final reads. Filesystem hole punching is required; native logs can grow while the agent is offline. **Live Docker/Linux validation is pending.** VM boot logs come with the VM drivers (Phase 2). |
+| 15 | GPUs | **Next.** Any GPU an agent detects gets a class, so it can run workloads. Today a GPU is used only if the catalog lists it: NVIDIA by model (L40S, A100 80GB PCIe, and RTX 4090) and Apple Silicon by memory (16, 32, 64, and 128 GB), so most other NVIDIA cards, among them the GeForce cards in most Windows PCs (Phase 3), get none, and neither do Macs with 8 GB. Needs an ADR: classes from the model and memory detected, kept in the store, and what invited people may use. |
 
 ## Phase 2: Lab (→ M2)
 
@@ -82,7 +89,7 @@ users, quotas, VMs, fallbacks, and endpoint API keys.
   - [x] **Endpoint replicas and failover** ([ADR-0038](adr/0038-endpoint-replicas-and-request-failover.md)): an endpoint runs 1 to 8 replicas (`replicas` at launch, `POST /v1/workloads/{id}/scale`, `einsora launch -replicas`, `einsora scale`, the launch form and the endpoint's **Replicas**), each a workload of its own, placed, accounted, and limited like any other, on machines apart when there's room; stop, start, and delete on the endpoint apply to them, and a replica refuses them, naming its endpoint (migration 00018). The gateway sends each request to the least busy running replica on the class asked for, then to those on a fallback (a CPU replica), and moves on if one can't be reached or answers 429, 502, 503, or 504, before the first byte; a replica failing 3 times in a row is skipped for 30 seconds; when none answers, 503 with `Retry-After`. `X-Einsora-Replica` says which answered; each request is counted once, under the endpoint. Tested in every store, placement, the service, the API, the access proxy (with the race detector), the CLI, and the dashboard.
 - [x] Replicas that look after themselves (ADR-0038)
   - [x] **Restarting on their own** ([ADR-0040](adr/0040-replicas-that-restart-on-their-own.md)): an endpoint's replica, the endpoint itself included, that fails while it starts or runs starts again after 10 seconds, then twice as long after each failure in a row, never more than 5 minutes, counting from 0 once it ran 10 minutes, as Kubernetes restarts a crashing container. After 5 restarts in a row it stays failed, and its timeline says so, since GPUs are shared; **Start** tries again. Each restart is a new attempt, placed and limited like a start; stopping the endpoint calls restarts off; notebooks and VMs aren't restarted on their own. The view, the export, `einsora workloads`, and the dashboard show when (migration 00020). Tested in every store, the service, the controller, the API, the CLI, and the dashboard.
-  - Replicas added or removed by load: moved to Phase 3, with the regional inference gateway's autoscaling, where the product spec has it (M3)
+  - Replicas added or removed by load: moved to Phase 5, with the regional inference gateway's autoscaling, where the product spec has it (M5)
 - [ ] Access to workloads through the control plane (notebook UI, endpoint API, VM SSH), from anywhere
   - [x] **A relay to other machines** ([ADR-0035](adr/0035-relay-to-other-machines.md)): each remote agent keeps a second outbound connection over its mutual TLS, upgraded to HTTP/2 with the roles reversed, so the access proxy opens notebooks and endpoints on any of the region's machines, behind NAT, with no port opened on them. The agent connects a stream only to a ready workload's own socket; the hub asks only the machine the store placed it on; the workload's token stays in the control plane's memory; a revoked machine's relay closes within 10 seconds (20 if the database is slow to answer), and a notebook's session ends if its workload is placed on another machine. Standard library only. Tested through real mutual TLS, end to end through the access proxy, and with the race detector.
   - [x] **Timeline notes for a relay that drops** ([ADR-0035](adr/0035-relay-to-other-machines.md)): once a machine's relay has been gone for 20 seconds while it's online, each of its running workloads that can be opened or called gets a note saying so, and another when the relay is back, with fixed reasons, once each per outage (rule 14). The hub reports it (`cluster.Reachability`) and the controller notes it, reading what it last noted from the timeline when it starts leading, so a new leader neither repeats a note nor misses the end of an outage. Tested in the hub and the controller, including a new leader in the middle of an outage.
@@ -94,22 +101,20 @@ users, quotas, VMs, fallbacks, and endpoint API keys.
   - [x] **Backups and restores** ([ADR-0041](adr/0041-backups-that-restore-into-sqlite-or-postgres.md)): `einsora backup` writes everything in the store to one new zip, readable by its owner only, from one snapshot while Einsora runs (SQLite's doesn't block its writes), leaving out sign-ins, one-time tickets, a day's replay cache, and the agent CA's private key, each listed; `einsora restore` loads it into an empty SQLite or Postgres database in one transaction, after checking every table's SHA-256, migrating an older backup forward and refusing a newer one ([runbook](runbooks/backup-and-restore.md))
   - [x] **A Lab on Postgres** ([ADR-0043](adr/0043-a-lab-on-postgres.md)): the agent backend and machines joining over the network run on Postgres, with one control plane per Lab; `einsora up` and `setup` migrate it when they start, once between processes that start together (an advisory lock), and refuse a database a newer einsora has used (SQLite refuses one too); `machine-id`, the drivers' state, and the agent CA stay in the data directory, so moving up from SQLite keeps this machine's identity and workloads; native workloads can't read `~/.pgpass` or the service's settings. Tested on Postgres in CI: migrating together, the refusal, `einsora setup`, enrollment end to end, and the load tests (`make load-test-pg`)
 
-## Phase 3: Datacenter (→ M3)
+## Phase 3: Windows (→ M3)
 
-**Done when:** the Kubernetes profile runs in production on real servers, with VMs, endpoints, SSO,
-regions, and HA, and its install docs are verified.
+**Done when:** on a fresh Windows 11 PC with an NVIDIA GPU, one command installs Einsora, `einsora up`
+opens the dashboard (or `einsora agent` joins a Lab), and a notebook and a model endpoint run on its GPU
+(CUDA, through WSL2) or on CPU, from the dashboard, CLI, or API. Built next, after step 15 of Phase 1:
+most Windows PCs have GeForce cards, which need it.
 
-- [ ] One Linux NVIDIA server: bootstrap ([runbook 01](runbooks/01-node-bootstrap.md)), passthrough and burn-in ([runbook 02](runbooks/02-gpu-passthrough.md)), first endpoint ([runbook 03](runbooks/03-first-model-endpoint.md))
-- [ ] Verify and record every pinned chart version (deploy/README.md)
-- [ ] Kubernetes backend end to end, plus an orphan sweep (regional controllers, `EINSORA_REGION`, are built)
-- [ ] **Test GPU memory remanence** between VMs (tenancy-and-isolation.md, open risks)
-- [ ] **Validate Kata + GPU passthrough** (needed before untrusted notebooks and endpoints run in containers)
-- [ ] Models resource, with `einsora-ml ingest` running as a Job
-- [ ] More nodes; 3 k3s servers; Rook-Ceph; object store; Postgres HA (CloudNativePG); backups and restore drills
-- [ ] SSO through Keycloak or the company's IdP; RBAC; the activity log kept in Postgres with configurable retention
-- [ ] Workload output logs from Loki (Alloy ships pod logs and VM consoles), served by the API per tenant (ADR-0015)
-- [ ] Regional inference gateway with autoscaling (endpoint replicas added or removed by load); Prometheus `/metrics` and alerts; host firewall (admin access only over WireGuard); upgrade runbook
-- [ ] Controller leader election; usage-accounting correction for workloads that died while the controller was down
+- [ ] How Einsora runs on Windows, in an ADR: `einsora` built for Windows (the CLI, `einsora up`, and the agent) with its workloads in a WSL2 distribution of its own, or all of it inside WSL2; and what a workload may reach of its host, since WSL2 mounts the Windows drives and can start Windows programs unless that's turned off
+- [ ] `windows/amd64` in `make build-all`, the releases, and CI, with the tests run on Windows (rule 11 gains it)
+- [ ] Inventory on Windows: CPUs, memory, and NVIDIA GPUs
+- [ ] A WSL2 driver: JupyterLab, and vLLM and llama.cpp endpoints, on CUDA or CPU; the owner's own workloads at first, since WSL2's distributions share one VM and kernel (container isolation, in the [trust matrix](architecture/tenancy-and-isolation.md))
+- [ ] Workload output, and opening workloads through the access proxy, as on Macs and Linux
+- [ ] Installing and running in the background: an install script for PowerShell, and `einsora service` starting `einsora up` at sign-in, as the user, with its data in `%LOCALAPPDATA%\Einsora`
+- [ ] A Windows host runbook, and everything in **Done when** checked on a fresh Windows 11 PC
 
 ## Phase 4: Sharing (→ M4)
 
@@ -125,9 +130,25 @@ community pool with fair share and abuse tools.
 - [ ] Clear disclosure in the product that host owners can see guest data; contributed-hours reports for hosts
 - [ ] Host reputation, and an optional directory of public pools
 
-## Phase 5: Ecosystem (→ M5)
+## Phase 5: Datacenter (→ M5)
 
-- [ ] Windows agent (through WSL2, with CUDA)
+**Done when:** the Kubernetes profile runs in production on real servers, with VMs, endpoints, SSO,
+regions, and HA, and its install docs are verified.
+
+- [ ] One Linux NVIDIA server: bootstrap ([runbook 01](runbooks/01-node-bootstrap.md)), passthrough and burn-in ([runbook 02](runbooks/02-gpu-passthrough.md)), first endpoint ([runbook 03](runbooks/03-first-model-endpoint.md))
+- [ ] Verify and record every pinned chart version (deploy/README.md)
+- [ ] Kubernetes backend end to end, plus an orphan sweep (regional controllers, `EINSORA_REGION`, are built)
+- [ ] **Test GPU memory remanence** between VMs (tenancy-and-isolation.md, open risks)
+- [ ] **Validate Kata + GPU passthrough** (needed before untrusted notebooks and endpoints run in containers)
+- [ ] Models resource, with `einsora-ml ingest` running as a Job
+- [ ] More nodes, CPU worker nodes among them (a `cpu_nodes` inventory group, for CPU instances and fallbacks, ADR-0010); 3 k3s servers; Rook-Ceph; object store; Postgres HA (CloudNativePG); backups and restore drills
+- [ ] SSO through Keycloak or the company's IdP; RBAC; the activity log kept in Postgres with configurable retention
+- [ ] Workload output logs from Loki (Alloy ships pod logs and VM consoles), served by the API per tenant (ADR-0015)
+- [ ] Regional inference gateway with autoscaling (endpoint replicas added or removed by load); Prometheus `/metrics` and alerts; host firewall (admin access only over WireGuard); upgrade runbook
+- [ ] Usage-accounting correction for workloads that died while the controller was down, and a buffer in each regional controller for when the control plane can't be reached ([ADR-0009](adr/0009-regions-global-control-plane-regional-cells.md)). Leader election is built: one controller reconciles a region at a time, holding its lease in the store ([ADR-0016](adr/0016-agent-protocol-and-machine-placement.md))
+
+## Phase 6: Ecosystem (→ M6)
+
 - [ ] AMD GPUs (ROCm)
 - [ ] Serverless model API across a pool
 - [ ] Terraform provider; templates gallery; LAN auto-discovery; upgrades without downtime
@@ -142,8 +163,9 @@ community pool with fair share and abuse tools.
 | ~~Agent protocol~~ | **Decided** ([ADR-0016](adr/0016-agent-protocol-and-machine-placement.md)): one long-polled `Sync`, over HTTPS with mutual TLS on the network, outbound from the agent | — |
 | Sandbox for native macOS workloads | A macOS sandbox profile per workload, for the machine owner's own workloads only | Built for notebooks, MLX endpoints, and llama.cpp endpoints (steps 7a, 7b, and 10b; ADR-0017) |
 | Linux containers on Mac | Apple's containerization framework, or Lima | Phase 2 |
-| Remote access to workloads | A relay through the control plane (Solo and Lab); in a datacenter, a shared IP with a port per VM | Phase 2 |
-| Inference gateway implementation | Built into the Go control plane (Lab); Envoy-based or Go in a datacenter | Phase 2 |
-| Datacenter object store | SeaweedFS or Garage first, then Ceph RGW | Phase 3 |
-| Untrusted notebooks in a datacenter | VMs until Kata + GPU is validated | Phase 3 |
+| How Einsora runs on Windows | `einsora` built for Windows, with its workloads in a WSL2 distribution of its own | Phase 3 |
+| Remote access to workloads | **Decided** for Solo and Lab: a relay through the control plane ([ADR-0035](adr/0035-relay-to-other-machines.md)); in a datacenter, a shared IP with a port per VM | Phase 2 (relay, built); Phase 5 (datacenter) |
+| Inference gateway implementation | **Decided** for Solo and Lab: built into the Go control plane, in the access proxy ([ADR-0032](adr/0032-endpoint-api-keys.md), [ADR-0038](adr/0038-endpoint-replicas-and-request-failover.md)); in a datacenter, Envoy-based or Go | Phase 5 |
+| Datacenter object store | SeaweedFS or Garage first, then Ceph RGW | Phase 5 |
+| Untrusted notebooks in a datacenter | VMs until Kata + GPU is validated | Phase 5 |
 | Does the project run a public community pool? | Not decided; anyone can run one | Phase 4 |

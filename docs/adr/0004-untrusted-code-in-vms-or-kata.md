@@ -20,7 +20,7 @@ defend for hostile tenants.
 
 ## Consequences
 
-- **Kata + GPU passthrough must be validated before untrusted notebooks or endpoints are offered** (Phase 3 gate). Until then, external customers get VMs. Notebooks and endpoints are internal-only or offered with that risk accepted explicitly.
+- **Kata + GPU passthrough must be validated before untrusted notebooks or endpoints are offered** (Phase 5 gate). Until then, external customers get VMs. Notebooks and endpoints are internal-only or offered with that risk accepted explicitly.
 - VMs and Kata add overhead (boot time, memory). This is acceptable for GPU workloads that run for minutes to days.
 - The GPU Operator's sandbox features (vfio-manager, sandbox device plugin, and later the kata manager) are on the critical path.
 

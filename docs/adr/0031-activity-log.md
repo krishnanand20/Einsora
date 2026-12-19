@@ -64,7 +64,7 @@ in both databases, as for workload timelines.
 - Failed sign-ins aren't in a team's log: an unknown email has no team, and recording guesses against
   a known account would tell anyone who can read the log which emails exist. The operator's log has
   them, with their addresses.
-- The log grows until retention is configurable (Phase 3, with Postgres for larger Labs), and until
+- The log grows until retention is configurable (Phase 5), and until
   then rows can't be pruned. An entry is a few hundred bytes; a busy class makes thousands a day, so
   years fit in SQLite. A member trying to fill the disk with refused requests is held to 30 entries a
   minute; one with real actions also spends their quota and their team's machines doing it.

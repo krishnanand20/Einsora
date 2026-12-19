@@ -2,14 +2,16 @@
 
 Every machine belongs to one region (ADR-0009), so use that region's inventory and environment file.
 
-## Lab: add an agent machine (planned, Phase 2)
+## Lab: add an agent machine
 
-1. Install Einsora on the machine (see [00-quickstart.md](00-quickstart.md), or [mac-host.md](mac-host.md) for a Mac).
-2. In the dashboard: Machines → Add machine → copy the enrolment token.
-3. On the new machine, run `einsora agent --join <token>`. The agent dials out, so no ports need opening.
+[lab-agents.md](lab-agents.md) has every step and setting; in short:
+
+1. Install the same Einsora version on the machine (see [00-quickstart.md](00-quickstart.md), or [mac-host.md](mac-host.md) for a Mac).
+2. On the control plane: **Machines → Agent enrollment** in the dashboard, or `einsora enroll-token`, makes a token, shown once.
+3. On the new machine, with the token in `EINSORA_ENROLLMENT_TOKEN`, run `einsora agent -server <url> -ca-sha256 <fingerprint>` ([worker host](lab-agents.md#worker-host)). The agent dials out, so no ports need opening.
 4. **Check:** the machine shows Online, with the right CPU, RAM, and accelerators (NVIDIA GPUs, or the Apple GPU and its unified memory).
 5. **Burn-in** if it has a GPU: `einsora-ml burnin` (CUDA on NVIDIA, Metal on a Mac; see [ml/README.md](../../ml/README.md#burn-in-a-gpu)).
-6. **Sharing level:** new machines are **private**. Change this only if the owner wants to share (ADR-0014).
+6. **Sharing level:** new machines are **private**; sharing them comes with Phase 4 (ADR-0014).
 
 ## Datacenter: add a Kubernetes node
 

@@ -38,7 +38,7 @@ features:
   kserve: true
   keycloak: false
   observability: true
-  einsora: false # enable once the Kubernetes backend is validated (Phase 3)
+  einsora: false # enable once the Kubernetes backend is validated (Phase 5)
 
 einsora:
   version: "0.1.0"

@@ -1,5 +1,5 @@
 # Keycloak Operator (official). The Keycloak CR, its database, and the realm import are
-# Phase 3 work — see README.md in this directory.
+# Phase 5 work — see README.md in this directory.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: keycloak

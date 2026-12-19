@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-10-22
 
-> **Scope since 2026-10-23 ([ADR-0012](0012-deployment-profiles.md)):** k3s is the **Datacenter profile's** Kubernetes. Solo and Lab installs need no Kubernetes at all.
+> **Scope since 2026-10-23 ([ADR-0012](0012-deployment-profiles.md)):** k3s is the **Datacenter profile's** Kubernetes. Solo and Lab installs need no Kubernetes at all. The phases below are the old plan's; all of them are now the Datacenter, [Phase 5](../roadmap.md).
 
 ## Context
 

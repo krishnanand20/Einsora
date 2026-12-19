@@ -15,7 +15,7 @@ on machines they have, from one Mac to a datacenter, and launch these workloads 
 | Assumption | Consequence |
 |---|---|
 | **Free for everyone** ([ADR-0011](../adr/0011-free-for-everyone.md)) | No billing code anywhere. Usage accounting exists for quotas, fair share, and reports only. |
-| **Runs on users' own machines**, Linux and Apple Silicon Macs, from one to thousands ([ADR-0012](../adr/0012-deployment-profiles.md), [ADR-0013](../adr/0013-node-agent-and-apple-silicon.md)) | Three profiles; a node agent with OS-specific drivers; Kubernetes only in the Datacenter profile |
+| **Runs on users' own machines**, Linux and Apple Silicon Macs (Windows PCs from M3), from one to thousands ([ADR-0012](../adr/0012-deployment-profiles.md), [ADR-0013](../adr/0013-node-agent-and-apple-silicon.md)) | Three profiles; a node agent with OS-specific drivers; Kubernetes only in the Datacenter profile |
 | **The person using a machine may not be its owner** ([ADR-0014](../adr/0014-sharing-idle-compute.md)) | Trust levels and an isolation matrix per driver; host protections; honesty about what a host can see |
 | **Some deployments span locations** ([ADR-0009](../adr/0009-regions-global-control-plane-regional-cells.md)) | Regions; a workload's data stays in its region. Solo has one implicit region, `local`. |
 | **The GPU you want is often busy or missing** ([ADR-0010](../adr/0010-fallbacks-cpu-placement-and-inference-failover.md)) | Opt-in fallbacks to another GPU, CPU, or another machine |
@@ -54,18 +54,18 @@ Moving up a profile is a backup and restore (`einsora backup`, `einsora restore`
 | Layer | Solo and Lab | Datacenter | Where |
 |---|---|---|---|
 | Hardware | Your Macs, PCs, and servers | GPU servers with BMC, NVMe, and 25 GbE | [hardware/](../hardware/bill-of-materials.md) |
-| OS and virtualization | macOS (Virtualization framework); Linux (KVM) | Ubuntu 24.04, KVM through KubeVirt | `infra/` (Datacenter) |
-| GPU access | Metal on Macs; NVIDIA driver and container toolkit on Linux | NVIDIA GPU Operator | `deploy/platform/gpu-operator` |
-| Runtime | **Node agent** (built; in-process in Solo, ADR-0016) with drivers: `macos-native`, `macos-vz`, `macos-container`, `docker`, `libvirt` (planned) | k3s, KubeVirt, CDI, KServe ([ADR-0001](../adr/0001-kubernetes-kubevirt-gpu-operator.md)) | `controlplane/`, `deploy/` |
+| OS and virtualization | macOS (Virtualization framework); Linux (KVM); Windows (WSL2, planned) | Ubuntu 24.04, KVM through KubeVirt | `infra/` (Datacenter) |
+| GPU access | Metal on Macs; NVIDIA driver and container toolkit on Linux; CUDA through WSL2 on Windows (planned) | NVIDIA GPU Operator | `deploy/platform/gpu-operator` |
+| Runtime | **Node agent** (built; in-process in Solo, ADR-0016) with drivers: `macos-native` and `docker` (built); `macos-vz`, `macos-container`, `libvirt`, and a WSL2 driver for Windows (planned) | k3s, KubeVirt, CDI, KServe ([ADR-0001](../adr/0001-kubernetes-kubevirt-gpu-operator.md)) | `controlplane/`, `deploy/` |
 | Model serving | MLX, llama.cpp, vLLM | KServe + `einsora-vllm` (CPU variant planned) | `deploy/charts/cluster-config` |
 | Store | SQLite, or Postgres for larger Labs | Postgres HA | `controlplane/internal/store` |
 | Networking | Agents dial out over mTLS; a relay for remote access | Cilium, MetalLB, Gateway API, WireGuard ([ADR-0007](../adr/0007-gateway-api-on-cilium.md)) | [networking.md](networking.md) |
 | Storage | Local disk on each machine | Longhorn, then Ceph ([ADR-0005](../adr/0005-storage-longhorn-then-ceph.md)) | [storage.md](storage.md) |
 | Identity | Local accounts and API tokens | Keycloak, or the company's IdP (OIDC/SAML) | `controlplane/internal/auth` |
 | Observability | Built into the dashboard | Prometheus, DCGM, Loki, Grafana | [observability.md](observability.md) |
-| Logs and transparency | Workload timeline, complete export, request IDs, and workload output from agents ([ADR-0024](../adr/0024-workload-output.md)); CLI and dashboard (built; docker output next). | Same, with output logs through Loki (planned) | [logs-and-transparency.md](logs-and-transparency.md) |
+| Logs and transparency | Workload timeline, complete export, request IDs, and workload output from agents ([ADR-0024](../adr/0024-workload-output.md)); CLI and dashboard (built, native and Docker). | Same, with output logs through Loki (planned) | [logs-and-transparency.md](logs-and-transparency.md) |
 | Admission and placement | Quotas, capacity, region, and opt-in fallbacks ([ADR-0010](../adr/0010-fallbacks-cpu-placement-and-inference-failover.md)); sharing rules ([ADR-0014](../adr/0014-sharing-idle-compute.md)) | Same | [control-plane.md](control-plane.md) |
-| Inference gateway | Built into the access proxy: endpoint keys, request counts, and rate limits ([ADR-0032](../adr/0032-endpoint-api-keys.md), [ADR-0033](../adr/0033-request-and-token-counts.md), [ADR-0034](../adr/0034-rate-limits-per-endpoint-key.md)); failover planned | Regional gateway (planned) | [ADR-0010](../adr/0010-fallbacks-cpu-placement-and-inference-failover.md) |
+| Inference gateway | Built into the access proxy: endpoint keys, request counts, and rate limits ([ADR-0032](../adr/0032-endpoint-api-keys.md), [ADR-0033](../adr/0033-request-and-token-counts.md), [ADR-0034](../adr/0034-rate-limits-per-endpoint-key.md)), and failover between an endpoint's replicas ([ADR-0038](../adr/0038-endpoint-replicas-and-request-failover.md)) | Regional gateway (planned) | [ADR-0010](../adr/0010-fallbacks-cpu-placement-and-inference-failover.md) |
 | Our code | `einsora` (Go): API, controller, agent, usage accounting, dashboard. `einsora-ml` (Python). | Same | `controlplane/`, `ml/`, `web/` |
 
 ## System diagram
@@ -78,7 +78,7 @@ flowchart TB
     ctrl[Controller]
     acct[Usage accounting]
     store[(Store: SQLite or Postgres)]
-    gw[Inference gateway · planned]
+    gw[Inference gateway<br/>in the access proxy]
   end
   subgraph Agents["Agent machines (Solo, Lab)"]
     mac["Mac (Apple Silicon)<br/>macos-native · macos-vz · macos-container"]
@@ -98,12 +98,14 @@ flowchart TB
 ```
 
 Today's code implements the control plane with its SQLite and Postgres stores and its fake, Kubernetes,
-and agent backends; the node agent with its Mac native and Linux Docker drivers; the built-in gateway's
+and agent backends; the node agent with its Mac native and Linux Docker drivers, in-process or joining
+over the network with a relay ([ADR-0027](../adr/0027-agent-enrollment-and-credentials.md),
+[ADR-0035](../adr/0035-relay-to-other-machines.md)); the built-in gateway's
 endpoint keys, request counts, and rate limits; regions in the data model; fallback placement on other
 classes ([ADR-0037](../adr/0037-fallback-placement-and-safe-retries.md)); endpoint replicas with gateway
 failover between them ([ADR-0038](../adr/0038-endpoint-replicas-and-request-failover.md)); and moving back
 from a fallback ([ADR-0039](../adr/0039-moving-back-from-a-fallback.md)). VM drivers and sharing are
-designed but not built yet ([roadmap](../roadmap.md)).
+designed but not built yet, and Windows, through WSL2, comes next ([roadmap](../roadmap.md), Phase 3).
 
 ## Request flow: a model endpoint on a Mac (Solo)
 
@@ -192,7 +194,7 @@ The code for the datacenter VM flow:
 ## Deliberately out of scope (for now)
 
 - Any pricing, payments, or paid features (ADR-0011)
-- Intel Macs; Windows before M5
+- Intel Macs; Windows before M3
 - Workloads that span machines or regions while running, or move between them
 - User access to the Kubernetes API
 - Multi-node distributed training (InfiniBand or RoCE)

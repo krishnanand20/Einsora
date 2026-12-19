@@ -48,7 +48,7 @@ for it.
   have accounts.
 - **A request sent again** with the same `Idempotency-Key` ([ADR-0037](../adr/0037-fallback-placement-and-safe-retries.md))
   is recorded too, as one: its detail says it was answered as the first time and nothing ran again.
-- It's kept until retention is configurable (Phase 3).
+- It's kept until retention is configurable (Phase 5).
 
 ## Workload output
 
@@ -80,7 +80,7 @@ owner only.
   the target between polls and grow while the agent is offline. APFS or a Linux filesystem with
   hole-punch support is required; an unsupported filesystem produces an operator error and holds
   deletion for retry. Missing committed logs also block deletion instead of being treated as empty.
-- **Not collected:** the inside of VMs (below), and Kubernetes output (Loki, Phase 3). Reading those says so.
+- **Not collected:** the inside of VMs (below), and Kubernetes output (Loki, Phase 5). Reading those says so.
 
 ```bash
 einsora logs lab           # everything kept

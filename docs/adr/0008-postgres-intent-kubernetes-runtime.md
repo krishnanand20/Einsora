@@ -22,7 +22,7 @@ is actually running.
 
 - An API compromise can't touch the cluster directly. The blast radius is the database.
 - The design is eventually consistent: users see `pending` and `provisioning`, so the UI polls.
-- Two sources of truth need a reconciler. Drift (objects without rows, or rows without objects) must be detected; an orphan sweep is planned for Phase 3.
+- Two sources of truth need a reconciler. Drift (objects without rows, or rows without objects) must be detected; an orphan sweep is planned for Phase 5.
 - `tensora dev` can run the whole loop in memory with a fake cluster, which makes development and tests fast.
 
 ## Alternatives considered

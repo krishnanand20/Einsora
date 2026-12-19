@@ -1,7 +1,9 @@
 # Running an Apple Silicon Mac as an Einsora host
 
-> **Status: planned (Phases 1–2, sharing in Phase 4).** This describes how the agent will use a Mac
-> ([ADR-0013](../adr/0013-node-agent-and-apple-silicon.md)). Verify each step once the agent ships.
+> **Status:** native notebooks and endpoints (`macos-native`), Solo with `einsora up`, and joining a Lab
+> ([lab-agents.md](lab-agents.md)) are built. The `macos-vz` and `macos-container` drivers (Phase 2) and
+> sharing (Phase 4) are planned, and the steps for them below are the design
+> ([ADR-0013](../adr/0013-node-agent-and-apple-silicon.md)): verify each once it ships.
 
 ## What a Mac can run
 
@@ -20,8 +22,8 @@ The trust matrix in [tenancy-and-isolation.md](../architecture/tenancy-and-isola
 1. **Install and join:** `curl -fsSL https://einsora.com/install.sh | sh`, or
    `brew install krishnanand20/tap/einsora`, which builds from source ([quickstart](00-quickstart.md#install)).
    Then either run `einsora up` (Solo), and `einsora service install` to keep it running at login, or
-   (Phase 2) `einsora agent --join <enrolment token from your Lab's dashboard>`. The agent dials out,
-   so no ports need opening.
+   join a Lab with `einsora agent -server <url> -ca-sha256 <fingerprint>` and an enrollment token from
+   it ([lab-agents.md](lab-agents.md#worker-host)). The agent dials out, so no ports need opening.
 2. **Power:**
    - Desktops (Mac mini, Mac Studio): set "Prevent automatic sleeping when the display is off" if you want it available overnight.
    - Laptops: the agent shares only while on AC power.

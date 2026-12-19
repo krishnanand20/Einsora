@@ -5,7 +5,7 @@
 | Data | Where | Notes |
 |---|---|---|
 | Control plane store | SQLite file in the data directory, or Postgres for larger Labs | `einsora backup` takes a consistent copy while Einsora runs, and `einsora restore` loads it into SQLite or Postgres ([ADR-0041](../adr/0041-backups-that-restore-into-sqlite-or-postgres.md), [runbook](../runbooks/backup-and-restore.md)) |
-| Data directory | macOS: `~/Library/Application Support/Einsora`. Linux: `/var/lib/einsora` (service) or `~/.local/share/einsora` (user). | Planned |
+| Data directory | macOS: `~/Library/Application Support/Einsora`. Linux: `$XDG_DATA_HOME/einsora`, or `~/.local/share/einsora`. `EINSORA_DATA_DIR` chooses another. | Built; `einsora service` runs as the user, so it uses the same one |
 | Workload disks (VM images, notebook workspaces) | Local disk on the machine that runs the workload | **No replication.** A workload is tied to its machine's disk. |
 | Model cache | One per machine, deduplicated by sha256 and shared between workloads | Validated before first use |
 | Disk caps | Per workload, and a total for guests on shared machines (ADR-0014) | Planned |
@@ -17,7 +17,7 @@ aren't in a backup.
 
 ## Datacenter (Kubernetes)
 
-| Need | Phase 3 start | Later | Referenced as |
+| Need | Phase 5 start | Later | Referenced as |
 |---|---|---|---|
 | Block (VM disks, notebook dirs, Postgres, Prometheus) | Longhorn | Ceph RBD | StorageClass **`einsora-block`** (cluster-config) |
 | Object (models, datasets, backups) | SeaweedFS or Garage ([object-store](../../deploy/platform/object-store/README.md)) | Ceph RGW | S3 endpoint in `einsora-models` |

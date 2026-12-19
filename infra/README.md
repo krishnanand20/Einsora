@@ -8,7 +8,7 @@ the **Datacenter profile** only. Macs and personal Linux machines install the `e
 |---|---|
 | `base` | Installs packages (including the iSCSI and NFS clients Longhorn needs), disables swap, sets sysctls and kernel modules, hardens SSH, and enables unattended security upgrades |
 | `iommu` | Turns on IOMMU (`intel_iommu=on`/`amd_iommu=on`, `iommu=pt`), loads the VFIO modules, and blacklists nouveau. It does **not** bind GPUs to vfio-pci; the GPU Operator does that per node. |
-| `wireguard` | Sets up the admin VPN interface (`wg0`). The Kubernetes API and SSH are meant to be reachable only over it, but **no firewall rule enforces that yet** (roadmap, Phase 3). |
+| `wireguard` | Sets up the admin VPN interface (`wg0`). The Kubernetes API and SSH are meant to be reachable only over it, but **no firewall rule enforces that yet** (roadmap, Phase 5). |
 | `k3s` | Installs k3s with embedded etcd; flannel, network policy, kube-proxy, traefik, and servicelb disabled; secrets encryption on |
 
 **Regions:** keep one inventory per region (each region is its own cluster, ADR-0009).

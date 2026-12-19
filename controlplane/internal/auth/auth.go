@@ -66,6 +66,6 @@ func (o *OIDC) Authenticate(r *http.Request) (domain.Principal, error) {
 		return domain.Principal{}, domain.Errorf(domain.CodeForbidden, "token has no %s claim", o.tenantClaim)
 	}
 	email, _ := claims["email"].(string)
-	// Roles from the identity provider come with RBAC (Phase 3); until then, an admin of the team.
+	// Roles from the identity provider come with RBAC (Phase 5); until then, an admin of the team.
 	return domain.Principal{Subject: tok.Subject, Email: email, TenantSlug: tenant, Via: domain.AuthOIDC, Role: domain.RoleAdmin}, nil
 }

@@ -41,7 +41,7 @@ The `kubernetes` row is a control-plane backend, not an agent driver. It's liste
 - **Unified memory:** the GPU and CPU share RAM, and macOS caps how much the GPU may wire by default. The agent reports usable GPU memory and keeps headroom for the owner.
 - **macOS VMs:** the macOS licence allows up to two macOS VMs per Mac, so the driver enforces that limit.
 - **Metal has no hardware partitioning** (no MIG). An untrusted user gets the whole Mac GPU or none of it.
-- **Intel Macs** aren't targeted. **Windows** support (through WSL2) is planned for later.
+- **Intel Macs** aren't targeted. **Windows** support (through WSL2) is next: [Phase 3](../roadmap.md).
 
 ### Model formats (amends rule 6)
 

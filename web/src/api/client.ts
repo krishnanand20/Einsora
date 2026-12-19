@@ -76,7 +76,7 @@ function authHeaders(): Record<string, string> {
   // Local accounts sign in with a session cookie, which the browser sends by itself (same origin).
   // Every request also carries the CSRF header: another site can't add it, so the API knows the
   // request came from this dashboard. Dev mode adds X-Dev-Tenant. OIDC with PKCE arrives with the
-  // Datacenter profile (phase 3). Tokens never go in localStorage.
+  // Datacenter profile (Phase 5). Tokens never go in localStorage.
   const headers: Record<string, string> = { "X-Einsora-CSRF": "1" };
   const tenant = import.meta.env.VITE_DEV_TENANT ?? (import.meta.env.DEV ? "acme" : undefined);
   if (tenant) headers["X-Dev-Tenant"] = tenant;

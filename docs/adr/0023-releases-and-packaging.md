@@ -109,7 +109,7 @@ explicit choice. The definitions are built by a pure function and tested as data
   PATH.
 - **Native workloads keep running when the service stops**, as when `einsora up` stops: they're in
   their own process groups on macOS, and Docker owns them on Linux.
-- **Windows isn't covered** (Phase 5).
+- **Windows isn't covered** (Phase 3).
 
 ## Alternatives considered
 

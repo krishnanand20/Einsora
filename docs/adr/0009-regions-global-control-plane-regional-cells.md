@@ -34,7 +34,7 @@ The rules:
 ## Consequences
 
 - **Implement it now, before real data exists.** Add a `region` column to `workloads`, a region list to the catalog with each GPU class's available regions, a required `region` field in the create API, region filters in the controller's store queries, and region in the API views and dashboard. Retrofitting this after launch would mean migrating live data and breaking the API.
-- A region outage affects only that region. A global outage stops new launches and the dashboard, but running workloads keep running, and their billing events are written once the controller reconnects. That needs a small local buffer in each regional controller (Phase 4).
+- A region outage affects only that region. A global outage stops new launches and the dashboard, but running workloads keep running, and their billing events are written once the controller reconnects. That needs a small local buffer in each regional controller (Phase 5).
 - **Account data is global, workload data is regional.** Strict-residency customers (EU, some governments) may later require account and personal data to be stored in-region too. That's a v2 option: regional Postgres for personally identifiable data, or a fully independent sovereign stack.
 - Where the global plane runs has legal weight (cross-border data transfers). Put it in a jurisdiction with clear transfer mechanisms, and document it in the privacy policy.
 - Quotas stay global per GPU class for now. Per-region quotas are added if abuse or capacity planning needs them.

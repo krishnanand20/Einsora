@@ -51,7 +51,7 @@ CPU inference is roughly 10–50× slower than GPU. The dashboard and API state 
 ### B. Inference request failover (API responses)
 
 A regional **inference gateway** sits in front of all endpoints. It's needed anyway for API keys,
-token metering, and rate limits (Phase 3). For each request it walks the endpoint's fallback chain:
+token metering, and rate limits (built in Phase 2: [ADR-0032](0032-endpoint-api-keys.md), [ADR-0033](0033-request-and-token-counts.md), [ADR-0034](0034-rate-limits-per-endpoint-key.md)). For each request it walks the endpoint's fallback chain:
 
 1. **Another healthy replica** of the same endpoint (automatic)
 2. **A CPU replica** of the same model, if the endpoint enabled CPU fallback
@@ -77,7 +77,7 @@ Rules:
 
 - **Data model:** workloads gain `fallback`, `fallback_after`, `requested_class`, and `placed_class`, and usage is accounted by `placed_class`. *(As built: the requested class keeps its API name, `gpu_class`; `fallback_after` is stored as `fallback_after_s`.)* Add these in the same change as `region` (ADR-0009), before real data exists.
 - **Catalog:** classes gain a `kind` (`gpu` or `cpu`). CPU capacity comes from CPU-node allocatable.
-- **New components:** CPU worker nodes in each region; the `tensora-vllm-cpu` ClusterServingRuntime; the regional inference gateway (Envoy-based or a small Go proxy, decided in Phase 3).
+- **New components:** CPU worker nodes in each region; the `tensora-vllm-cpu` ClusterServingRuntime; the regional inference gateway (Envoy-based or a small Go proxy, decided in Phase 5; in Solo and Lab it's the access proxy, [ADR-0032](0032-endpoint-api-keys.md)).
 - **Admission gets more complex:** fallback placement must not starve customers waiting for the requested class. A GPU freed up goes to queued GPU-requesters first, before promoting CPU-fallback endpoints.
 - **Product:** CPU instances also become a cheap product of their own (data prep, CPU inference for small models), which helps fill idle CPU in GPU servers.
 

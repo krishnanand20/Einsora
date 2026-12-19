@@ -52,7 +52,7 @@ one team. Creating a team picks its trust tier: **invited** (`untrusted`, the de
   owner holds the instance's keys anyway (tenancy and isolation: the operator); this makes that
   explicit and recorded, instead of a backdoor. Actions in a team are recorded as the owner's in its
   timelines.
-- **Dev and OIDC callers are admins** of their team, as before (OIDC roles come with RBAC, Phase 3).
+- **Dev and OIDC callers are admins** of their team, as before (OIDC roles come with RBAC, Phase 5).
 
 **Invites are links, not emails.** An admin (or the owner, for any team) invites an email address,
 with the role *member* or *admin*. Into a **trusted** team only the owner invites: its people run code
@@ -96,7 +96,7 @@ other comes from the trust matrix: different teams, and strong isolation for inv
     members: those people see only their own work in Einsora, but run natively beside everyone
     else's.
 - A person in two classes needs one account per team, under different email addresses. Membership of
-  several teams is future work (Phase 3, with SSO and RBAC).
+  several teams is future work (Phase 5, with SSO and RBAC).
 - A team's quota is shared by its members unless its admins cap each person
   ([ADR-0030](0030-gpu-limits-and-usage-reports.md)). A launch it refuses says how many of the team's
   GPUs are in use (never whose), so the refusal can be understood.
