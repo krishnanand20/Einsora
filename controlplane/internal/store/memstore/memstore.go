@@ -5,6 +5,7 @@ package memstore
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -672,6 +673,9 @@ func (q *queries) UpdateWorkloadState(_ context.Context, id uuid.UUID, from, to 
 	if w.State != from {
 		return store.StaleState(id, from)
 	}
+	if to != domain.StateFailed {
+		w.RestartAt = time.Time{} // a restart is scheduled only while it's failed (ADR-0040)
+	}
 	w.State, w.UpdatedAt = to, at
 	q.d.workloads[id] = w
 	return nil
@@ -690,6 +694,41 @@ func (q *queries) WorkloadsInStates(_ context.Context, region domain.Region, sta
 
 func (q *queries) ClearReplaces(_ context.Context, tenantID, id uuid.UUID) error {
 	return q.updateWorkload(tenantID, id, func(w *domain.Workload) { w.Replaces = uuid.Nil })
+}
+
+func (q *queries) SetRestart(_ context.Context, tenantID, id uuid.UUID, state domain.State, restarts int, at time.Time) error {
+	if err := store.CheckRestart(state, at); err != nil {
+		return err
+	}
+	if w, ok := q.d.workloads[id]; ok && w.TenantID == tenantID {
+		switch {
+		case w.State != state:
+			return store.StaleState(id, state)
+		case !at.IsZero() && w.Kind != domain.KindEndpoint: // as the databases' CHECK constraint
+			return fmt.Errorf("workload %s: only an endpoint's replicas restart on their own", id)
+		}
+	}
+	return q.updateWorkload(tenantID, id, func(w *domain.Workload) { w.Restarts, w.RestartAt = restarts, at })
+}
+
+func (q *queries) ClaimRestart(_ context.Context, tenantID, id uuid.UUID) error {
+	if w, ok := q.d.workloads[id]; ok && w.TenantID == tenantID && (w.State != domain.StateFailed || w.RestartAt.IsZero()) {
+		return store.NoRestart(id)
+	}
+	return q.updateWorkload(tenantID, id, func(w *domain.Workload) { w.RestartAt = time.Time{} })
+}
+
+func (q *queries) WorkloadsToRestart(_ context.Context, region domain.Region, now time.Time) ([]domain.Workload, error) {
+	out := []domain.Workload{}
+	for _, w := range q.d.workloads {
+		if w.Region == region && w.State == domain.StateFailed && !w.RestartAt.IsZero() && !w.RestartAt.After(now) {
+			out = append(out, cloneWorkload(w))
+		}
+	}
+	slices.SortFunc(out, func(a, b domain.Workload) int {
+		return cmp.Or(a.RestartAt.Compare(b.RestartAt), cmp.Compare(a.ID.String(), b.ID.String()))
+	})
+	return out, nil
 }
 
 func (q *queries) SetRestarting(_ context.Context, tenantID, id uuid.UUID, state domain.State, restarting bool) error {

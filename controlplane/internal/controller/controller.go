@@ -233,7 +233,7 @@ func (c *Controller) takeLease(ctx context.Context, at time.Time, ttl time.Durat
 // ReconcileOnce runs one pass. Per-workload failures are logged and retried next pass;
 // only failures that stop a whole step are returned.
 func (c *Controller) ReconcileOnce(ctx context.Context) error {
-	return errors.Join(c.admit(ctx), c.observe(ctx), c.park(ctx), c.remove(ctx))
+	return errors.Join(c.restart(ctx), c.admit(ctx), c.observe(ctx), c.park(ctx), c.remove(ctx))
 }
 
 // admit places pending and queued workloads where there's room, then runs them, and then moves
@@ -726,9 +726,16 @@ func (c *Controller) fail(ctx context.Context, w domain.Workload, reason string)
 		c.retryLater(ctx, w, "release its GPUs on the runtime after it failed", err)
 		return
 	}
-	if c.transition(ctx, w, domain.StateFailed, reason) && w.TakingPlace() {
-		w.State = domain.StateFailed
-		c.replacementFailed(ctx, w)
+	switch {
+	case w.TakingPlace():
+		if c.transition(ctx, w, domain.StateFailed, reason) {
+			w.State = domain.StateFailed
+			c.replacementFailed(ctx, w)
+		}
+	case w.Kind == domain.KindEndpoint:
+		c.failAndRestart(ctx, w, reason) // ADR-0040
+	default:
+		c.transition(ctx, w, domain.StateFailed, reason)
 	}
 }
 
@@ -848,15 +855,35 @@ func (c *Controller) transition(ctx context.Context, w domain.Workload, to domai
 func (c *Controller) tryTransition(ctx context.Context, w domain.Workload, to domain.State, reason string,
 	before func(store.Queries, *domain.Workload) error,
 ) error {
+	return c.transitionWith(ctx, w, to, reason, before, nil)
+}
+
+// tryTransitionThen runs the transition, then after, in one transaction, as tryTransition does.
+func (c *Controller) tryTransitionThen(ctx context.Context, w domain.Workload, to domain.State, reason string,
+	after func(store.Queries, *domain.Workload) error,
+) error {
+	return c.transitionWith(ctx, w, to, reason, nil, after)
+}
+
+func (c *Controller) transitionWith(ctx context.Context, w domain.Workload, to domain.State, reason string,
+	before, after func(store.Queries, *domain.Workload) error,
+) error {
 	reason = service.CleanReason(reason)
 	from := w.State
 	err := c.store.InTx(ctx, func(q store.Queries) error {
+		w := w // as read, if the transaction is tried again
 		if before != nil {
 			if err := before(q, &w); err != nil {
 				return err
 			}
 		}
-		return service.Transition(ctx, q, &w, to, reason, c.now())
+		if err := service.Transition(ctx, q, &w, to, reason, c.now()); err != nil {
+			return err
+		}
+		if after != nil {
+			return after(q, &w)
+		}
+		return nil
 	})
 	if err != nil {
 		c.log.Warn("transition skipped", "workload", w.ID, "from", from, "to", to, "err", service.RedactSecrets(err.Error()))

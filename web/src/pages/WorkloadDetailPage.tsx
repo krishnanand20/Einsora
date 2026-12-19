@@ -16,6 +16,7 @@ import {
   maxReplicas,
   moveBackEffect,
   movingBackText,
+  restartShown,
 } from "../workloads";
 import { EndpointKeys } from "./EndpointKeys";
 
@@ -34,7 +35,7 @@ export function WorkloadDetailPage() {
   const workload = useQuery({
     queryKey: ["workload", id],
     queryFn: () => api.getWorkload(id, true),
-    refetchInterval: (q) => (q.state.data && isSettling(q.state.data.state) ? 2000 : false),
+    refetchInterval: (q) => (q.state.data && isSettling(q.state.data) ? 2000 : false),
   });
   const machines = useQuery({ queryKey: ["machines"], queryFn: api.listMachines });
   // An endpoint's other replicas (ADR-0038), from the list, refreshed while any is changing.
@@ -44,7 +45,7 @@ export function WorkloadDetailPage() {
     queryFn: () => api.listWorkloads(false),
     enabled: isEndpoint,
     select: (list) => list.items.filter((r) => r.replica_of === id).sort((a, b) => (a.replica ?? 0) - (b.replica ?? 0)),
-    refetchInterval: (q) => (q.state.data?.items.some((r) => r.replica_of === id && isSettling(r.state)) ? 2000 : false),
+    refetchInterval: (q) => (q.state.data?.items.some((r) => r.replica_of === id && isSettling(r)) ? 2000 : false),
   });
   const scale = useMutation({
     mutationFn: (n: number) => api.scaleWorkload(id, n),
@@ -65,7 +66,7 @@ export function WorkloadDetailPage() {
   const events = useQuery({
     queryKey: ["workload-events", id],
     queryFn: () => api.workloadEvents(id),
-    refetchInterval: workload.data && isSettling(workload.data.state) ? 2000 : false,
+    refetchInterval: workload.data && isSettling(workload.data) ? 2000 : false,
   });
   // Output reads on from where it got to, so each refresh fetches only what's new. It refreshes
   // while the workload runs, since that's when there's new output.
@@ -81,7 +82,7 @@ export function WorkloadDetailPage() {
       }
       return view;
     },
-    refetchInterval: workload.data && (workload.data.state === "running" || isSettling(workload.data.state)) ? 2000 : false,
+    refetchInterval: workload.data && (workload.data.state === "running" || isSettling(workload.data)) ? 2000 : false,
   });
   // Keep the newest output in sight, unless the reader has scrolled up.
   const outputBox = useRef<HTMLPreElement>(null);
@@ -168,6 +169,7 @@ export function WorkloadDetailPage() {
       </div>
       {movable && <p className="muted">Move back: {moveBackEffect(w)}</p>}
       {w.restarting && <p>{movingBackText(w)}</p>}
+      {restartShown(w) && <p>{restartShown(w)}</p>}
       {w.replaces && (
         <p>
           Moving back from a fallback: this replica is taking the place of{" "}

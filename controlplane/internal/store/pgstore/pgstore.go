@@ -491,24 +491,27 @@ func (q *queries) ListMachines(ctx context.Context, tenantID uuid.UUID) ([]domai
 // ---- workloads
 
 const workloadCols = `id, tenant_id, name, kind, state, image_id, gpu_class, gpu_count, params, created_by, created_at, updated_at,
-	region, machine_id, placed_class, driver, attempt, fallback, fallback_after_s, user_id, replica_of, replica, replaces, restarting`
+	region, machine_id, placed_class, driver, attempt, fallback, fallback_after_s, user_id, replica_of, replica, replaces, restarting,
+	restarts, restart_at`
 
 // workloadSelect reads workloadCols, with NULL placement read back as "not placed", and a NULL
 // creator as none.
 const workloadSelect = `id, tenant_id, name, kind, state, image_id, gpu_class, gpu_count, params, created_by, created_at, updated_at,
 	region, COALESCE(machine_id, ` + nilUUID + `), COALESCE(placed_class, ''), COALESCE(driver, ''), attempt, fallback, fallback_after_s,
-	COALESCE(user_id, ` + nilUUID + `), COALESCE(replica_of, ` + nilUUID + `), replica, COALESCE(replaces, ` + nilUUID + `), restarting`
+	COALESCE(user_id, ` + nilUUID + `), COALESCE(replica_of, ` + nilUUID + `), replica, COALESCE(replaces, ` + nilUUID + `), restarting,
+	restarts, restart_at`
 
 func scanWorkload(row pgx.Row) (domain.Workload, error) {
 	var w domain.Workload
 	var kind, state, region string
 	var fallbackAfter int64
+	var restartAt *time.Time
 	err := row.Scan(&w.ID, &w.TenantID, &w.Name, &kind, &state, &w.ImageID, &w.GPUClass,
 		&w.GPUCount, &w.Params, &w.CreatedBy, &w.CreatedAt, &w.UpdatedAt,
 		&region, &w.MachineID, &w.PlacedClass, &w.Driver, &w.Attempt, &w.Fallback, &fallbackAfter, &w.UserID,
-		&w.ReplicaOf, &w.Replica, &w.Replaces, &w.Restarting)
+		&w.ReplicaOf, &w.Replica, &w.Replaces, &w.Restarting, &w.Restarts, &restartAt)
 	w.Kind, w.State, w.Region = domain.WorkloadKind(kind), domain.State(state), domain.Region(region)
-	w.FallbackAfter = time.Duration(fallbackAfter) * time.Second
+	w.FallbackAfter, w.RestartAt = time.Duration(fallbackAfter)*time.Second, optionalTime(restartAt)
 	return w, err
 }
 
@@ -551,11 +554,11 @@ func (q *queries) CreateWorkload(ctx context.Context, w domain.Workload) error {
 		fallback = []string{}
 	}
 	_, err := q.db.Exec(ctx, `INSERT INTO workloads (`+workloadCols+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''), NULLIF($16, ''), $17, $18, $19, $20, $21, $22, $23, $24)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''), NULLIF($16, ''), $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)`,
 		w.ID, w.TenantID, w.Name, string(w.Kind), string(w.State), w.ImageID, w.GPUClass,
 		w.GPUCount, params, w.CreatedBy, w.CreatedAt, w.UpdatedAt,
 		string(w.Region), nullID(w.MachineID), w.PlacedClass, w.Driver, w.Attempt, fallback, int64(w.FallbackAfter/time.Second),
-		nullID(w.UserID), nullID(w.ReplicaOf), max(w.Replica, 1), nullID(w.Replaces), w.Restarting)
+		nullID(w.UserID), nullID(w.ReplicaOf), max(w.Replica, 1), nullID(w.Replaces), w.Restarting, w.Restarts, nullTime(w.RestartAt))
 	return mapErr(err, "workload")
 }
 
@@ -600,7 +603,8 @@ func (q *queries) ListWorkloadHistory(ctx context.Context, tenantID uuid.UUID) (
 }
 
 func (q *queries) UpdateWorkloadState(ctx context.Context, id uuid.UUID, from, to domain.State, at time.Time) error {
-	tag, err := q.db.Exec(ctx, `UPDATE workloads SET state = $3, updated_at = $4 WHERE id = $1 AND state = $2`,
+	tag, err := q.db.Exec(ctx, `UPDATE workloads SET state = $3, updated_at = $4,
+		restart_at = CASE WHEN $3 = 'failed' THEN restart_at END WHERE id = $1 AND state = $2`,
 		id, string(from), string(to), at)
 	if err != nil {
 		return err
@@ -653,10 +657,35 @@ func (q *queries) ClearReplaces(ctx context.Context, tenantID, id uuid.UUID) err
 func (q *queries) SetRestarting(ctx context.Context, tenantID, id uuid.UUID, state domain.State, restarting bool) error {
 	err := q.updateWorkload(ctx, `UPDATE workloads SET restarting = $4 WHERE id = $1 AND tenant_id = $2 AND state = $3`,
 		id, tenantID, string(state), restarting)
+	return q.missed(ctx, err, tenantID, id, store.StaleState(id, state))
+}
+
+func (q *queries) SetRestart(ctx context.Context, tenantID, id uuid.UUID, state domain.State, restarts int, at time.Time) error {
+	if err := store.CheckRestart(state, at); err != nil {
+		return err
+	}
+	err := q.updateWorkload(ctx, `UPDATE workloads SET restarts = $4, restart_at = $5 WHERE id = $1 AND tenant_id = $2 AND state = $3`,
+		id, tenantID, string(state), restarts, nullTime(at))
+	return q.missed(ctx, err, tenantID, id, store.StaleState(id, state))
+}
+
+func (q *queries) ClaimRestart(ctx context.Context, tenantID, id uuid.UUID) error {
+	err := q.updateWorkload(ctx, `UPDATE workloads SET restart_at = NULL
+		WHERE id = $1 AND tenant_id = $2 AND state = 'failed' AND restart_at IS NOT NULL`, id, tenantID)
+	return q.missed(ctx, err, tenantID, id, store.NoRestart(id))
+}
+
+func (q *queries) WorkloadsToRestart(ctx context.Context, region domain.Region, now time.Time) ([]domain.Workload, error) {
+	return q.collectWorkloads(ctx, `SELECT `+workloadSelect+` FROM workloads
+		WHERE region = $1 AND restart_at IS NOT NULL AND restart_at <= $2 AND state = 'failed' ORDER BY restart_at, id`, string(region), now)
+}
+
+// missed explains a compare-and-swap update of one workload, by its ID and tenant, that updated
+// nothing: not found for an unknown workload or another tenant's, and conflict otherwise.
+func (q *queries) missed(ctx context.Context, err error, tenantID, id uuid.UUID, conflict error) error {
 	if !domain.IsNotFound(err) {
 		return err
 	}
-	// Not updated: unknown, or no longer in state.
 	var one int
 	switch err := q.db.QueryRow(ctx, `SELECT 1 FROM workloads WHERE id = $1 AND tenant_id = $2`, id, tenantID).Scan(&one); {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -664,7 +693,7 @@ func (q *queries) SetRestarting(ctx context.Context, tenantID, id uuid.UUID, sta
 	case err != nil:
 		return err
 	}
-	return store.StaleState(id, state)
+	return conflict
 }
 
 // updateWorkload runs an update of one workload, by its ID and tenant; none updated is not found.

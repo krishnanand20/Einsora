@@ -121,6 +121,10 @@ type Workload struct {
 	// Moving back from a fallback (ADR-0039).
 	Replaces   uuid.UUID // the replica this one was added to take the place of, on the class asked for, until that's done; uuid.Nil for none
 	Restarting bool      // stopping only to start again, so it can run on the class it asked for
+
+	// Restarting on its own after failing (ADR-0040), for an endpoint's replicas.
+	Restarts  int       // automatic restarts in a row, the one scheduled included; 0 again once it ran 10 minutes, or its user starts it
+	RestartAt time.Time // when the controller starts it again after it failed; zero for never
 }
 
 // Keys used in Workload.Params.

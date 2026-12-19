@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { filenameFromDisposition, safeNext, toApiError, workloadPath } from "./api/client";
-import type { CatalogImage, GpuClass } from "./api/types";
+import type { CatalogImage, GpuClass, WorkloadState } from "./api/types";
 import {
   availableActions,
   canMoveBack,
@@ -13,33 +13,46 @@ import {
   groupReplicas,
   isReplica,
   isSettling,
+  restartShown,
   launchableClasses,
   modelField,
   moveBackEffect,
   movingBack,
   movingBackText,
-  replicaStates,
+  replicasOf,
   runtimeFor,
 } from "./workloads";
 
 describe("availableActions", () => {
+  const s = (state: WorkloadState) => ({ state });
   it("matches the control plane's lifecycle rules", () => {
-    expect(availableActions("running")).toEqual(["stop", "delete"]);
-    expect(availableActions("stopped")).toEqual(["start", "delete"]);
-    expect(availableActions("failed")).toEqual(["start", "delete"]);
-    expect(availableActions("pending")).toEqual(["delete"]);
-    expect(availableActions("deleting")).toEqual([]);
+    expect(availableActions(s("running"))).toEqual(["stop", "delete"]);
+    expect(availableActions(s("stopped"))).toEqual(["start", "delete"]);
+    expect(availableActions(s("failed"))).toEqual(["start", "delete"]);
+    expect(availableActions(s("pending"))).toEqual(["delete"]);
+    expect(availableActions(s("deleting"))).toEqual([]);
   });
 
   it("counts an endpoint's replicas, which stop and start with it (ADR-0038)", () => {
     // Its own is still waiting, a replica runs: stopping stops both.
-    expect(availableActions("pending", ["running"])).toEqual(["stop", "delete"]);
+    expect(availableActions(s("pending"), [s("running")])).toEqual(["stop", "delete"]);
     // All waiting: stopping keeps any of them from being placed later.
-    expect(availableActions("pending", ["queued"])).toEqual(["stop", "delete"]);
-    expect(availableActions("stopped", ["stopped"])).toEqual(["start", "delete"]);
+    expect(availableActions(s("pending"), [s("queued")])).toEqual(["stop", "delete"]);
+    expect(availableActions(s("stopped"), [s("stopped")])).toEqual(["start", "delete"]);
     // Its own failed while a replica runs: both apply.
-    expect(availableActions("failed", ["running"])).toEqual(["stop", "start", "delete"]);
-    expect(availableActions("deleting", ["running"])).toEqual(["stop"]);
+    expect(availableActions(s("failed"), [s("running")])).toEqual(["stop", "start", "delete"]);
+    expect(availableActions(s("deleting"), [s("running")])).toEqual(["stop"]);
+  });
+
+  it("offers stop to call off a restart: one to move back (ADR-0039), or on its own (ADR-0040)", () => {
+    expect(availableActions({ state: "stopping", restarting: true })).toEqual(["stop", "delete"]);
+    expect(availableActions({ state: "stopping" })).toEqual(["delete"]);
+    expect(availableActions({ state: "failed", restart_at: "2026-03-01T10:00:20Z" })).toEqual(["stop", "start", "delete"]);
+    expect(availableActions(s("stopped"), [{ state: "failed", restart_at: "2026-03-01T10:00:20Z" }])).toEqual([
+      "stop",
+      "start",
+      "delete",
+    ]);
   });
 });
 
@@ -57,14 +70,33 @@ describe("replicas", () => {
   it("tells replicas apart and collects their states", () => {
     expect(isReplica(r2)).toBe(true);
     expect(isReplica({ replica_of: undefined })).toBe(false);
-    expect(replicaStates([ep, r2, r3, nb], "e")).toEqual(["running", "failed"]);
+    expect(replicasOf([ep, r2, r3, nb], "e").map((r) => r.state)).toEqual(["running", "failed"]);
   });
 });
 
 describe("isSettling", () => {
   it("polls only while the controller is working", () => {
-    expect(isSettling("provisioning")).toBe(true);
-    expect(isSettling("running")).toBe(false);
+    expect(isSettling({ state: "provisioning" })).toBe(true);
+    expect(isSettling({ state: "running" })).toBe(false);
+    expect(isSettling({ state: "failed" })).toBe(false);
+  });
+
+  it("polls while a failed replica waits to restart on its own", () => {
+    expect(isSettling({ state: "failed", restart_at: "2026-03-01T10:00:20Z" })).toBe(true);
+  });
+});
+
+describe("restartShown", () => {
+  const when = (at: string) => at;
+  it("says when a failed replica restarts on its own", () => {
+    expect(restartShown({ restarts: 2, restart_at: "2026-03-01T10:00:20Z" }, when)).toBe(
+      "Restarts on its own at 2026-03-01T10:00:20Z (restart 2 in a row).",
+    );
+  });
+  it("says how many times in a row it has", () => {
+    expect(restartShown({ restarts: 1 }, when)).toBe("Restarted on its own 1 time in a row.");
+    expect(restartShown({ restarts: 5 }, when)).toBe("Restarted on its own 5 times in a row.");
+    expect(restartShown({}, when)).toBeNull();
   });
 });
 

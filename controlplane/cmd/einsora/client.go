@@ -354,8 +354,9 @@ func writePrivate(path string, data []byte, replace bool) error {
 }
 
 // nameShown is a workload's name, with its replicas (ADR-0038): "llm (3 replicas)" for an endpoint
-// that runs more than one, "llm (replica 2)" for one of its others; and "moving back" while it, or
-// a replica taking another's place, moves back from a fallback (ADR-0039).
+// that runs more than one, "llm (replica 2)" for one of its others; "moving back" while it, or a
+// replica taking another's place, moves back from a fallback (ADR-0039); and "restarts on its own"
+// for a failed replica that will (ADR-0040).
 func nameShown(w client.Workload) string {
 	var notes []string
 	switch {
@@ -366,6 +367,9 @@ func nameShown(w client.Workload) string {
 	}
 	if w.Replaces != "" || w.Restarting {
 		notes = append(notes, "moving back")
+	}
+	if w.RestartAt != nil {
+		notes = append(notes, "restarts on its own")
 	}
 	if len(notes) == 0 {
 		return printable(w.Name)

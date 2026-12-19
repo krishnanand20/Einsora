@@ -34,6 +34,9 @@ func Transition(ctx context.Context, q store.Queries, w *domain.Workload, to dom
 		w.Restarting = false
 	}
 	w.State, w.UpdatedAt = to, at
+	if to != domain.StateFailed {
+		w.RestartAt = time.Time{} // the store cleared it (ADR-0040)
+	}
 	return nil
 }
 

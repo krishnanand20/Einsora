@@ -175,8 +175,10 @@ func (s *Service) StopWorkload(ctx context.Context, p domain.Principal, id uuid.
 		// Stopping ends moving back (ADR-0039): a restart not yet begun is called off, and a replica
 		// taking another's place is removed, so the endpoint starts again as it was. One already
 		// starting again is stopped like any other.
+		// So does a failed replica's restart on its own (ADR-0040).
 		ends := func(r *domain.Workload) bool {
-			return r.Restarting && r.State == domain.StateStopping || r.TakingPlace() && r.State != domain.StateDeleting
+			return r.Restarting && r.State == domain.StateStopping || r.TakingPlace() && r.State != domain.StateDeleting ||
+				!r.RestartAt.IsZero()
 		}
 		if !slices.ContainsFunc(all, ends) && !slices.ContainsFunc(all, func(r *domain.Workload) bool { return stopTo(r.State) != "" }) {
 			if len(rs) > 0 {
@@ -194,6 +196,16 @@ func (s *Service) StopWorkload(ctx context.Context, p domain.Principal, id uuid.
 				}
 				r.Restarting = false
 				if err := Note(ctx, q, *r, reason+": it won't start again to move back", s.now()); err != nil {
+					return err
+				}
+			}
+			if !r.RestartAt.IsZero() {
+				// Only as it was read: one restarted since is a conflict, not called off.
+				if err := q.SetRestart(ctx, r.TenantID, r.ID, r.State, r.Restarts, time.Time{}); err != nil {
+					return err
+				}
+				r.RestartAt = time.Time{}
+				if err := Note(ctx, q, *r, reason+": it won't restart on its own", s.now()); err != nil {
 					return err
 				}
 			}
@@ -249,6 +261,13 @@ func (s *Service) StartWorkload(ctx context.Context, p domain.Principal, id uuid
 			return err
 		}
 		for _, r := range starting {
+			// Its user starting it counts restarts on its own from 0 again (ADR-0040).
+			if r.Restarts > 0 || !r.RestartAt.IsZero() {
+				if err := q.SetRestart(ctx, r.TenantID, r.ID, r.State, 0, time.Time{}); err != nil {
+					return err
+				}
+				r.Restarts, r.RestartAt = 0, time.Time{}
+			}
 			if err := Transition(ctx, q, r, domain.StatePending, "start requested by "+p.Actor(), s.now()); err != nil {
 				return err
 			}

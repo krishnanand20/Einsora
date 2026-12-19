@@ -37,6 +37,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("InferenceUsage", func(t *testing.T) { testInferenceUsage(t, newStore(t)) })
 	t.Run("IdempotencyKeys", func(t *testing.T) { testIdempotencyKeys(t, newStore(t)) })
 	t.Run("Replicas", func(t *testing.T) { testReplicas(t, newStore(t)) })
+	t.Run("RestartsOnTheirOwn", func(t *testing.T) { testRestarts(t, newStore(t)) })
 }
 
 // A ticket opens its workload once, before it expires; a ticket for another tenant's workload is
@@ -166,7 +167,8 @@ var (
 		},
 		"workloads": {
 			"attempt", "created_at", "created_by", "driver", "fallback", "fallback_after_s", "gpu_class", "gpu_count", "id",
-			"image_id", "kind", "machine_id", "name", "params", "placed_class", "region", "replaces", "replica", "replica_of", "restarting", "state",
+			"image_id", "kind", "machine_id", "name", "params", "placed_class", "region", "replaces", "replica", "replica_of", "restart_at", "restarting",
+			"restarts", "state",
 			"tenant_id", "updated_at", "user_id",
 		},
 		"workload_events":     {"at", "attempt", "from_state", "id", "machine_id", "placed_class", "reason", "to_state", "workload_id"},
@@ -192,7 +194,7 @@ var (
 		"sessions_expires_idx", "sessions_user_idx", "users_tenant_idx",
 		"usage_records_tenant_idx", "workload_events_at_idx", "workload_events_workload_idx",
 		"workload_output_at_idx", "workload_output_workload_idx",
-		"workloads_active_state_idx", "workloads_machine_idx", "workloads_region_state_idx", "workloads_replica_idx", "workloads_tenant_idx",
+		"workloads_active_state_idx", "workloads_machine_idx", "workloads_region_state_idx", "workloads_replica_idx", "workloads_restart_idx", "workloads_tenant_idx",
 		"workloads_user_idx", "invites_tenant_idx", "account_quotas_tenant_idx", "activity_tenant_idx", "endpoint_keys_workload_idx", "inference_usage_tenant_idx",
 	}
 )

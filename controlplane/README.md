@@ -176,7 +176,8 @@ nothing changes, so 100 machines send about 5 syncs a second. SQLite runs one tr
 dashboards and the gateway share it, which is what the busy row shows. The gateway reads an endpoint
 with its replicas, in one query (ADR-0038), which costs about 13% of its throughput next to reading
 the endpoint alone (two queries cost 17%): SQLite prepares each statement afresh, and this one is
-twice as long.
+twice as long. For the same reason, the two columns that let replicas restart on their own (ADR-0040)
+cost 2–6% on every path that reads workloads, measured against the commit before, in both orders.
 
 ## Build
 

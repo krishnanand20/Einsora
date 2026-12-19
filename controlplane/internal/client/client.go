@@ -144,6 +144,10 @@ type Workload struct {
 	// taking the place of; Restarting, that it stops only to start again on the class it asked for.
 	Replaces   string `json:"replaces"`
 	Restarting bool   `json:"restarting"`
+	// Restarting on its own (ADR-0040): Restarts in a row, the one scheduled included, and when a
+	// failed replica starts again (nil for never).
+	Restarts  int        `json:"restarts"`
+	RestartAt *time.Time `json:"restart_at"`
 	// JSON is the workload exactly as the server sent it, with every field, for -json output.
 	JSON json.RawMessage `json:"-"`
 }

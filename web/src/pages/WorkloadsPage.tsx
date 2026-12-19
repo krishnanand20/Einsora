@@ -14,7 +14,7 @@ import {
   isReplica,
   isSettling,
   movingBack,
-  replicaStates,
+  replicasOf,
 } from "../workloads";
 
 const run: Record<Action, (id: string) => Promise<Workload>> = {
@@ -30,7 +30,7 @@ export function WorkloadsPage() {
     queryKey: ["workloads", showDeleted],
     queryFn: () => api.listWorkloads(showDeleted),
     // Poll while anything is mid-transition; the controller does the work asynchronously.
-    refetchInterval: (q) => (q.state.data?.items.some((w) => isSettling(w.state)) ? 2000 : false),
+    refetchInterval: (q) => (q.state.data?.items.some((w) => isSettling(w)) ? 2000 : false),
   });
   const machines = useQuery({ queryKey: ["machines"], queryFn: api.listMachines });
   // Admins see everyone's workloads in the team (ADR-0029), so they're told whose each is.
@@ -88,6 +88,7 @@ export function WorkloadsPage() {
                     {isReplica(w) && <span className="muted"> · replica {w.replica}</span>}
                     {!isReplica(w) && (w.replicas ?? 1) > 1 && <span className="muted"> · {w.replicas} replicas</span>}
                     {movingBack(w) && <span className="muted"> · moving back</span>}
+                    {w.restart_at && <span className="muted"> · restarts on its own</span>}
                   </td>
                   <td>{w.kind}</td>
                   <td>
@@ -105,7 +106,7 @@ export function WorkloadsPage() {
                   <td className="actions">
                     {isReplica(w) && <span className="muted">with its endpoint</span>}
                     {!isReplica(w) &&
-                      availableActions(w.state, replicaStates(items, w.id)).map((act) => (
+                      availableActions(w, replicasOf(items, w.id)).map((act) => (
                         <button
                           key={act}
                           className={act === "delete" ? "danger" : undefined}

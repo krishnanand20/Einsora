@@ -46,8 +46,8 @@ func mayMoveBack(w domain.Workload) bool {
 
 // settleMoves finishes moves under way. A replica taking another replica's place that runs has that
 // one removed. One serving while its endpoint moves is removed when the endpoint runs again (ready),
-// or stops; if the endpoint failed, it goes on serving, counted among its replicas. A move whose
-// replica was removed some other way, such as by scaling, is over.
+// or stops; if the endpoint failed and won't restart on its own, it goes on serving, counted among its
+// replicas. A move whose replica was removed some other way, such as by scaling, is over.
 func (c *Controller) settleMoves(ctx context.Context, ws []domain.Workload) {
 	for _, r := range ws {
 		if !r.TakingPlace() || r.State == domain.StateStopping || r.State == domain.StateDeleting {
@@ -68,6 +68,7 @@ func (c *Controller) settleMoves(ctx context.Context, ws []domain.Workload) {
 			case t.Restarting: // it's moving; ready settles this once it runs
 			case t.State == domain.StateRunning && t.PlacedClass == t.GPUClass:
 				c.transition(ctx, r, domain.StateDeleting, servedMeanwhile(t.GPUClass))
+			case t.State == domain.StateFailed && !t.RestartAt.IsZero(): // it restarts on its own (ADR-0040); this serves meanwhile
 			case t.State == domain.StateFailed:
 				c.moveOver(ctx, r, "counted among its endpoint's replicas now: the endpoint failed while moving back, so this replica goes on serving")
 			case t.State == domain.StateStopping || t.State == domain.StateStopped:

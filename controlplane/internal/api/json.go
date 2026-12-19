@@ -49,6 +49,11 @@ type workloadView struct {
 	// is stopping only to start again, on the class it asked for.
 	Replaces   string `json:"replaces,omitempty"`
 	Restarting bool   `json:"restarting,omitempty"`
+	// Restarting on its own (ADR-0040): restarts is how many times in a row an endpoint's replica
+	// has been restarted on its own, the one scheduled included; restart_at, when a failed one
+	// starts again.
+	Restarts  int        `json:"restarts,omitempty"`
+	RestartAt *time.Time `json:"restart_at,omitempty"`
 }
 
 type listView[T any] struct {
@@ -117,6 +122,11 @@ func toWorkloadView(w domain.Workload) workloadView {
 		v.ReplicaOf, v.Replica = w.ReplicaOf.String(), w.Replica
 	}
 	v.Replaces, v.Restarting = idOrEmpty(w.Replaces), w.Restarting
+	v.Restarts = w.Restarts
+	if !w.RestartAt.IsZero() {
+		at := w.RestartAt.UTC()
+		v.RestartAt = &at
+	}
 	if len(w.Fallback) > 0 {
 		v.FallbackAfter = w.FallbackAfter.String()
 	}

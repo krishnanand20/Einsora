@@ -2,19 +2,24 @@ import type { Accelerator, CatalogImage, GpuClass, Workload, WorkloadEvent, Work
 
 export type Action = "stop" | "start" | "delete";
 
+type Actionable = Pick<Workload, "state" | "restarting" | "replaces" | "restart_at">;
+
 /**
  * Which buttons to show. Mirrors the checks in controlplane/internal/service/service.go: an
  * endpoint's stop and start apply to its replicas too (ADR-0038), so their states count, and stopping
- * one with replicas stops those still waiting as well.
+ * one with replicas stops those still waiting as well. Stopping also ends a move back not yet begun
+ * (ADR-0039) and calls off a restart on its own (ADR-0040).
  */
-export function availableActions(state: WorkloadState, replicaStates: WorkloadState[] = []): Action[] {
-  const all = [state, ...replicaStates];
+export function availableActions(w: Actionable, replicas: Actionable[] = []): Action[] {
+  const all = [w, ...replicas];
   const stoppable: WorkloadState[] =
-    replicaStates.length > 0 ? ["pending", "queued", "provisioning", "running"] : ["provisioning", "running"];
+    replicas.length > 0 ? ["pending", "queued", "provisioning", "running"] : ["provisioning", "running"];
+  const ends = (r: Actionable) =>
+    (!!r.restarting && r.state === "stopping") || (!!r.replaces && r.state !== "deleting") || !!r.restart_at;
   const actions: Action[] = [];
-  if (all.some((s) => stoppable.includes(s))) actions.push("stop");
-  if (all.some((s) => s === "stopped" || s === "failed")) actions.push("start");
-  if (state !== "deleting" && state !== "deleted") actions.push("delete");
+  if (all.some((r) => stoppable.includes(r.state) || ends(r))) actions.push("stop");
+  if (all.some((r) => r.state === "stopped" || r.state === "failed")) actions.push("start");
+  if (w.state !== "deleting" && w.state !== "deleted") actions.push("delete");
   return actions;
 }
 
@@ -46,9 +51,9 @@ export function groupReplicas<T extends Pick<Workload, "id" | "replica_of" | "re
   return out;
 }
 
-/** The states of endpoint id's other replicas, from a list. */
-export function replicaStates(items: Pick<Workload, "replica_of" | "state">[], id: string): WorkloadState[] {
-  return items.filter((w) => w.replica_of === id).map((w) => w.state);
+/** An endpoint's other replicas among items, whose states count for its buttons (ADR-0038). */
+export function replicasOf<T extends Pick<Workload, "replica_of" | "state">>(items: T[], id: string): T[] {
+  return items.filter((w) => w.replica_of === id);
 }
 
 type Placed = Pick<Workload, "state" | "gpu_class" | "placed_class" | "restarting">;
@@ -93,8 +98,22 @@ export function canOpen(w: Pick<Workload, "kind" | "state" | "machine_id">): boo
 }
 
 /** States where the controller is still working, so the list should poll. */
-export function isSettling(state: WorkloadState): boolean {
-  return ["pending", "queued", "provisioning", "stopping", "deleting"].includes(state);
+export function isSettling(w: Pick<Workload, "state" | "restart_at">): boolean {
+  return ["pending", "queued", "provisioning", "stopping", "deleting"].includes(w.state) || !!w.restart_at;
+}
+
+/**
+ * What a replica's restarts on its own (ADR-0040) come to: when a failed one starts again, or how
+ * many times in a row it has. `when` formats the time.
+ */
+export function restartShown(
+  w: Pick<Workload, "restarts" | "restart_at">,
+  when: (at: string) => string = (at) => new Date(at).toLocaleString(),
+): string | null {
+  const n = w.restarts ?? 0;
+  if (w.restart_at) return `Restarts on its own at ${when(w.restart_at)} (restart ${n} in a row).`;
+  if (n > 0) return `Restarted on its own ${n} ${n === 1 ? "time" : "times"} in a row.`;
+  return null;
 }
 
 /** How a timeline entry reads: a state change, or a note that leaves the state as it was. */

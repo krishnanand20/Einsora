@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -147,11 +148,16 @@ type Queries interface {
 	// yields no events; callers still check the workload exists first, so they can return 404.
 	EventsForWorkload(ctx context.Context, tenantID, workloadID uuid.UUID) ([]domain.Event, error)
 	// UpdateWorkloadState is a compare-and-swap: it fails with CodeConflict unless the
-	// workload is still in state from. Use service.Transition, not this, directly.
+	// workload is still in state from. Leaving failed clears a scheduled restart (ADR-0040), in the
+	// same update. Use service.Transition, not this, directly.
 	UpdateWorkloadState(ctx context.Context, id uuid.UUID, from, to domain.State, at time.Time) error
 
 	// Workloads, system-wide and per region (controller / metering only). A controller handles one
 	// region (ADR-0009), so it never sees, counts, or admits another region's workloads.
+
+	// WorkloadsToRestart returns region's failed workloads whose restart on their own (ADR-0040) is
+	// due at now, soonest first.
+	WorkloadsToRestart(ctx context.Context, region domain.Region, now time.Time) ([]domain.Workload, error)
 	WorkloadsInStates(ctx context.Context, region domain.Region, states ...domain.State) ([]domain.Workload, error)
 	// GPUsAllocated sums gpu_count by class over the region's workloads whose state HoldsCapacity.
 	// It counts the placed class, or the requested class for a workload that holds capacity without
@@ -170,6 +176,14 @@ type Queries interface {
 	// for (ADR-0039), until it runs again. Like UpdateWorkloadState, it's a compare-and-swap: it fails
 	// with CodeConflict unless the workload is still in state. Another tenant's workload is not found.
 	SetRestarting(ctx context.Context, tenantID, id uuid.UUID, state domain.State, restarting bool) error
+	// SetRestart records an endpoint replica's automatic restarts in a row, and when the controller
+	// starts it again (ADR-0040): at is zero for never, and set only on a failed workload. A
+	// compare-and-swap, as UpdateWorkloadState: CodeConflict unless the workload is still in state.
+	// Another tenant's workload is not found.
+	SetRestart(ctx context.Context, tenantID, id uuid.UUID, state domain.State, restarts int, at time.Time) error
+	// ClaimRestart takes a failed workload's scheduled restart, for the controller to start it again:
+	// CodeConflict unless it's still failed with one scheduled, since its user may have called it off.
+	ClaimRestart(ctx context.Context, tenantID, id uuid.UUID) error
 	// WorkloadsForMetering returns workloads that are metered now or had an event at or after since.
 	WorkloadsForMetering(ctx context.Context, since time.Time) ([]domain.Workload, error)
 
@@ -266,6 +280,20 @@ func InvalidRegion(what string, r domain.Region) error {
 
 func StaleState(id uuid.UUID, from domain.State) error {
 	return domain.Errorf(domain.CodeConflict, "workload %s is no longer %s", id, from)
+}
+
+// NoRestart is ClaimRestart's conflict: the workload has no restart scheduled any more.
+func NoRestart(id uuid.UUID) error {
+	return domain.Errorf(domain.CodeConflict, "workload %s has no restart scheduled", id)
+}
+
+// CheckRestart refuses a restart time for a workload that isn't failed (ADR-0040), as the
+// databases' CHECK constraint does.
+func CheckRestart(state domain.State, at time.Time) error {
+	if !at.IsZero() && state != domain.StateFailed {
+		return fmt.Errorf("a restart can be scheduled only for a failed workload, not a %s one", state)
+	}
+	return nil
 }
 
 // StatesAsStrings converts states for SQL array parameters.

@@ -411,8 +411,9 @@ func TestEndpointLandingOnAFallbackEndsItsMove(t *testing.T) {
 	}
 }
 
-// An endpoint that fails while moving back leaves the replica that served meanwhile serving, now
-// counted among its replicas, as any other replica of a failed endpoint goes on serving.
+// An endpoint that fails while moving back restarts on its own (ADR-0040), and the replica that
+// served meanwhile goes on serving until it's back. If it fails until it isn't restarted again, that
+// replica goes on serving, counted among its replicas, as any other replica of a failed endpoint does.
 func TestEndpointFailingWhileMovingLeavesItsReplicaServing(t *testing.T) {
 	h := newHarness(t, map[string]int{"l40s-48gb": 2, "a100-80gb": 1})
 	p := testutil.Internal
@@ -420,10 +421,22 @@ func TestEndpointFailingWhileMovingLeavesItsReplicaServing(t *testing.T) {
 	h.backend.SetObserved(e.ID, cluster.ObservedFailed)
 	h.reconcile() // placed on l40s-48gb, and fails
 	h.expect(p, e.ID, domain.StateFailed)
+	h.reconcile()
+	if ms := h.members(p, e); ms[2].ID != serving.ID || ms[2].State != domain.StateRunning || !ms[2].TakingPlace() {
+		t.Fatalf("replica 2 = %+v; want it serving in the endpoint's place while that restarts", ms[2])
+	}
+	for range 5 { // each restart on its own fails too (failing removes it from the runtime, and what was forced)
+		h.backend.SetObserved(e.ID, cluster.ObservedFailed)
+		h.clock.Advance(5 * time.Minute)
+		h.reconcile()
+	}
 	h.reconcile() // replica 2 stays, counted
 	ms := h.members(p, e)
-	if ms[1].Restarting || ms[2].ID != serving.ID || ms[2].State != domain.StateRunning || ms[2].TakingPlace() {
-		t.Fatalf("the endpoint = %+v, replica 2 = %+v; want its move over, and replica 2 an ordinary replica", ms[1], ms[2])
+	if ms[1].State != domain.StateFailed || ms[1].Restarts != 5 || !ms[1].RestartAt.IsZero() || ms[1].Restarting {
+		t.Fatalf("the endpoint = %+v; want it failed, not restarted again", ms[1])
+	}
+	if ms[2].ID != serving.ID || ms[2].State != domain.StateRunning || ms[2].TakingPlace() {
+		t.Fatalf("replica 2 = %+v; want an ordinary replica, serving", ms[2])
 	}
 	if got := h.replicas(p, e); got != 2 {
 		t.Errorf("the endpoint counts %d replicas; want 2", got)

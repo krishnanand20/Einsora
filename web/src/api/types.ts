@@ -45,6 +45,10 @@ export interface Workload {
   replaces?: string;
   /** Stopping only to start again, on the class it asked for (ADR-0039). */
   restarting?: boolean;
+  /** Restarting on its own (ADR-0040): an endpoint replica's restarts in a row, the one scheduled included. */
+  restarts?: number;
+  /** When a failed replica starts again on its own (ADR-0040). */
+  restart_at?: string;
 }
 
 export interface CreateWorkload {
