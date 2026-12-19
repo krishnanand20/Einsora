@@ -47,11 +47,12 @@ the access proxy, only for the endpoint it was made for, and only on that endpoi
 - A key belongs to an endpoint's workload, so it survives stopping and starting the endpoint, and
   stops working when the endpoint is deleted (the proxy serves only running endpoints, and a deleted
   workload's ID is never reused).
-- Still to build for the gateway: failover to another replica or CPU (ADR-0010). Request and token
-  counts per key are [ADR-0033](0033-request-and-token-counts.md), and rate limits per key
+- Failover to another replica or CPU (ADR-0010) is [ADR-0038](0038-endpoint-replicas-and-request-failover.md):
+  a key is made for the endpoint and opens all its replicas. Request and token counts per key are
+  [ADR-0033](0033-request-and-token-counts.md), and rate limits per key
   [ADR-0034](0034-rate-limits-per-endpoint-key.md). Endpoints on any machine are served through the
-  relay ([ADR-0035](0035-relay-to-other-machines.md)), but callers still reach the gateway only on the
-  control plane's machine until it's served to other computers (Phase 2).
+  relay ([ADR-0035](0035-relay-to-other-machines.md)), and to callers on other computers over HTTPS
+  ([ADR-0036](0036-opening-workloads-from-other-computers.md)).
 
 ## Alternatives considered
 

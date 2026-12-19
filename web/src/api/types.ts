@@ -36,6 +36,11 @@ export interface Workload {
   /** Other classes it accepts, in order, once it has waited fallback_after (such as "10m0s") for gpu_class (ADR-0037). */
   fallback?: string[];
   fallback_after?: string;
+  /** An endpoint's replicas, itself included (ADR-0038); absent on other workloads and on replicas. */
+  replicas?: number;
+  /** On one of an endpoint's other replicas: the endpoint's ID, and its number (2 to 8). */
+  replica_of?: string;
+  replica?: number;
 }
 
 export interface CreateWorkload {
@@ -52,6 +57,8 @@ export interface CreateWorkload {
   fallback?: string[];
   /** How long to wait for gpu_class first, such as "10m"; omitted means at once. */
   fallback_after?: string;
+  /** How many copies of an endpoint run, which fail over to each other (ADR-0038); omitted means 1. */
+  replicas?: number;
 }
 
 export type Accelerator = "nvidia" | "apple" | "amd" | "cpu";

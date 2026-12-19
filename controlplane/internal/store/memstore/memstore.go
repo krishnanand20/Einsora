@@ -579,8 +579,44 @@ func (q *queries) CreateWorkload(_ context.Context, w domain.Workload) error {
 	if _, ok := q.d.users[w.UserID]; w.UserID != uuid.Nil && !ok {
 		return store.NotFound("user")
 	}
+	// As the databases' constraints do (ADR-0038).
+	w.Replica = max(w.Replica, 1)
+	if w.Replica > domain.MaxReplicas || w.IsReplica() != (w.Replica > 1) {
+		return domain.Errorf(domain.CodeInvalid, "replica %d of %s isn't a valid replica", w.Replica, w.ReplicaOf)
+	}
+	if w.IsReplica() {
+		// Of an endpoint in its own team, which isn't a replica itself.
+		if e, ok := q.d.workloads[w.ReplicaOf]; !ok || e.TenantID != w.TenantID || e.Kind != domain.KindEndpoint || e.IsReplica() {
+			return store.NotFound("endpoint")
+		}
+		for _, o := range q.d.workloads {
+			if o.ReplicaOf == w.ReplicaOf && o.Replica == w.Replica && o.State != domain.StateDeleted {
+				return domain.Errorf(domain.CodeConflict, "replica %d of %s already exists", w.Replica, w.ReplicaOf)
+			}
+		}
+	}
 	q.d.workloads[w.ID] = cloneWorkload(w)
 	return nil
+}
+
+func (q *queries) ListReplicas(_ context.Context, tenantID, endpointID uuid.UUID) ([]domain.Workload, error) {
+	out := []domain.Workload{}
+	for _, w := range q.d.workloads {
+		if w.TenantID == tenantID && w.ReplicaOf == endpointID && w.State != domain.StateDeleted {
+			out = append(out, cloneWorkload(w))
+		}
+	}
+	slices.SortFunc(out, func(a, b domain.Workload) int { return a.Replica - b.Replica })
+	return out, nil
+}
+
+func (q *queries) GetWorkloadAndReplicas(ctx context.Context, tenantID, id uuid.UUID) (domain.Workload, []domain.Workload, error) {
+	w, err := q.GetWorkload(ctx, tenantID, id)
+	if err != nil {
+		return domain.Workload{}, nil, err
+	}
+	rs, err := q.ListReplicas(ctx, tenantID, id)
+	return w, rs, err
 }
 
 func (q *queries) GetWorkload(_ context.Context, tenantID, id uuid.UUID) (domain.Workload, error) {

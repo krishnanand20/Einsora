@@ -26,6 +26,7 @@ var activityActions = map[string]string{
 	"POST /v1/workloads":                     "workload.create",
 	"POST /v1/workloads/{id}/stop":           "workload.stop",
 	"POST /v1/workloads/{id}/start":          "workload.start",
+	"POST /v1/workloads/{id}/scale":          "workload.scale",
 	"DELETE /v1/workloads/{id}":              "workload.delete",
 	"POST /v1/workloads/{id}/access":         "workload.open",
 	"GET /v1/workloads/{id}/export":          "workload.export",

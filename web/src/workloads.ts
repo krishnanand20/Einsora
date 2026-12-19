@@ -2,13 +2,53 @@ import type { Accelerator, CatalogImage, GpuClass, Workload, WorkloadEvent, Work
 
 export type Action = "stop" | "start" | "delete";
 
-/** Which buttons to show. Mirrors the checks in controlplane/internal/service/service.go. */
-export function availableActions(state: WorkloadState): Action[] {
+/**
+ * Which buttons to show. Mirrors the checks in controlplane/internal/service/service.go: an
+ * endpoint's stop and start apply to its replicas too (ADR-0038), so their states count, and stopping
+ * one with replicas stops those still waiting as well.
+ */
+export function availableActions(state: WorkloadState, replicaStates: WorkloadState[] = []): Action[] {
+  const all = [state, ...replicaStates];
+  const stoppable: WorkloadState[] =
+    replicaStates.length > 0 ? ["pending", "queued", "provisioning", "running"] : ["provisioning", "running"];
   const actions: Action[] = [];
-  if (state === "provisioning" || state === "running") actions.push("stop");
-  if (state === "stopped" || state === "failed") actions.push("start");
+  if (all.some((s) => stoppable.includes(s))) actions.push("stop");
+  if (all.some((s) => s === "stopped" || s === "failed")) actions.push("start");
   if (state !== "deleting" && state !== "deleted") actions.push("delete");
   return actions;
+}
+
+/** The most replicas an endpoint runs. Mirrors domain.MaxReplicas. */
+export const maxReplicas = 8;
+
+/** Whether w is one of an endpoint's other replicas, managed only through the endpoint (ADR-0038). */
+export function isReplica(w: Pick<Workload, "replica_of">): boolean {
+  return !!w.replica_of;
+}
+
+/**
+ * The list in the order shown: each endpoint followed by its replicas, by number. A replica whose
+ * endpoint isn't listed stays where it was, so nothing is hidden.
+ */
+export function groupReplicas<T extends Pick<Workload, "id" | "replica_of" | "replica">>(items: T[]): T[] {
+  const listed = new Set(items.map((w) => w.id));
+  const byEndpoint = new Map<string, T[]>();
+  for (const w of items) {
+    if (w.replica_of && listed.has(w.replica_of)) {
+      byEndpoint.set(w.replica_of, [...(byEndpoint.get(w.replica_of) ?? []), w]);
+    }
+  }
+  const out: T[] = [];
+  for (const w of items) {
+    if (w.replica_of && listed.has(w.replica_of)) continue;
+    out.push(w, ...(byEndpoint.get(w.id) ?? []).sort((a, b) => (a.replica ?? 0) - (b.replica ?? 0)));
+  }
+  return out;
+}
+
+/** The states of endpoint id's other replicas, from a list. */
+export function replicaStates(items: Pick<Workload, "replica_of" | "state">[], id: string): WorkloadState[] {
+  return items.filter((w) => w.replica_of === id).map((w) => w.state);
 }
 
 /** Whether the dashboard can open a workload in the browser: a running notebook on a machine (ADR-0017). */

@@ -30,6 +30,9 @@ type pool struct {
 	// controller places on machines.
 	classes  map[string]int
 	machines []*slot
+	// replicasOn is the machines each endpoint's replicas hold capacity on (ADR-0038), so another
+	// replica goes elsewhere when it can.
+	replicasOn map[uuid.UUID]map[uuid.UUID]bool
 }
 
 // slot is one connected machine that's in the controller's region, with what's free on it.
@@ -75,7 +78,9 @@ func newPool(cat *catalog.Catalog, capacity cluster.Capacity, machines []domain.
 		}
 		p.machines = append(p.machines, s)
 	}
+	p.replicasOn = map[uuid.UUID]map[uuid.UUID]bool{}
 	for _, w := range holding {
+		p.noteReplica(w, w.MachineID)
 		for _, s := range p.machines {
 			if s.m.ID != w.MachineID {
 				continue
@@ -213,6 +218,8 @@ func (p *pool) choose(w domain.Workload, g catalog.GPUClass) (placement, int, st
 		return placement{}, 0, "waiting for its machine to come online: its disk is there", false
 	}
 	free, eligible, driverFound := 0, false, false
+	var shared placement // the first machine with room that already runs another of its endpoint's replicas
+	sharedFree := -1
 	for _, s := range candidates {
 		driver, ok := s.driverFor(w, g)
 		driverFound = driverFound || ok
@@ -222,9 +229,21 @@ func (p *pool) choose(w domain.Workload, g catalog.GPUClass) (placement, int, st
 		eligible = true
 		n := s.fits(g, driver)
 		free += n
-		if n >= w.GPUCount {
-			return placement{class: g.ID, machineID: s.m.ID, machine: s.m.Name, driver: driver}, n, "", true
+		if n < w.GPUCount {
+			continue
 		}
+		pl := placement{class: g.ID, machineID: s.m.ID, machine: s.m.Name, driver: driver}
+		// Replicas prefer machines apart, so one machine going away doesn't take the endpoint down;
+		// never a reason to wait.
+		if !p.replicasOn[w.EndpointID()][s.m.ID] || w.Kind != domain.KindEndpoint {
+			return pl, n, "", true
+		}
+		if sharedFree < 0 {
+			shared, sharedFree = pl, n
+		}
+	}
+	if sharedFree >= 0 {
+		return shared, sharedFree, "", true
 	}
 	switch {
 	case !eligible && keepsDriver(w) && !driverFound:
@@ -271,6 +290,7 @@ func (p *pool) take(pl placement, w domain.Workload) {
 		p.classes[pl.class] -= w.GPUCount
 		return
 	}
+	p.noteReplica(w, pl.machineID)
 	g, ok := p.cat.GPUClass(pl.class)
 	if !ok {
 		return
@@ -280,4 +300,17 @@ func (p *pool) take(pl placement, w domain.Workload) {
 			s.take(g, w.GPUCount, pl.driver)
 		}
 	}
+}
+
+// noteReplica records that an endpoint's replica w holds capacity on machine.
+func (p *pool) noteReplica(w domain.Workload, machine uuid.UUID) {
+	if w.Kind != domain.KindEndpoint || machine == uuid.Nil {
+		return
+	}
+	on := p.replicasOn[w.EndpointID()]
+	if on == nil {
+		on = map[uuid.UUID]bool{}
+		p.replicasOn[w.EndpointID()] = on
+	}
+	on[machine] = true
 }

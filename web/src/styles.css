@@ -50,6 +50,7 @@ th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--bo
 th { color: var(--muted); font-weight: 500; font-size: 0.85rem; }
 tr:last-child td { border-bottom: none; }
 .actions { display: flex; gap: 6px; justify-content: flex-end; }
+tr.replica-row td:first-child { padding-left: 32px; }
 
 .state { font-size: 0.85rem; font-weight: 600; }
 .state-running { color: var(--ok); }
@@ -70,6 +71,8 @@ button:disabled { opacity: 0.6; cursor: default; }
 .form fieldset { display: grid; gap: 10px; border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; margin: 0; }
 .form fieldset p { margin: 0; }
 .form label.check { display: flex; gap: 8px; align-items: center; color: var(--text); }
+.form.inline { display: flex; align-items: end; gap: 12px; max-width: none; margin-bottom: 12px; }
+.form.inline input { width: 90px; }
 input, select, textarea {
   font: inherit; color: var(--text); background: var(--surface);
   border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px;

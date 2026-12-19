@@ -36,6 +36,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("EndpointKeys", func(t *testing.T) { testEndpointKeys(t, newStore(t)) })
 	t.Run("InferenceUsage", func(t *testing.T) { testInferenceUsage(t, newStore(t)) })
 	t.Run("IdempotencyKeys", func(t *testing.T) { testIdempotencyKeys(t, newStore(t)) })
+	t.Run("Replicas", func(t *testing.T) { testReplicas(t, newStore(t)) })
 }
 
 // A ticket opens its workload once, before it expires; a ticket for another tenant's workload is
@@ -165,7 +166,8 @@ var (
 		},
 		"workloads": {
 			"attempt", "created_at", "created_by", "driver", "fallback", "fallback_after_s", "gpu_class", "gpu_count", "id",
-			"image_id", "kind", "machine_id", "name", "params", "placed_class", "region", "state", "tenant_id", "updated_at", "user_id",
+			"image_id", "kind", "machine_id", "name", "params", "placed_class", "region", "replica", "replica_of", "state", "tenant_id",
+			"updated_at", "user_id",
 		},
 		"workload_events":     {"at", "attempt", "from_state", "id", "machine_id", "placed_class", "reason", "to_state", "workload_id"},
 		"usage_records":       {"attempt", "created_at", "gpu_class", "gpu_count", "machine_id", "period_start", "region", "seconds", "tenant_id", "workload_id"},
@@ -190,7 +192,7 @@ var (
 		"sessions_expires_idx", "sessions_user_idx", "users_tenant_idx",
 		"usage_records_tenant_idx", "workload_events_at_idx", "workload_events_workload_idx",
 		"workload_output_at_idx", "workload_output_workload_idx",
-		"workloads_active_state_idx", "workloads_machine_idx", "workloads_region_state_idx", "workloads_tenant_idx",
+		"workloads_active_state_idx", "workloads_machine_idx", "workloads_region_state_idx", "workloads_replica_idx", "workloads_tenant_idx",
 		"workloads_user_idx", "invites_tenant_idx", "account_quotas_tenant_idx", "activity_tenant_idx", "endpoint_keys_workload_idx", "inference_usage_tenant_idx",
 	}
 )
@@ -820,6 +822,9 @@ func CheckUpgraded(t *testing.T, st store.Store) {
 				t.Errorf("old endpoint image = %q, want it renamed to openai-endpoint", w.ImageID)
 			}
 			placed[w.Name] = w.PlacedClass
+			if w.Replica != 1 || w.IsReplica() {
+				t.Errorf("%s: replica %d of %s; every workload from before is replica 1 of itself", w.Name, w.Replica, w.ReplicaOf)
+			}
 		}
 		want := map[string]string{"run": "l40s-48gb", "wait": "", "restarted": "l40s-48gb", "early-delete": "", "old-endpoint": ""}
 		if !maps.Equal(placed, want) {

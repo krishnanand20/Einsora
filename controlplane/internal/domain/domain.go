@@ -109,6 +109,14 @@ type Workload struct {
 	Attempt       int64         // how many times it's been admitted; each admission is a new attempt (ADR-0016)
 	Fallback      []string      // other classes (CPU classes among them) the user accepts, in order; empty means wait
 	FallbackAfter time.Duration // how long to wait for GPUClass before trying Fallback
+
+	// Replicas (ADR-0038): an endpoint runs 1 to MaxReplicas copies, each a workload of its own. The
+	// endpoint is replica 1; the others name it in ReplicaOf, and have its name.
+	ReplicaOf uuid.UUID // the endpoint this is a replica of; uuid.Nil for the endpoint itself and any other workload
+	Replica   int       // its number: 1 for the endpoint itself and any other workload, 2 to MaxReplicas for the rest
+	// Replicas is how many replicas an endpoint has, itself included, for its view: the service fills
+	// it in, and stores don't keep it.
+	Replicas int
 }
 
 // Keys used in Workload.Params.

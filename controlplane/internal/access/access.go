@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -63,12 +64,14 @@ type Server struct {
 	hosts     *regexp.Regexp // the hosts it answers (Serving)
 	transport auth.Transport // what each request's connection can be trusted with (Serving)
 
-	mu         sync.Mutex
-	sessions   map[string]*session // by the SHA-256 of the cookie's value
-	counting   sync.WaitGroup      // the writer of counts, while it runs (meter.go)
-	counts     counts              // model requests and refusals not yet written (meter.go)
-	countRetry time.Duration       // how long before counts are tried again, more each time
-	limits     limiter             // rate limits per endpoint key (limits.go)
+	mu          sync.Mutex
+	sessions    map[string]*session // by the SHA-256 of the cookie's value
+	counting    sync.WaitGroup      // the writer of counts, while it runs (meter.go)
+	counts      counts              // model requests and refusals not yet written (meter.go)
+	countRetry  time.Duration       // how long before counts are tried again, more each time
+	limits      limiter             // rate limits per endpoint key (limits.go)
+	replicas    replicaHealth       // requests in flight to endpoints' replicas, and their failures (replicas.go)
+	replayBytes atomic.Int64        // request bodies kept to send to another replica (replicas.go)
 }
 
 func New(st store.Store, targets Targets, log *slog.Logger, now func() time.Time) *Server {
@@ -139,7 +142,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusUnauthorized, "This workload has restarted since it was opened. Open it again from the Einsora dashboard.")
 		return
 	}
-	s.proxy(dial, token).ServeHTTP(hijackTracker{ResponseWriter: w, track: func(c net.Conn) net.Conn { return s.track(key, c) }}, r)
+	s.proxy(dialing(dial), token).ServeHTTP(hijackTracker{ResponseWriter: w, track: func(c net.Conn) net.Conn { return s.track(key, c) }}, r)
 }
 
 // open takes a one-time ticket and starts a session for this workload's host. It answers with a
@@ -271,19 +274,23 @@ func (s *Server) fromElsewhere(r *http.Request) bool {
 	return false
 }
 
-// proxy forwards to the workload's server, on its Unix socket or through its machine's relay, as if
-// from localhost (the host its server expects), with its token, and without the proxy's cookie or
-// any proxy's forwarding headers: the workload never sees the session that reaches it, or who and
-// where the browser is. Connections aren't reused, so one workload's can never carry another's
-// requests.
-func (s *Server) proxy(dial func(context.Context) (net.Conn, error), token string) *httputil.ReverseProxy {
-	return &httputil.ReverseProxy{
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return dial(ctx)
-			},
-			DisableKeepAlives: true,
+// dialing reaches a workload's server through dial: its Unix socket, or its machine's relay.
+// Connections aren't reused, so one workload's can never carry another's requests.
+func dialing(dial func(context.Context) (net.Conn, error)) *http.Transport {
+	return &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dial(ctx)
 		},
+		DisableKeepAlives: true,
+	}
+}
+
+// proxy forwards to the workload's server through transport (dialing), as if from localhost (the
+// host its server expects), with its token, and without the proxy's cookie or any proxy's forwarding
+// headers: the workload never sees the session that reaches it, or who and where the browser is.
+func (s *Server) proxy(transport http.RoundTripper, token string) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
+		Transport: transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(&url.URL{Scheme: "http", Host: "localhost"})
 			pr.Out.Host = "localhost"

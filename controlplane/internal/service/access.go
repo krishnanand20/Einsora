@@ -36,9 +36,25 @@ func (s *Service) OpenWorkload(ctx context.Context, p domain.Principal, id uuid.
 			return hiddenWorkload()
 		case w.Kind != domain.KindNotebook && w.Kind != domain.KindEndpoint:
 			return domain.Errorf(domain.CodeInvalid, "only notebooks and endpoints have web access")
-		case w.State != domain.StateRunning:
+		}
+		if err := managedByEndpoint(w, "open"); err != nil {
+			return err
+		}
+		// An endpoint answers while any of its replicas runs (ADR-0038).
+		rs, err := replicasOf(ctx, q, w)
+		if err != nil {
+			return err
+		}
+		running, onMachine := false, false
+		for _, r := range append(rs, w) {
+			if r.State == domain.StateRunning {
+				running, onMachine = true, onMachine || r.MachineID != uuid.Nil
+			}
+		}
+		switch {
+		case !running:
 			return domain.Errorf(domain.CodeConflict, "it isn't running")
-		case w.MachineID == uuid.Nil:
+		case !onMachine:
 			return domain.Errorf(domain.CodeInvalid, "opening workloads that run on Kubernetes isn't available yet")
 		}
 		if w.Kind == domain.KindEndpoint {

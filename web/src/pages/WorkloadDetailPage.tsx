@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { type FormEvent, useEffect, useRef } from "react";
 import { Link, useParams } from "react-router";
 
 import { api } from "../api/client";
 import { machineName } from "../machines";
 import { mergeOutput, type OutputView, outputText } from "../output";
-import { canOpen, classShown, describeChange, fallbackShown, isSettling } from "../workloads";
+import { canOpen, classShown, describeChange, fallbackShown, isReplica, isSettling, maxReplicas } from "../workloads";
 import { EndpointKeys } from "./EndpointKeys";
 
 /** How many pages of output one refresh reads at most; the next refresh reads on. */
@@ -19,12 +19,29 @@ const OUTPUT_PAGE = 500;
 export function WorkloadDetailPage() {
   const { id = "" } = useParams();
   const me = useQuery({ queryKey: ["me"], queryFn: api.me });
+  const queryClient = useQueryClient();
   const workload = useQuery({
     queryKey: ["workload", id],
     queryFn: () => api.getWorkload(id, true),
     refetchInterval: (q) => (q.state.data && isSettling(q.state.data.state) ? 2000 : false),
   });
   const machines = useQuery({ queryKey: ["machines"], queryFn: api.listMachines });
+  // An endpoint's other replicas (ADR-0038), from the list, refreshed while any is changing.
+  const isEndpoint = workload.data?.kind === "endpoint" && !isReplica(workload.data);
+  const replicas = useQuery({
+    queryKey: ["workloads", false],
+    queryFn: () => api.listWorkloads(false),
+    enabled: isEndpoint,
+    select: (list) => list.items.filter((r) => r.replica_of === id).sort((a, b) => (a.replica ?? 0) - (b.replica ?? 0)),
+    refetchInterval: (q) => (q.state.data?.items.some((r) => r.replica_of === id && isSettling(r.state)) ? 2000 : false),
+  });
+  const scale = useMutation({
+    mutationFn: (n: number) => api.scaleWorkload(id, n),
+    onSettled: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["workloads"] });
+      await queryClient.invalidateQueries({ queryKey: ["workload", id] });
+    },
+  });
   const events = useQuery({
     queryKey: ["workload-events", id],
     queryFn: () => api.workloadEvents(id),
@@ -32,7 +49,6 @@ export function WorkloadDetailPage() {
   });
   // Output reads on from where it got to, so each refresh fetches only what's new. It refreshes
   // while the workload runs, since that's when there's new output.
-  const queryClient = useQueryClient();
   const output = useQuery({
     queryKey: ["workload-output", id],
     queryFn: async (): Promise<OutputView> => {
@@ -91,6 +107,14 @@ export function WorkloadDetailPage() {
   if (workload.isPending) return <p>Loading…</p>;
   if (workload.isError) return <p className="error">{workload.error.message}</p>;
   const w = workload.data;
+  const others = isEndpoint ? (replicas.data ?? []) : [];
+  // An endpoint answers while any of its replicas runs on a machine.
+  const serving = !isReplica(w) && [w, ...others].some((r) => r.state === "running" && !!r.machine_id);
+
+  function onScale(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    scale.mutate(Number(new FormData(e.currentTarget).get("replicas")));
+  }
 
   return (
     <section>
@@ -105,7 +129,7 @@ export function WorkloadDetailPage() {
               {open.isPending ? "Opening…" : "Open"}
             </button>
           )}
-          {w.kind === "endpoint" && w.state === "running" && w.machine_id && (
+          {w.kind === "endpoint" && serving && (
             <button disabled={connection.isPending} onClick={() => connection.mutate()}>
               {connection.isPending ? "Loading…" : "API connection"}
             </button>
@@ -118,7 +142,7 @@ export function WorkloadDetailPage() {
       {download.isError && <p className="error">{download.error.message}</p>}
       {open.isError && <p className="error">{open.error.message}</p>}
       {connection.isError && <p className="error">{connection.error.message}</p>}
-      {connection.data?.id === id && w.kind === "endpoint" && w.state === "running" && (
+      {connection.data?.id === id && w.kind === "endpoint" && serving && (
         <div>
           <p>OpenAI-compatible base URL: <code>{connection.data.grant.url}</code></p>
           <p>
@@ -143,8 +167,72 @@ export function WorkloadDetailPage() {
       {w.state === "deleted" && (
         <p className="muted">This workload is deleted. Its timeline and full log stay available here.</p>
       )}
+      {isReplica(w) && w.replica_of && (
+        <p>
+          Replica {w.replica} of <Link to={`/workloads/${w.replica_of}`}>its endpoint</Link>: it&apos;s stopped, started,
+          scaled, and deleted with the endpoint, and answers requests sent to the endpoint&apos;s API.
+        </p>
+      )}
 
-      {w.kind === "endpoint" && w.state !== "deleted" && w.state !== "deleting" && me.data?.auth_mode === "local" && (
+      {isEndpoint && (
+        <>
+          <h2>Replicas</h2>
+          <p className="muted">
+            Copies of this endpoint, each on its own machine when there&apos;s room. Requests go to the least busy one on{" "}
+            {w.gpu_class}, then to one on a fallback, and move to another if one can&apos;t answer. Each holds its own
+            GPUs and counts against your limits.
+          </p>
+          {w.state !== "deleted" && w.state !== "deleting" && (
+            <form className="form inline" onSubmit={onScale}>
+              <label>
+                Replicas
+                <input
+                  key={w.replicas ?? 1}
+                  name="replicas"
+                  type="number"
+                  min={1}
+                  max={maxReplicas}
+                  defaultValue={w.replicas ?? 1}
+                />
+              </label>
+              <button type="submit" disabled={scale.isPending}>
+                {scale.isPending ? "Setting…" : "Set"}
+              </button>
+            </form>
+          )}
+          {scale.isError && <p className="error">{scale.error.message}</p>}
+          {replicas.isError && <p className="error">{replicas.error.message}</p>}
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Replica</th>
+                  <th>State</th>
+                  <th>Runs on</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[w, ...others].map((r) => (
+                  <tr key={r.id}>
+                    <td>{r.id === w.id ? "1 (this endpoint)" : <Link to={`/workloads/${r.id}`}>{r.replica}</Link>}</td>
+                    <td>
+                      <span className={`state state-${r.state}`}>{r.state}</span>
+                    </td>
+                    <td>
+                      {classShown(r)}
+                      {machineName(machines.data?.items, r.machine_id) && (
+                        <span className="muted"> on {machineName(machines.data?.items, r.machine_id)}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {isEndpoint && w.state !== "deleted" && w.state !== "deleting" && me.data?.auth_mode === "local" && (
         <EndpointKeys workloadId={w.id} />
       )}
 

@@ -30,6 +30,9 @@ type CreateWorkloadInput struct {
 	// FallbackAfter is how long to wait for gpu_class before trying Fallback, as a duration such as
 	// "10m"; empty means at once.
 	FallbackAfter string `json:"fallback_after,omitempty"`
+	// Replicas is how many copies an endpoint runs, itself included (ADR-0038): 1 to
+	// domain.MaxReplicas, and 0 means 1. Other kinds run one.
+	Replicas int `json:"replicas,omitempty"`
 }
 
 func invalid(format string, args ...any) error {
@@ -44,6 +47,10 @@ func (in CreateWorkloadInput) validate() error {
 		return invalid("kind must be vm, notebook, or endpoint")
 	case in.GPUCount < 1 || in.GPUCount > maxGPUsPerWorkload:
 		return invalid("gpu_count must be between 1 and %d", maxGPUsPerWorkload)
+	case in.Replicas < 0 || in.Replicas > domain.MaxReplicas:
+		return invalid("replicas must be between 1 and %d", domain.MaxReplicas)
+	case in.Replicas > 1 && in.Kind != domain.KindEndpoint:
+		return invalid("replicas is only valid for model endpoints")
 	}
 	if _, err := in.fallbackAfter(); err != nil {
 		return err

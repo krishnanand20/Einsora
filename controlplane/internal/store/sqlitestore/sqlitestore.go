@@ -698,6 +698,25 @@ func (q *queries) UpdateMachineInventory(ctx context.Context, m domain.Machine) 
 	return nil
 }
 
+func (q *queries) ListReplicas(ctx context.Context, tenantID, endpointID uuid.UUID) ([]domain.Workload, error) {
+	return q.workloads(ctx, `SELECT `+workloadSelect+` FROM workloads
+		WHERE tenant_id = ? AND replica_of = ? AND state <> 'deleted' ORDER BY replica`, tenantID, endpointID)
+}
+
+func (q *queries) GetWorkloadAndReplicas(ctx context.Context, tenantID, id uuid.UUID) (domain.Workload, []domain.Workload, error) {
+	// A union, so each half uses its own index: the ID's, and workloads_replica_idx.
+	ws, err := q.workloads(ctx, `SELECT `+workloadSelect+` FROM workloads WHERE id = ? AND tenant_id = ? AND state <> 'deleted'
+		UNION ALL SELECT `+workloadSelect+` FROM workloads WHERE replica_of = ? AND tenant_id = ? AND state <> 'deleted'
+		ORDER BY replica`, id, tenantID, id, tenantID)
+	switch {
+	case err != nil:
+		return domain.Workload{}, nil, err
+	case len(ws) == 0 || ws[0].ID != id:
+		return domain.Workload{}, nil, store.NotFound("workload")
+	}
+	return ws[0], ws[1:], nil
+}
+
 func (q *queries) WorkloadsOnMachine(ctx context.Context, machineID uuid.UUID) ([]domain.Workload, error) {
 	return q.workloads(ctx, `SELECT `+workloadSelect+` FROM workloads
 		WHERE machine_id = ? AND state <> 'deleted' ORDER BY created_at, id`, machineID)
@@ -715,13 +734,13 @@ func (q *queries) ListMachines(ctx context.Context, tenantID uuid.UUID) ([]domai
 // ---- workloads
 
 const workloadCols = `id, tenant_id, name, kind, state, image_id, gpu_class, gpu_count, params, created_by, created_at, updated_at,
-	region, machine_id, placed_class, driver, attempt, fallback, fallback_after_s, user_id`
+	region, machine_id, placed_class, driver, attempt, fallback, fallback_after_s, user_id, replica_of, replica`
 
 // workloadSelect reads workloadCols, with NULL placement read back as "not placed", and a NULL
 // creator as none.
 const workloadSelect = `id, tenant_id, name, kind, state, image_id, gpu_class, gpu_count, params, created_by, created_at, updated_at,
 	region, COALESCE(machine_id, ''), COALESCE(placed_class, ''), COALESCE(driver, ''), attempt, fallback, fallback_after_s,
-	COALESCE(user_id, '')`
+	COALESCE(user_id, ''), COALESCE(replica_of, ''), replica`
 
 func scanWorkload(row scanner) (domain.Workload, error) {
 	var w domain.Workload
@@ -729,7 +748,8 @@ func scanWorkload(row scanner) (domain.Workload, error) {
 	var fallbackAfter int64
 	err := row.Scan(&w.ID, &w.TenantID, &w.Name, &kind, &state, &w.ImageID, &w.GPUClass,
 		&w.GPUCount, &params, &w.CreatedBy, timeCol{&w.CreatedAt}, timeCol{&w.UpdatedAt},
-		&region, &w.MachineID, &w.PlacedClass, &w.Driver, &w.Attempt, &fallback, &fallbackAfter, &w.UserID)
+		&region, &w.MachineID, &w.PlacedClass, &w.Driver, &w.Attempt, &fallback, &fallbackAfter, &w.UserID,
+		&w.ReplicaOf, &w.Replica)
 	if err != nil {
 		return w, err
 	}
@@ -756,6 +776,16 @@ func (q *queries) CreateWorkload(ctx context.Context, w domain.Workload) error {
 	if !w.Region.Valid() {
 		return store.InvalidRegion("workload", w.Region)
 	}
+	if w.IsReplica() {
+		// Of an endpoint in its own team, which isn't a replica itself (ADR-0038): the foreign key
+		// alone would take any workload's ID.
+		var one int
+		err := q.db.QueryRowContext(ctx, `SELECT 1 FROM workloads WHERE id = ? AND tenant_id = ? AND kind = ? AND replica_of IS NULL`,
+			w.ReplicaOf, w.TenantID, domain.KindEndpoint).Scan(&one)
+		if err != nil {
+			return mapErr(err, "endpoint")
+		}
+	}
 	params, fallback := w.Params, w.Fallback
 	if params == nil {
 		params = map[string]string{}
@@ -772,11 +802,11 @@ func (q *queries) CreateWorkload(ctx context.Context, w domain.Workload) error {
 		return err
 	}
 	_, err = q.db.ExecContext(ctx, `INSERT INTO workloads (`+workloadCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?)`,
 		w.ID, w.TenantID, w.Name, string(w.Kind), string(w.State), w.ImageID, w.GPUClass,
 		w.GPUCount, string(rawParams), w.CreatedBy, ts(w.CreatedAt), ts(w.UpdatedAt),
 		string(w.Region), nullID(w.MachineID), w.PlacedClass, w.Driver, w.Attempt, string(rawFallback), int64(w.FallbackAfter/time.Second),
-		nullID(w.UserID))
+		nullID(w.UserID), nullID(w.ReplicaOf), max(w.Replica, 1))
 	return mapErr(err, "workload")
 }
 

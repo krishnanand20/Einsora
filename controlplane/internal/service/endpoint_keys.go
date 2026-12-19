@@ -49,6 +49,9 @@ func (s *Service) CreateEndpointKey(ctx context.Context, p domain.Principal, id 
 	now := s.now().UTC()
 	out := CreatedEndpointKey{Token: token}
 	_, err = s.withWorkload(ctx, p, id, func(q store.Queries, t domain.Tenant, w *domain.Workload) error {
+		if err := managedByEndpoint(*w, "make keys for"); err != nil {
+			return err
+		}
 		switch {
 		case w.Kind != domain.KindEndpoint:
 			return invalid("only model endpoints take keys")

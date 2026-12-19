@@ -16,6 +16,8 @@ func TestTransitions(t *testing.T) {
 		{StateStopped, StatePending, true},
 		{StateFailed, StatePending, true},
 		{StateDeleting, StateDeleted, true},
+		{StatePending, StateStopped, true}, // an endpoint's waiting replica, stopped with it (ADR-0038)
+		{StateQueued, StateStopped, true},
 
 		{StatePending, StateRunning, false},
 		{StateRunning, StatePending, false},

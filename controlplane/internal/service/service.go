@@ -74,12 +74,14 @@ func (s *Service) CreateWorkload(ctx context.Context, p domain.Principal, in Cre
 		return domain.Workload{}, err
 	}
 	var w domain.Workload
+	replicas := max(in.Replicas, 1)
 	err := s.withTenant(ctx, p, func(q store.Queries, t domain.Tenant) error {
 		region, err := s.checkCatalog(t, in)
 		if err != nil {
 			return err
 		}
-		if err := checkQuota(ctx, q, t.ID, in.GPUClass, in.GPUCount, p.UserID, true); err != nil {
+		// Every replica must fit (ADR-0038).
+		if err := checkQuota(ctx, q, t.ID, in.GPUClass, in.GPUCount*replicas, p.UserID, true); err != nil {
 			return err
 		}
 		after, _ := in.fallbackAfter() // validated above
@@ -89,14 +91,25 @@ func (s *Service) CreateWorkload(ctx context.Context, p domain.Principal, in Cre
 			State: domain.StatePending, ImageID: in.ImageID, GPUClass: in.GPUClass,
 			GPUCount: in.GPUCount, Params: in.params(), CreatedBy: p.Subject, UserID: p.UserID,
 			CreatedAt: now, UpdatedAt: now, Region: region,
-			Fallback: slices.Clone(in.Fallback), FallbackAfter: after,
+			Fallback: slices.Clone(in.Fallback), FallbackAfter: after, Replica: 1,
 		}
 		if err := q.CreateWorkload(ctx, w); err != nil {
 			return err
 		}
 		created := w
 		created.State = "" // the first event comes from nowhere
-		return q.AppendEvent(ctx, event(created, domain.StatePending, "created by "+p.Actor(), now))
+		if err := q.AppendEvent(ctx, event(created, domain.StatePending, "created by "+p.Actor(), now)); err != nil {
+			return err
+		}
+		for n := 2; n <= replicas; n++ {
+			if err := addReplica(ctx, q, w, n, fmt.Sprintf("created by %s, as replica %d of its endpoint", p.Actor(), n), now); err != nil {
+				return err
+			}
+		}
+		if w.Kind == domain.KindEndpoint {
+			w.Replicas = replicas
+		}
+		return nil
 	})
 	return w, err
 }
@@ -113,6 +126,7 @@ func (s *Service) ListWorkloads(ctx context.Context, p domain.Principal, include
 			out, err = q.ListWorkloads(ctx, t.ID)
 		}
 		out = visible(p, out)
+		countListedReplicas(out)
 		return err
 	})
 	return out, err
@@ -138,44 +152,119 @@ func (s *Service) GetWorkloadHistory(ctx context.Context, p domain.Principal, id
 // StopWorkload releases the GPU. VMs and notebooks keep their disks; endpoints are torn down.
 func (s *Service) StopWorkload(ctx context.Context, p domain.Principal, id uuid.UUID) (domain.Workload, error) {
 	return s.withWorkload(ctx, p, id, func(q store.Queries, _ domain.Tenant, w *domain.Workload) error {
-		if w.State != domain.StateProvisioning && w.State != domain.StateRunning {
+		if err := managedByEndpoint(*w, "stop"); err != nil {
+			return err
+		}
+		// An endpoint's replicas stop with it (ADR-0038): those provisioning or running are stopped,
+		// and those still waiting, the endpoint's own too, go straight to stopped, so none of them is
+		// placed later and serves a stopped endpoint.
+		rs, err := replicasOf(ctx, q, *w)
+		if err != nil {
+			return err
+		}
+		stopTo := func(st domain.State) domain.State {
+			switch {
+			case st == domain.StateProvisioning || st == domain.StateRunning:
+				return domain.StateStopping
+			case len(rs) > 0 && (st == domain.StatePending || st == domain.StateQueued):
+				return domain.StateStopped
+			}
+			return ""
+		}
+		all := append([]*domain.Workload{w}, ptrs(rs)...)
+		if !slices.ContainsFunc(all, func(r *domain.Workload) bool { return stopTo(r.State) != "" }) {
+			if len(rs) > 0 {
+				return domain.Errorf(domain.CodeInvalidTransition, "none of this endpoint's replicas is waiting, provisioning, or running")
+			}
 			return domain.Errorf(domain.CodeInvalidTransition, "only provisioning or running workloads can be stopped (this one is %s)", w.State)
 		}
-		return Transition(ctx, q, w, domain.StateStopping, "stop requested by "+p.Actor(), s.now())
+		reason := "stop requested by " + p.Actor()
+		for _, r := range all {
+			if to := stopTo(r.State); to != "" {
+				if err := Transition(ctx, q, r, to, reason, s.now()); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	})
 }
 
 // StartWorkload re-queues a stopped or failed workload; it must fit the quota again.
 func (s *Service) StartWorkload(ctx context.Context, p domain.Principal, id uuid.UUID) (domain.Workload, error) {
 	return s.withWorkload(ctx, p, id, func(q store.Queries, t domain.Tenant, w *domain.Workload) error {
-		if w.State != domain.StateStopped && w.State != domain.StateFailed {
+		if err := managedByEndpoint(*w, "start"); err != nil {
+			return err
+		}
+		startable := func(st domain.State) bool { return st == domain.StateStopped || st == domain.StateFailed }
+		// An endpoint's stopped or failed replicas start with it: how a failed one comes back (ADR-0038).
+		rs, err := replicasOf(ctx, q, *w)
+		if err != nil {
+			return err
+		}
+		var starting []*domain.Workload
+		if startable(w.State) {
+			starting = append(starting, w)
+		}
+		for i := range rs {
+			if startable(rs[i].State) {
+				starting = append(starting, &rs[i])
+			}
+		}
+		if len(starting) == 0 {
+			if len(rs) > 0 {
+				return domain.Errorf(domain.CodeInvalidTransition, "none of this endpoint's replicas is stopped or failed")
+			}
 			return domain.Errorf(domain.CodeInvalidTransition, "only stopped or failed workloads can be started (this one is %s)", w.State)
 		}
 		// The catalog or the tenant's tier may have changed since it was created.
-		img, okImage := s.catalog.Image(w.ImageID)
-		gpu, okClass := s.catalog.GPUClass(w.GPUClass)
-		if !okImage || !okClass {
-			return domain.Errorf(domain.CodeInvalid, "its image or gpu_class is no longer offered by this installation")
-		}
-		if _, err := catalog.CheckLaunch(t.Tier, gpu, img, w.Kind, w.Region); err != nil {
+		if err := s.stillOffered(t, *w); err != nil {
 			return err
 		}
-		// It counts against the account that made it, whoever starts it (ADR-0030).
-		if err := checkQuota(ctx, q, t.ID, w.GPUClass, w.GPUCount, w.UserID, w.UserID == p.UserID); err != nil {
+		// It counts against the account that made it, whoever starts it (ADR-0030); every replica
+		// started must fit.
+		if err := checkQuota(ctx, q, t.ID, w.GPUClass, w.GPUCount*len(starting), w.UserID, w.UserID == p.UserID); err != nil {
 			return err
 		}
-		return Transition(ctx, q, w, domain.StatePending, "start requested by "+p.Actor(), s.now())
+		for _, r := range starting {
+			if err := Transition(ctx, q, r, domain.StatePending, "start requested by "+p.Actor(), s.now()); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
 // DeleteWorkload is idempotent: deleting a workload that is already deleting succeeds.
 func (s *Service) DeleteWorkload(ctx context.Context, p domain.Principal, id uuid.UUID) (domain.Workload, error) {
 	return s.withWorkload(ctx, p, id, func(q store.Queries, _ domain.Tenant, w *domain.Workload) error {
-		if w.State == domain.StateDeleting {
-			return nil
+		if err := managedByEndpoint(*w, "delete"); err != nil {
+			return err
 		}
-		return Transition(ctx, q, w, domain.StateDeleting, "delete requested by "+p.Actor(), s.now())
+		// An endpoint's replicas are deleted with it (ADR-0038).
+		rs, err := replicasOf(ctx, q, *w)
+		if err != nil {
+			return err
+		}
+		reason := "delete requested by " + p.Actor()
+		for _, r := range append([]*domain.Workload{w}, ptrs(rs)...) {
+			if r.State == domain.StateDeleting {
+				continue
+			}
+			if err := Transition(ctx, q, r, domain.StateDeleting, reason, s.now()); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
+}
+
+func ptrs(ws []domain.Workload) []*domain.Workload {
+	out := make([]*domain.Workload, len(ws))
+	for i := range ws {
+		out[i] = &ws[i]
+	}
+	return out
 }
 
 // withWorkload loads the caller's workload id and runs fn on it in one transaction. A workload the
@@ -192,7 +281,10 @@ func (s *Service) withWorkload(ctx context.Context, p domain.Principal, id uuid.
 		if !sees(p, w) {
 			return hiddenWorkload()
 		}
-		return fn(q, t, &w)
+		if err := fn(q, t, &w); err != nil {
+			return err
+		}
+		return countReplicas(ctx, q, &w)
 	})
 	return w, err
 }

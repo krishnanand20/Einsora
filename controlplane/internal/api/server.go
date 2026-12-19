@@ -64,6 +64,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /v1/workloads/{id}/stop", s.authed(s.workloadAction(s.svc.StopWorkload)))
 	mux.Handle("POST /v1/workloads/{id}/start", s.authed(s.workloadAction(s.svc.StartWorkload)))
 	mux.Handle("DELETE /v1/workloads/{id}", s.authed(s.workloadAction(s.svc.DeleteWorkload)))
+	mux.Handle("POST /v1/workloads/{id}/scale", s.authed(s.scaleWorkload))
 	mux.Handle("GET /v1/workloads/{id}/events", s.authed(s.workloadEvents))
 	mux.Handle("GET /v1/workloads/{id}/export", s.authed(s.exportWorkload))
 	mux.Handle("GET /v1/workloads/{id}/logs", s.authed(s.workloadOutput))
@@ -195,6 +196,9 @@ func (s *Server) createWorkload(w http.ResponseWriter, r *http.Request, p domain
 	if len(wl.Fallback) > 0 { // checked against the catalog
 		what += fmt.Sprintf(", or %s after %s", strings.Join(wl.Fallback, " or "), wl.FallbackAfter)
 	}
+	if wl.Replicas > 1 {
+		what += fmt.Sprintf(", %d replicas", wl.Replicas)
+	}
 	noteActivity(r, wl.ID.String(), what+" in "+string(wl.Region))
 	writeJSON(w, http.StatusCreated, toWorkloadView(wl))
 	return nil
@@ -250,6 +254,28 @@ func (s *Server) workloadAction(fn func(context.Context, domain.Principal, uuid.
 		writeJSON(w, http.StatusAccepted, toWorkloadView(wl))
 		return nil
 	}
+}
+
+// scaleWorkload sets how many replicas an endpoint runs, itself included (ADR-0038), as
+// Kubernetes' scale subresource does. 202: the controller places or removes them.
+func (s *Server) scaleWorkload(w http.ResponseWriter, r *http.Request, p domain.Principal) error {
+	id, err := pathID(r, "workload")
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Replicas int `json:"replicas"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	wl, err := s.svc.ScaleEndpoint(r.Context(), p, id, in.Replicas)
+	if err != nil {
+		return err
+	}
+	noteActivity(r, "", fmt.Sprintf("%s to %d replica(s)", strconv.Quote(wl.Name), in.Replicas))
+	writeJSON(w, http.StatusAccepted, toWorkloadView(wl))
+	return nil
 }
 
 // pathID is the {id} in the path. One that isn't an ID is simply not found, like a missing one.

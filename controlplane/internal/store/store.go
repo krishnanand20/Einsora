@@ -136,6 +136,11 @@ type Queries interface {
 	// export the full history of something they deleted (ADR-0015).
 	GetWorkloadHistory(ctx context.Context, tenantID, id uuid.UUID) (domain.Workload, error)
 	ListWorkloads(ctx context.Context, tenantID uuid.UUID) ([]domain.Workload, error)
+	// ListReplicas returns endpoint endpointID's other replicas (ADR-0038), not deleted, by number.
+	ListReplicas(ctx context.Context, tenantID, endpointID uuid.UUID) ([]domain.Workload, error)
+	// GetWorkloadAndReplicas is GetWorkload and ListReplicas in one query: the gateway's, once a
+	// request, where each statement counts on SQLite (ADR-0038).
+	GetWorkloadAndReplicas(ctx context.Context, tenantID, id uuid.UUID) (domain.Workload, []domain.Workload, error)
 	// ListWorkloadHistory is ListWorkloads including deleted workloads (ADR-0015).
 	ListWorkloadHistory(ctx context.Context, tenantID uuid.UUID) ([]domain.Workload, error)
 	// EventsForWorkload returns one workload's timeline, oldest first. Another tenant's workload

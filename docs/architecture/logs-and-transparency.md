@@ -112,7 +112,12 @@ state as it was (`still pending`). Reasons are written for you, from a fixed voc
 | Waiting for a machine | `waiting for a machine that can run apple-silicon-32gb to come online`; when the tenant's machines are online but none has a driver for it, `waiting for a machine with a driver that runs notebooks on cpu-4c-16g: none here has one yet`; or for a VM or notebook that ran before, `waiting for its machine to come online: its disk is there` |
 | The machine is offline (a note) | `its machine is offline; waiting for it to reconnect` |
 | A running workload on another machine can't be reached, because that machine's relay has been down for 20 seconds; then it's back (notes, once each per outage; a shorter drop, the usual reconnect, isn't noted) | `can't be opened or called right now: its machine's relay connection is down; waiting for it to reconnect`, then `can be opened and called again: its machine's relay connection is back` |
+| An endpoint's replica made, or removed by scaling ([ADR-0038](../adr/0038-endpoint-replicas-and-request-failover.md)); stop, start, and delete on the endpoint are in each replica's timeline too | `created by you@example.com (browser session), as replica 2 of its endpoint`, `added as replica 3: you@example.com (…) scaled the endpoint to 3 replica(s)`, `removed: you@example.com (…) scaled the endpoint to 1 replica(s)` |
 | What the machine's agent reports | A fixed reason for each code it sends, such as `waiting for its machine's GPU to be free` or `it ran out of memory`. An agent's own words never appear; a code the control plane doesn't know reads `its machine reported a problem`. |
+
+A model request that moves from one replica to another isn't in a timeline, which would grow by a line per
+request: the operator's log has each failover with its request ID, the replica, and why, and the answer
+says which replica gave it (`X-Einsora-Replica`).
 
 Raw runtime messages from Kubernetes, KServe, or agents never appear in a timeline. They can name internal
 objects and machines, describe other people's use of the cluster, or echo credentials. The operator's log
@@ -135,6 +140,7 @@ browser, with whatever permissions it uses.
 | `events` | The complete timeline, oldest first, each with the `attempt`, `placed_class`, and `machine_id` the workload had then |
 | `usage` | Every hourly usage record: seconds, GPU-seconds, the class that actually ran, region, machine, and `attempt` (an hour split between two placements is two records; usage accounting, never money) |
 | `output_logs` | All of the workload's kept output: `items` (id, stream, time received, text, and redactions), each stream's `stored_bytes`, `lost_bytes`, `trimmed_bytes`, and `expired_bytes`, `available` (whether its output is collected), and `notes` saying what isn't collected or was removed |
+| `replicas` | An endpoint's other replicas, as the API shows them ([ADR-0038](../adr/0038-endpoint-replicas-and-request-failover.md)). Each has its own timeline, usage, and export; this lists them, so the endpoint's export says what else ran for it. |
 | `redactions` | Every value that was removed, and why. Empty when nothing was redacted. |
 
 ## What's redacted, and only that

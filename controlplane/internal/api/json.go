@@ -39,6 +39,11 @@ type workloadView struct {
 	// duration, such as "10m0s") for gpu_class (ADR-0037). Absent when it waits for gpu_class only.
 	Fallback      []string `json:"fallback,omitempty"`
 	FallbackAfter string   `json:"fallback_after,omitempty"`
+	// Replicas (ADR-0038): on an endpoint, how many replicas it runs, itself included; on one of its
+	// other replicas, the endpoint it's a replica of (replica_of) and its number (replica, 2 to 8).
+	Replicas  int    `json:"replicas,omitempty"`
+	ReplicaOf string `json:"replica_of,omitempty"`
+	Replica   int    `json:"replica,omitempty"`
 }
 
 type listView[T any] struct {
@@ -101,7 +106,10 @@ func toWorkloadView(w domain.Workload) workloadView {
 		ID: w.ID, Name: w.Name, Kind: w.Kind, State: w.State, ImageID: w.ImageID,
 		GPUClass: w.GPUClass, GPUCount: w.GPUCount, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, CreatedBy: w.CreatedBy,
 		Region: w.Region, PlacedClass: w.PlacedClass, MachineID: idOrEmpty(w.MachineID), Driver: w.Driver,
-		Fallback: w.Fallback,
+		Fallback: w.Fallback, Replicas: w.Replicas,
+	}
+	if w.IsReplica() {
+		v.ReplicaOf, v.Replica = w.ReplicaOf.String(), w.Replica
 	}
 	if len(w.Fallback) > 0 {
 		v.FallbackAfter = w.FallbackAfter.String()

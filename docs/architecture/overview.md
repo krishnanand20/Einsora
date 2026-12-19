@@ -148,7 +148,8 @@ sequenceDiagram
     C->>DB: provisioning → running (+event); usage accounting starts
   end
   U->>G: POST /v1/chat/completions (API key)
-  G-->>U: answer + X-Einsora-Served-By / X-Einsora-Fallback headers
+  G->>G: a running replica: the class asked for first, fewest in flight; the next if one can't answer (ADR-0038)
+  G-->>U: answer + X-Einsora-Replica / X-Einsora-Fallback headers
 ```
 
 ## Request flow: a GPU VM in a datacenter

@@ -316,3 +316,45 @@ func TestImageWithoutRuntimeForOfferedDriverWaits(t *testing.T) {
 		t.Fatalf("incompatible runtime was placed: %v %q", ok, why)
 	}
 }
+
+// An endpoint's replicas prefer different machines (ADR-0038), so one machine going away doesn't
+// take the endpoint down; when no other has room, they share one rather than wait.
+func TestReplicasPreferDifferentMachines(t *testing.T) {
+	cat := testutil.Catalog(t)
+	owner := uuid.New()
+	pc := func(name string, gpus int) (domain.Machine, cluster.MachineCapacity) {
+		m := domain.Machine{ID: uuid.New(), TenantID: owner, Name: name, Region: domain.RegionLocal, Sharing: domain.SharingPrivate}
+		return m, cluster.MachineCapacity{ID: m.ID, Devices: map[string]int{"l40s-48gb": gpus}, VCPUs: 30, MemoryMiB: 192 * 1024,
+			Drivers: []cluster.Driver{{Name: domain.DriverDocker, Accelerators: []domain.AcceleratorKind{domain.AcceleratorNVIDIA}}}}
+	}
+	alpha, alphaCap := pc("alpha", 2)
+	bravo, bravoCap := pc("bravo", 1)
+	capacity := cluster.Capacity{Machines: []cluster.MachineCapacity{alphaCap, bravoCap}}
+	l40s, _ := cat.GPUClass("l40s-48gb")
+	endpoint := domain.Workload{ID: uuid.New(), TenantID: owner, Region: domain.RegionLocal, Kind: domain.KindEndpoint,
+		ImageID: "openai-endpoint", GPUClass: "l40s-48gb", PlacedClass: "l40s-48gb", GPUCount: 1, State: domain.StateRunning,
+		MachineID: alpha.ID, Driver: domain.DriverDocker, Replica: 1}
+	replica := func(n int) domain.Workload {
+		r := endpoint
+		r.ID, r.ReplicaOf, r.Replica, r.State, r.PlacedClass, r.MachineID, r.Driver = uuid.New(), endpoint.ID, n, domain.StatePending, "", uuid.Nil, ""
+		return r
+	}
+
+	p := newPool(cat, capacity, []domain.Machine{alpha, bravo}, []domain.Workload{endpoint})
+	two := replica(2)
+	pl, _, _, ok := p.choose(two, l40s)
+	if !ok || pl.machineID != bravo.ID {
+		t.Fatalf("replica 2 placed on %v (ok=%v); want bravo, apart from the endpoint on alpha", pl.machine, ok)
+	}
+	p.take(pl, two)
+	// Both machines run one now, and only alpha has room: a third shares it rather than wait.
+	if pl, _, _, ok := p.choose(replica(3), l40s); !ok || pl.machineID != alpha.ID {
+		t.Errorf("replica 3 placed on %v (ok=%v); want alpha, the only one with room", pl.machine, ok)
+	}
+	// Another endpoint's replicas don't push it away: it takes the first machine with room.
+	other := replica(2)
+	other.ReplicaOf = uuid.New()
+	if pl, _, _, ok := p.choose(other, l40s); !ok || pl.machineID != alpha.ID {
+		t.Errorf("another endpoint's replica placed on %v (ok=%v); want alpha", pl.machine, ok)
+	}
+}

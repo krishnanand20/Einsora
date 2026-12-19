@@ -32,7 +32,8 @@ type WorkloadExport struct {
 	Workload   domain.Workload // Params already redacted
 	Events     []domain.Event
 	Usage      []domain.UsageRecord
-	Output     WorkloadOutput // all of it that's kept
+	Replicas   []domain.Workload // an endpoint's other replicas (ADR-0038), each with its own export
+	Output     WorkloadOutput    // all of it that's kept
 	Redactions []Redaction
 	ExportedAt time.Time
 }
@@ -146,6 +147,14 @@ func (s *Service) ExportWorkload(ctx context.Context, p domain.Principal, id uui
 		}
 		if out.Usage, err = q.UsageForWorkload(ctx, t.ID, id); err != nil {
 			return err
+		}
+		if out.Replicas, err = replicasOf(ctx, q, w); err != nil {
+			return err
+		}
+		if w.State != domain.StateDeleted {
+			if err := countReplicas(ctx, q, &w); err != nil {
+				return err
+			}
 		}
 		var after int64
 		for {

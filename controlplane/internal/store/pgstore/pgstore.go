@@ -491,13 +491,13 @@ func (q *queries) ListMachines(ctx context.Context, tenantID uuid.UUID) ([]domai
 // ---- workloads
 
 const workloadCols = `id, tenant_id, name, kind, state, image_id, gpu_class, gpu_count, params, created_by, created_at, updated_at,
-	region, machine_id, placed_class, driver, attempt, fallback, fallback_after_s, user_id`
+	region, machine_id, placed_class, driver, attempt, fallback, fallback_after_s, user_id, replica_of, replica`
 
 // workloadSelect reads workloadCols, with NULL placement read back as "not placed", and a NULL
 // creator as none.
 const workloadSelect = `id, tenant_id, name, kind, state, image_id, gpu_class, gpu_count, params, created_by, created_at, updated_at,
 	region, COALESCE(machine_id, ` + nilUUID + `), COALESCE(placed_class, ''), COALESCE(driver, ''), attempt, fallback, fallback_after_s,
-	COALESCE(user_id, ` + nilUUID + `)`
+	COALESCE(user_id, ` + nilUUID + `), COALESCE(replica_of, ` + nilUUID + `), replica`
 
 func scanWorkload(row pgx.Row) (domain.Workload, error) {
 	var w domain.Workload
@@ -505,7 +505,8 @@ func scanWorkload(row pgx.Row) (domain.Workload, error) {
 	var fallbackAfter int64
 	err := row.Scan(&w.ID, &w.TenantID, &w.Name, &kind, &state, &w.ImageID, &w.GPUClass,
 		&w.GPUCount, &w.Params, &w.CreatedBy, &w.CreatedAt, &w.UpdatedAt,
-		&region, &w.MachineID, &w.PlacedClass, &w.Driver, &w.Attempt, &w.Fallback, &fallbackAfter, &w.UserID)
+		&region, &w.MachineID, &w.PlacedClass, &w.Driver, &w.Attempt, &w.Fallback, &fallbackAfter, &w.UserID,
+		&w.ReplicaOf, &w.Replica)
 	w.Kind, w.State, w.Region = domain.WorkloadKind(kind), domain.State(state), domain.Region(region)
 	w.FallbackAfter = time.Duration(fallbackAfter) * time.Second
 	return w, err
@@ -523,6 +524,16 @@ func (q *queries) CreateWorkload(ctx context.Context, w domain.Workload) error {
 	if !w.Region.Valid() {
 		return store.InvalidRegion("workload", w.Region)
 	}
+	if w.IsReplica() {
+		// Of an endpoint in its own team, which isn't a replica itself (ADR-0038): the foreign key
+		// alone would take any workload's ID.
+		var one int
+		err := q.db.QueryRow(ctx, `SELECT 1 FROM workloads WHERE id = $1 AND tenant_id = $2 AND kind = $3 AND replica_of IS NULL`,
+			w.ReplicaOf, w.TenantID, domain.KindEndpoint).Scan(&one)
+		if err != nil {
+			return mapErr(err, "endpoint")
+		}
+	}
 	params, fallback := w.Params, w.Fallback
 	if params == nil {
 		params = map[string]string{}
@@ -531,12 +542,30 @@ func (q *queries) CreateWorkload(ctx context.Context, w domain.Workload) error {
 		fallback = []string{}
 	}
 	_, err := q.db.Exec(ctx, `INSERT INTO workloads (`+workloadCols+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''), NULLIF($16, ''), $17, $18, $19, $20)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''), NULLIF($16, ''), $17, $18, $19, $20, $21, $22)`,
 		w.ID, w.TenantID, w.Name, string(w.Kind), string(w.State), w.ImageID, w.GPUClass,
 		w.GPUCount, params, w.CreatedBy, w.CreatedAt, w.UpdatedAt,
 		string(w.Region), nullID(w.MachineID), w.PlacedClass, w.Driver, w.Attempt, fallback, int64(w.FallbackAfter/time.Second),
-		nullID(w.UserID))
+		nullID(w.UserID), nullID(w.ReplicaOf), max(w.Replica, 1))
 	return mapErr(err, "workload")
+}
+
+func (q *queries) ListReplicas(ctx context.Context, tenantID, endpointID uuid.UUID) ([]domain.Workload, error) {
+	return q.collectWorkloads(ctx, `SELECT `+workloadSelect+` FROM workloads
+		WHERE tenant_id = $1 AND replica_of = $2 AND state <> 'deleted' ORDER BY replica`, tenantID, endpointID)
+}
+
+func (q *queries) GetWorkloadAndReplicas(ctx context.Context, tenantID, id uuid.UUID) (domain.Workload, []domain.Workload, error) {
+	ws, err := q.collectWorkloads(ctx, `SELECT `+workloadSelect+` FROM workloads WHERE id = $1 AND tenant_id = $2 AND state <> 'deleted'
+		UNION ALL SELECT `+workloadSelect+` FROM workloads WHERE replica_of = $1 AND tenant_id = $2 AND state <> 'deleted'
+		ORDER BY replica`, id, tenantID)
+	switch {
+	case err != nil:
+		return domain.Workload{}, nil, err
+	case len(ws) == 0 || ws[0].ID != id:
+		return domain.Workload{}, nil, store.NotFound("workload")
+	}
+	return ws[0], ws[1:], nil
 }
 
 func (q *queries) GetWorkload(ctx context.Context, tenantID, id uuid.UUID) (domain.Workload, error) {

@@ -6,6 +6,7 @@ const labels: Record<string, string> = {
   "workload.create": "Launched a workload",
   "workload.stop": "Stopped a workload",
   "workload.start": "Started a workload",
+  "workload.scale": "Scaled an endpoint's replicas",
   "workload.delete": "Deleted a workload",
   "workload.open": "Opened a workload",
   "workload.export": "Exported a workload's log",

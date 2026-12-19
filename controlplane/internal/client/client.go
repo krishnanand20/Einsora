@@ -135,6 +135,11 @@ type Workload struct {
 	// Fallback and FallbackAfter: other classes it accepts, and after how long (ADR-0037).
 	Fallback      []string `json:"fallback"`
 	FallbackAfter string   `json:"fallback_after"`
+	// Replicas is how many replicas an endpoint runs, itself included; a replica has ReplicaOf, its
+	// endpoint's ID, and its number, Replica (ADR-0038).
+	Replicas  int    `json:"replicas"`
+	ReplicaOf string `json:"replica_of"`
+	Replica   int    `json:"replica"`
 	// JSON is the workload exactly as the server sent it, with every field, for -json output.
 	JSON json.RawMessage `json:"-"`
 }
@@ -436,6 +441,8 @@ type LaunchInput struct {
 	// "10m"; empty: at once) for GPUClass (ADR-0037).
 	Fallback      []string `json:"fallback,omitempty"`
 	FallbackAfter string   `json:"fallback_after,omitempty"`
+	// Replicas is how many copies an endpoint runs (ADR-0038); 0 means 1.
+	Replicas int `json:"replicas,omitempty"`
 }
 
 // Launch creates a workload. It starts pending: the controller places it and starts it. It's sent
@@ -454,6 +461,18 @@ func (c *Client) Stop(ctx context.Context, id string) (Workload, error) {
 // Start queues a stopped or failed workload to run again.
 func (c *Client) Start(ctx context.Context, id string) (Workload, error) {
 	return c.act(ctx, http.MethodPost, id, "/start")
+}
+
+// Scale sets how many replicas endpoint id runs, itself included (ADR-0038). It carries an
+// Idempotency-Key, so it's safe to send again.
+func (c *Client) Scale(ctx context.Context, id string, replicas int) (Workload, error) {
+	path, err := workloadPath(id, "/scale")
+	if err != nil {
+		return Workload{}, err
+	}
+	var w Workload
+	err = c.doKeyedJSON(ctx, http.MethodPost, path, map[string]int{"replicas": replicas}, uuid.NewString(), &w)
+	return w, err
 }
 
 // Delete removes a workload and everything it stored; its timeline and export stay.
@@ -482,7 +501,8 @@ var workloadName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
 
 // WorkloadID returns the ID of the workload ref names: ref itself if it's an ID, or the ID of the
 // caller's one workload with that name. Names can repeat, so a name shared by several is refused
-// with their IDs. withDeleted also looks among deleted workloads, after the ones that aren't.
+// with their IDs. withDeleted also looks among deleted workloads, after the ones that aren't. An
+// endpoint's replicas share its name, which names the endpoint (ADR-0038).
 func (c *Client) WorkloadID(ctx context.Context, ref string, withDeleted bool) (string, error) {
 	if id, err := uuid.Parse(ref); err == nil {
 		return id.String(), nil
@@ -497,7 +517,7 @@ func (c *Client) WorkloadID(ctx context.Context, ref string, withDeleted bool) (
 	var live, deleted []string
 	for _, w := range ws {
 		switch {
-		case w.Name != ref:
+		case w.Name != ref, w.ReplicaOf != "":
 		case w.State == "deleted":
 			deleted = append(deleted, w.ID)
 		default:

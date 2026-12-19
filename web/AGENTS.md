@@ -10,7 +10,7 @@ The dashboard is the same in every profile. For Solo, it will be embedded in the
 ```
 src/api/types.ts      mirrors controlplane/internal/api/json.go; change both together
 src/api/client.ts     fetch wrapper, ApiError (with requestId), auth headers, and file downloads
-src/workloads.ts      pure UI rules (which actions apply to which state); unit-tested
+src/workloads.ts      pure UI rules (which actions apply to which state, an endpoint's replicas grouped under it); unit-tested
 src/enrollments.ts    enrollment labels, safe join commands and renewal paths; unit-tested
 src/machines.ts       how machine facts are shown (last seen, memory, GPUs, system); unit-tested
 src/teams.ts          roles and invites as shown: invite links and status, which roles to offer, the team picked; unit-tested

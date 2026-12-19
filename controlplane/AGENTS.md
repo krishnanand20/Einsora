@@ -27,17 +27,19 @@ internal/service/       business operations, tenant-scoped; Transition() is the 
                         teams.go: teams, roles, invites, members, and who sees which workload (ADR-0029)
                         quotas.go, usage.go: GPU limits per team, person, and account, and usage reports (ADR-0030)
                         activity.go: the activity log (ADR-0031); endpoint_keys.go: endpoint keys and their rate limits (ADR-0032, ADR-0034);
-                        inference.go: model requests and tokens (ADR-0033); idempotency.go: Idempotency-Key claims and answers (ADR-0037)
+                        inference.go: model requests and tokens (ADR-0033); idempotency.go: Idempotency-Key claims and answers (ADR-0037);
+                        replicas.go: an endpoint's replicas, made, scaled, and managed through the endpoint (ADR-0038)
 internal/api/           HTTP handlers (stdlib net/http); thin, and calls the service only. teams.go: X-Einsora-Team,
                         teams, members, invites; quotas.go: GPU limits and usage reports; activity.go: what authed records;
                         endpoint_keys.go: endpoint keys and their rate limits; inference.go: model requests;
-                        idempotency.go: Idempotency-Key on launch, stop, and start, refused elsewhere (ADR-0037)
+                        idempotency.go: Idempotency-Key on launch, stop, start, and scale, refused elsewhere (ADR-0037)
 internal/webui/         the dashboard built into the binary (make web-embed copies web/dist), with its security headers
 internal/access/        the access proxy (ADR-0017): opens a running workload at w-<id>.localhost with a one-time ticket,
                         or at w-<id>.<EINSORA_ACCESS_URL's host> for other computers, with the API's transport rules (ADR-0036);
                         sessions.go: sessions end with their account, closing kernel connections (ADR-0030);
                         meter.go: counts each model request and the tokens it reported, one writer, group commit (ADR-0033);
-                        limits.go: rate limits per endpoint key, and counting the requests refused (ADR-0034)
+                        limits.go: rate limits per endpoint key, and counting the requests refused (ADR-0034);
+                        replicas.go: failover between an endpoint's replicas, with requests in flight and a circuit breaker (ADR-0038)
 internal/auth/          authenticators: Local (API tokens and session cookies, with the CSRF check, refused from other sites), OIDC (JWT),
                         and Dev (header); Transport: what a connection may carry (HTTPS, this machine, trusted proxies)
 internal/tlsfiles/      serves HTTPS from certificate and key files, read again when they change (ADR-0036)
@@ -123,6 +125,7 @@ has the full list. Until it lands:
 - **Profiles and agents (ADR-0012, ADR-0013, ADR-0016):** don't assume Kubernetes, Postgres, or Linux outside their own packages. Everything above `cluster.Backend` and `store.Store` must work with the agent backend and SQLite. Networked agents with pinned enrollment, mutual TLS, persisted credentials and manual renewal are implemented (Phase 2, ADR-0027); dashboard enrollment and automatic renewal (ADR-0028) are built, and the relay to remote workloads (ADR-0035), and opening workloads from other computers (ADR-0036); mixed-machine verification remains.
 - **Regions (ADR-0009):** don't write code that assumes one region. Every workload, machine, and usage record carries one; the controller reconciles `Options.Region` only; regional queries (`WorkloadsInStates`, `GPUsAllocated`) take a `region` parameter.
 - **Fallbacks (ADR-0010, ADR-0037; built):** don't treat the requested class (`gpu_class`) as the class that runs. Capacity, usage accounting, and display use `placed_class`, which the controller's `place` step records at admission, as `controller/placement.go` chose; quotas count `Workload.QuotaClass()`. A fallback is placed only through `admitFallback`, after `service.CheckQuota` for its class, and stores refuse a class the workload didn't accept (`Workload.CheckClass`). Events carry the attempt and placement (`service.Transition` and `Note` fill them from the workload), and metering accounts each interval by its opening event's, so keep `Attempt` and the placement on `w` current before writing an event. `service.Transition` refuses provisioning or a metered state for an unplaced workload. Moving back from a fallback is planned.
+- **Replicas (ADR-0038; built):** an endpoint's other replicas are workloads with `ReplicaOf` and `Replica`. They're stopped, started, scaled, deleted, opened, and given keys only through their endpoint: a service method that acts on a workload calls `managedByEndpoint` first, and one that acts on an endpoint applies to `replicasOf` it too. Every replica's own launch, start, and scale goes through `checkQuota`, for all of them at once. Anything that counts or serves an endpoint (request counts, keys, the gateway) does so under the endpoint's ID.
 - **Sharing (ADR-0014):** invite lists will join `Machine.CanHost`, and per-machine trust the placement in `controller/placement.go`. Keep placement logic there, in one place.
 
 ## Commands

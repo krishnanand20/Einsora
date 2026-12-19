@@ -160,20 +160,23 @@ a rate limit that lets through more or less than it should, or goroutines left b
 
 | Load | Clients | Throughput | p50 | p99 |
 |---|---|---|---|---|
-| Model requests through the gateway, endpoint key | 64 | 7,600/s | 7 ms | 27 ms |
-| Model requests through the gateway, API token | 64 | 9,400/s | 6 ms | 22 ms |
-| Requests over a key's limit (600 a minute) | 64 | 8,700/s; exactly 700 let through | 6 ms | 24 ms |
-| Dashboards polling the API (200 workloads) | 32 | 2,000/s | 14 ms | 51 ms |
-| The same, with the gateway busy on the same database | 32 + 64 | 1,300/s + 2,700/s | 20 ms | 78 ms |
-| Agents syncing, each sync a full round trip | 100 machines | 10,800 syncs/s | 8 ms | 30 ms |
-| Requests through a machine's relay, a stream each | 64 | 24,500/s | 2.5 ms | 4.5 ms |
+| Model requests through the gateway, endpoint key | 64 | 6,900/s | 8 ms | 30 ms |
+| Model requests through the gateway, API token | 64 | 8,400/s | 6 ms | 25 ms |
+| Requests over a key's limit (600 a minute) | 64 | 7,400/s; exactly 700 let through | 7 ms | 28 ms |
+| Dashboards polling the API (200 workloads) | 32 | 2,000/s | 14 ms | 52 ms |
+| The same, with the gateway busy on the same database | 32 + 64 | 1,300/s + 2,500/s | 22 ms | 86 ms |
+| Agents syncing, each sync a full round trip | 100 machines | 13,100 syncs/s | 6 ms | 24 ms |
+| Requests through a machine's relay, a stream each | 64 | 26,800/s | 2.3 ms | 3.7 ms |
 | Connections through one relay at once (its limit is 256) | 300 | all in 0.4 s; none failed | | |
-| One stream through a relay, both ways | 1 | 290 MiB/s | | |
+| One stream through a relay, both ways | 1 | 330 MiB/s | | |
 
 The model server in these tests answers at once, so they measure Einsora, not a model: a Lab's
 endpoints answer a few requests a second each. Real agents wait up to 20 seconds in a sync when
 nothing changes, so 100 machines send about 5 syncs a second. SQLite runs one transaction at a time;
-dashboards and the gateway share it, which is what the busy row shows.
+dashboards and the gateway share it, which is what the busy row shows. The gateway reads an endpoint
+with its replicas, in one query (ADR-0038), which costs about 13% of its throughput next to reading
+the endpoint alone (two queries cost 17%): SQLite prepares each statement afresh, and this one is
+twice as long.
 
 ## Build
 

@@ -17,8 +17,10 @@ const (
 )
 
 var transitions = map[State][]State{
-	StatePending:      {StateQueued, StateProvisioning, StateDeleting, StateFailed},
-	StateQueued:       {StateProvisioning, StateDeleting, StateFailed},
+	// Waiting to stopped: an endpoint stopped with its replicas stops those still waiting too, so
+	// none is placed later (ADR-0038). Nothing ran, so nothing is released or accounted.
+	StatePending:      {StateQueued, StateProvisioning, StateDeleting, StateFailed, StateStopped},
+	StateQueued:       {StateProvisioning, StateDeleting, StateFailed, StateStopped},
 	StateProvisioning: {StateRunning, StateStopping, StateDeleting, StateFailed},
 	StateRunning:      {StateStopping, StateDeleting, StateFailed},
 	StateStopping:     {StateStopped, StateDeleting, StateFailed},

@@ -6,7 +6,15 @@ import { api } from "../api/client";
 import type { Workload } from "../api/types";
 import { machineName } from "../machines";
 import { seesTeam } from "../teams";
-import { type Action, availableActions, classShown, isSettling } from "../workloads";
+import {
+  type Action,
+  availableActions,
+  classShown,
+  groupReplicas,
+  isReplica,
+  isSettling,
+  replicaStates,
+} from "../workloads";
 
 const run: Record<Action, (id: string) => Promise<Workload>> = {
   stop: api.stopWorkload,
@@ -35,7 +43,8 @@ export function WorkloadsPage() {
   if (workloads.isPending) return <p>Loading…</p>;
   if (workloads.isError) return <p className="error">{workloads.error.message}</p>;
 
-  const items = workloads.data.items;
+  // An endpoint's replicas are listed under it (ADR-0038).
+  const items = groupReplicas(workloads.data.items);
   return (
     <section>
       <div className="section-head">
@@ -72,9 +81,11 @@ export function WorkloadsPage() {
             </thead>
             <tbody>
               {items.map((w) => (
-                <tr key={w.id}>
+                <tr key={w.id} className={isReplica(w) ? "replica-row" : undefined}>
                   <td>
                     <Link to={`/workloads/${w.id}`}>{w.name}</Link>
+                    {isReplica(w) && <span className="muted"> · replica {w.replica}</span>}
+                    {!isReplica(w) && (w.replicas ?? 1) > 1 && <span className="muted"> · {w.replicas} replicas</span>}
                   </td>
                   <td>{w.kind}</td>
                   <td>
@@ -90,16 +101,18 @@ export function WorkloadsPage() {
                   <td>{new Date(w.created_at).toLocaleString()}</td>
                   {showOwner && <td>{w.created_by ?? "—"}</td>}
                   <td className="actions">
-                    {availableActions(w.state).map((act) => (
-                      <button
-                        key={act}
-                        className={act === "delete" ? "danger" : undefined}
-                        disabled={action.isPending}
-                        onClick={() => action.mutate({ id: w.id, act })}
-                      >
-                        {act}
-                      </button>
-                    ))}
+                    {isReplica(w) && <span className="muted">with its endpoint</span>}
+                    {!isReplica(w) &&
+                      availableActions(w.state, replicaStates(items, w.id)).map((act) => (
+                        <button
+                          key={act}
+                          className={act === "delete" ? "danger" : undefined}
+                          disabled={action.isPending}
+                          onClick={() => action.mutate({ id: w.id, act })}
+                        >
+                          {act}
+                        </button>
+                      ))}
                   </td>
                 </tr>
               ))}

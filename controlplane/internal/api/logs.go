@@ -180,8 +180,11 @@ type exportView struct {
 	Params          map[string]string `json:"params"`
 	Events          []eventView       `json:"events"`
 	Usage           []usageView       `json:"usage"`
-	OutputLogs      outputLogsView    `json:"output_logs"`
-	Redactions      []redactionView   `json:"redactions"`
+	// Replicas are an endpoint's other replicas (ADR-0038). Each has a timeline, usage, and export
+	// of its own.
+	Replicas   []workloadView  `json:"replicas,omitempty"`
+	OutputLogs outputLogsView  `json:"output_logs"`
+	Redactions []redactionView `json:"redactions"`
 }
 
 func toEventViews(events []domain.Event) []eventView {
@@ -227,6 +230,7 @@ func (s *Server) exportWorkload(w http.ResponseWriter, r *http.Request, p domain
 		CreatedBy:       exp.Workload.CreatedBy,
 		Params:          exp.Workload.Params,
 		Events:          toEventViews(exp.Events),
+		Replicas:        toWorkloadViews(exp.Replicas),
 		Usage:           make([]usageView, len(exp.Usage)),
 		OutputLogs:      toOutputLogsView(exp.Output),
 		Redactions:      make([]redactionView, len(exp.Redactions)),
@@ -295,4 +299,15 @@ func (info *requestInfo) logAttrs() []any {
 		attrs = append(attrs, "tenant", info.tenant, "subject", info.subject)
 	}
 	return attrs
+}
+
+func toWorkloadViews(ws []domain.Workload) []workloadView {
+	if len(ws) == 0 {
+		return nil
+	}
+	out := make([]workloadView, len(ws))
+	for i, w := range ws {
+		out[i] = toWorkloadView(w)
+	}
+	return out
 }

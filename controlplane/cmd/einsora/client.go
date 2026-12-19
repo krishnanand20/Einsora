@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -22,7 +23,7 @@ import (
 
 func isClientCommand(cmd string) bool {
 	switch cmd {
-	case "workloads", "machines", "catalog", "launch", "stop", "start", "delete", "events", "logs", "export",
+	case "workloads", "machines", "catalog", "launch", "stop", "start", "scale", "delete", "events", "logs", "export",
 		"teams", "members", "invites", "quotas", "usage", "activity", "keys":
 		return true
 	}
@@ -61,7 +62,7 @@ func runClient(ctx context.Context, cmd string, args []string, term cli) error {
 		// tabwriter buffers: write errors surface from Flush below.
 		_, _ = fmt.Fprintln(tw, "ID\tNAME\tKIND\tSTATE\tGPUS\tREGION\tUPDATED\tBY")
 		for _, w := range ws {
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d × %s\t%s\t%s\t%s\n", printable(w.ID), printable(w.Name), printable(w.Kind),
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d × %s\t%s\t%s\t%s\n", printable(w.ID), nameShown(w), printable(w.Kind),
 				printable(w.State), w.GPUCount, printable(classShown(w)), printable(w.Region), w.UpdatedAt.Format(time.RFC3339), printable(w.CreatedBy))
 		}
 		return tw.Flush()
@@ -118,9 +119,10 @@ func runClient(ctx context.Context, cmd string, args []string, term cli) error {
 		sshKey := fs.String("ssh-key", "", "a VM's SSH public key, or a file holding one")
 		fallback := fs.String("fallback", "", "other classes it may run on if -class has no room, in order, comma-separated (CPU classes too)")
 		fallbackAfter := fs.String("fallback-after", "", "how long to wait for -class before using a fallback, such as 10m (default: at once)")
+		replicas := fs.Int("replicas", 1, "how many copies of an endpoint to run, each with -gpus of -class (1 to 8)")
 		asJSON := fs.Bool("json", false, "print the new workload as JSON")
 		const usage = "einsora launch <notebook|endpoint|vm> <name> -image <id> -class <id> [-gpus n] [-region id] " +
-			"[-model uri] [-ssh-key key-or-file] [-fallback class,...] [-fallback-after duration] [-json]"
+			"[-model uri] [-ssh-key key-or-file] [-fallback class,...] [-fallback-after duration] [-replicas n] [-json]"
 		pos, err := parseArgs(fs, args, 2, usage)
 		if err != nil {
 			return err
@@ -138,9 +140,13 @@ func runClient(ctx context.Context, cmd string, args []string, term cli) error {
 				fallbacks = append(fallbacks, f)
 			}
 		}
-		w, err := c.Launch(ctx, client.LaunchInput{Kind: pos[0], Name: pos[1], ImageID: *image, GPUClass: *class,
+		in := client.LaunchInput{Kind: pos[0], Name: pos[1], ImageID: *image, GPUClass: *class,
 			GPUCount: *gpus, Region: *region, ModelURI: *model, SSHPublicKey: key,
-			Fallback: fallbacks, FallbackAfter: *fallbackAfter})
+			Fallback: fallbacks, FallbackAfter: *fallbackAfter}
+		if *replicas != 1 {
+			in.Replicas = *replicas // the server says what's allowed
+		}
+		w, err := c.Launch(ctx, in)
 		if err != nil {
 			return err
 		}
@@ -151,8 +157,39 @@ func runClient(ctx context.Context, cmd string, args []string, term cli) error {
 		if len(w.Fallback) > 0 {
 			accepts = fmt.Sprintf(", or %s after %s", printable(strings.Join(w.Fallback, " or ")), printable(w.FallbackAfter))
 		}
-		_, err = fmt.Fprintf(stdout, "Launched %s (%s): %s, %d × %s%s in %s.\nFollow it with: einsora events %s\n",
-			printable(w.Name), printable(w.ID), printable(w.State), w.GPUCount, printable(w.GPUClass), accepts, printable(w.Region), printable(w.ID))
+		copies := ""
+		if w.Replicas > 1 {
+			copies = fmt.Sprintf("%d replicas of ", w.Replicas)
+		}
+		_, err = fmt.Fprintf(stdout, "Launched %s (%s): %s, %s%d × %s%s in %s.\nFollow it with: einsora events %s\n",
+			printable(w.Name), printable(w.ID), printable(w.State), copies, w.GPUCount, printable(w.GPUClass), accepts, printable(w.Region), printable(w.ID))
+		return err
+
+	case "scale":
+		fs := flag.NewFlagSet("scale", flag.ContinueOnError)
+		asJSON := fs.Bool("json", false, "print the endpoint as JSON")
+		const usage = "einsora scale <endpoint> <replicas> [-json]"
+		pos, err := parseArgs(fs, args, 2, usage)
+		if err != nil {
+			return err
+		}
+		n, err := strconv.Atoi(pos[1])
+		if err != nil {
+			return errors.New("replicas is a number, 1 to 8\nusage: " + usage)
+		}
+		id, err := c.WorkloadID(ctx, pos[0], false)
+		if err != nil {
+			return err
+		}
+		w, err := c.Scale(ctx, id, n)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return printJSON(stdout, w.JSON)
+		}
+		_, err = fmt.Fprintf(stdout, "%s (%s): %d replica(s), %s\nFollow them with: einsora workloads\n",
+			printable(w.Name), printable(w.ID), w.Replicas, printable(w.State))
 		return err
 
 	case "stop", "start", "delete":
@@ -316,6 +353,18 @@ func writePrivate(path string, data []byte, replace bool) error {
 
 // classShown is what a workload runs on: the placed class, saying so when it differs from the
 // class requested (an opt-in fallback, ADR-0010), or the requested class before it's admitted.
+// nameShown is a workload's name, with its replicas (ADR-0038): "llm (3 replicas)" for an endpoint
+// that runs more than one, "llm (replica 2)" for one of its others.
+func nameShown(w client.Workload) string {
+	switch {
+	case w.ReplicaOf != "":
+		return fmt.Sprintf("%s (replica %d)", printable(w.Name), w.Replica)
+	case w.Replicas > 1:
+		return fmt.Sprintf("%s (%d replicas)", printable(w.Name), w.Replicas)
+	}
+	return printable(w.Name)
+}
+
 func classShown(w client.Workload) string {
 	if w.PlacedClass == "" || w.PlacedClass == w.GPUClass {
 		return w.GPUClass

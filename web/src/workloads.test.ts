@@ -9,9 +9,12 @@ import {
   describeChange,
   fallbackClasses,
   fallbackShown,
+  groupReplicas,
+  isReplica,
   isSettling,
   launchableClasses,
   modelField,
+  replicaStates,
   runtimeFor,
 } from "./workloads";
 
@@ -22,6 +25,35 @@ describe("availableActions", () => {
     expect(availableActions("failed")).toEqual(["start", "delete"]);
     expect(availableActions("pending")).toEqual(["delete"]);
     expect(availableActions("deleting")).toEqual([]);
+  });
+
+  it("counts an endpoint's replicas, which stop and start with it (ADR-0038)", () => {
+    // Its own is still waiting, a replica runs: stopping stops both.
+    expect(availableActions("pending", ["running"])).toEqual(["stop", "delete"]);
+    // All waiting: stopping keeps any of them from being placed later.
+    expect(availableActions("pending", ["queued"])).toEqual(["stop", "delete"]);
+    expect(availableActions("stopped", ["stopped"])).toEqual(["start", "delete"]);
+    // Its own failed while a replica runs: both apply.
+    expect(availableActions("failed", ["running"])).toEqual(["stop", "start", "delete"]);
+    expect(availableActions("deleting", ["running"])).toEqual(["stop"]);
+  });
+});
+
+describe("replicas", () => {
+  const ep = { id: "e", state: "running" as const };
+  const r3 = { id: "r3", replica_of: "e", replica: 3, state: "failed" as const };
+  const r2 = { id: "r2", replica_of: "e", replica: 2, state: "running" as const };
+  const nb = { id: "n", state: "running" as const };
+  const orphan = { id: "o", replica_of: "gone", replica: 2, state: "deleting" as const };
+
+  it("lists each endpoint's replicas under it, by number, and hides none", () => {
+    expect(groupReplicas([r3, nb, r2, ep, orphan]).map((w) => w.id)).toEqual(["n", "e", "r2", "r3", "o"]);
+  });
+
+  it("tells replicas apart and collects their states", () => {
+    expect(isReplica(r2)).toBe(true);
+    expect(isReplica({ replica_of: undefined })).toBe(false);
+    expect(replicaStates([ep, r2, r3, nb], "e")).toEqual(["running", "failed"]);
   });
 });
 

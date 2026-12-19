@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 
 import { api } from "../api/client";
 import type { CreateWorkload, WorkloadKind } from "../api/types";
-import { fallbackClasses, launchableClasses, maxFallbacks, modelField, runtimeFor } from "../workloads";
+import { fallbackClasses, launchableClasses, maxFallbacks, maxReplicas, modelField, runtimeFor } from "../workloads";
 
 const kinds: { value: WorkloadKind; label: string }[] = [
   { value: "endpoint", label: "Model endpoint" },
@@ -59,7 +59,11 @@ export function LaunchPage() {
       region: regionId,
     };
     if (kind === "vm") input.ssh_public_key = String(f.get("ssh_public_key")).trim();
-    if (kind === "endpoint") input.model_uri = String(f.get("model_uri")).trim();
+    if (kind === "endpoint") {
+      input.model_uri = String(f.get("model_uri")).trim();
+      const replicas = Number(f.get("replicas"));
+      if (replicas > 1) input.replicas = replicas;
+    }
     if (chosen.length > 0) {
       input.fallback = chosen;
       if (fallbackAfter) input.fallback_after = fallbackAfter;
@@ -177,6 +181,16 @@ export function LaunchPage() {
           <label>
             {model.label}
             <input name="model_uri" required placeholder={model.placeholder} />
+          </label>
+        )}
+        {kind === "endpoint" && (
+          <label>
+            Replicas
+            <input name="replicas" type="number" min={1} max={maxReplicas} defaultValue={1} />
+            <span className="muted">
+              Copies of the endpoint, each with its own {gpu?.display_name ?? "GPUs"}, on different machines when there&apos;s
+              room. If one can&apos;t answer, requests go to another. All of them must fit your limits.
+            </span>
           </label>
         )}
         {create.isError && <p className="error">{create.error.message}</p>}

@@ -88,14 +88,20 @@ what the API returned):
   machines [-json]      list your machines: online or not, region, CPUs, memory, GPUs, your workloads on them
   catalog [-json]       list what you can launch: regions, GPU and CPU classes, and images
   launch <notebook|endpoint|vm> <name> -image <id> -class <id> [-gpus n] [-region id]
-         [-model uri] [-ssh-key key-or-file] [-json]
+         [-model uri] [-ssh-key key-or-file] [-fallback class,...] [-fallback-after duration]
+         [-replicas n] [-json]
                         launch a workload; it's pending until it's placed. An endpoint needs -model
                         (hf://org/model, hf://org/model-GGUF:TAG, or s3://bucket/prefix); a VM
-                        needs -ssh-key (a public key, or a .pub file)
+                        needs -ssh-key (a public key, or a .pub file). -fallback: other classes it
+                        may run on, in order, after -fallback-after; -replicas: copies of an
+                        endpoint, which fail over to each other
   stop <workload> [-json]
-                        release its GPUs; a notebook or VM keeps its disk
+                        release its GPUs; a notebook or VM keeps its disk; an endpoint's replicas
+                        stop with it
   start <workload> [-json]
-                        queue a stopped or failed workload to run again
+                        queue a stopped or failed workload (or endpoint's replicas) to run again
+  scale <endpoint> <replicas> [-json]
+                        set how many copies an endpoint runs, itself included (1 to 8)
   delete <workload> [-y] [-json]
                         remove it with its disk and data, after asking (-y doesn't ask); its
                         timeline and export stay
