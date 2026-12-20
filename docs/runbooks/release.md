@@ -7,7 +7,10 @@ formula in the tap ([ADR-0023](../adr/0023-releases-and-packaging.md)).
 laptop.
 
 > **Status:** used for `v0.1.0-rc.1` (2026-11-03) and `v0.1.0-rc.2` (2026-12-05); rc.1 was checked on a Mac with `install.sh` and its
-> Sigstore signature. The pipeline is checked on every pull request
+> Sigstore signature, and rc.2 on Linux (arm64, 2026-12-20) with `install.sh`, the `.deb`, the `.rpm`'s
+> contents, and `einsora service`. That check found rc.2's `checksums.txt` names its packages
+> `0.1.0~rc.2`, which GitHub renamed `0.1.0.rc.2`, so `--ignore-missing` skips them; later releases
+> name them as GitHub does (for rc.2, check them with `sed 's/~/./' checksums.txt | sha256sum --check --ignore-missing`). The pipeline is checked on every pull request
 > by a snapshot build (the `packaging` job in CI), which publishes nothing, and the formula is
 > built and installed from every commit (the `macos` job).
 
@@ -51,9 +54,11 @@ Users then install with `brew install krishnanand20/tap/einsora`, which builds f
 5. Check the release on GitHub. Expect these files:
    - three archives, `einsora_darwin_arm64.tar.gz`, `einsora_linux_amd64.tar.gz`, and
      `einsora_linux_arm64.tar.gz`, each with an `.sbom.json`;
-   - two `.deb` and two `.rpm` packages;
+   - two `.deb` and two `.rpm` packages (a pre-release's are named like `einsora_0.1.0.rc.2_arm64.deb`,
+     though the version inside is `0.1.0~rc.2`, which sorts before `0.1.0`);
    - the source, `einsora-0.1.0.tar.gz`;
-   - `checksums.txt` and `checksums.txt.sigstore.json`.
+   - `checksums.txt` and `checksums.txt.sigstore.json`; every name in `checksums.txt` is a file
+     here (CI's `packaging` job checks this on every snapshot).
 
 ## Check it
 
@@ -63,6 +68,11 @@ On a Mac and on a Linux machine:
 curl -fsSL https://einsora.com/install.sh | sh     # says it checked the SHA-256
 einsora version                                     # einsora 0.1.0 (commit …)
 ```
+
+On the Linux machine, also install the package for its distribution (`sudo dpkg -i ./einsora_*.deb`,
+or `sudo dnf install ./einsora-*.rpm`), then run `einsora service install` and `einsora service status`,
+create the owner with `einsora setup -email you@example.com` while it runs (the machine registers
+within a minute, with no restart), and finish with `einsora service uninstall`.
 
 With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) installed, the script
 checks the signature too, and says so. To check by hand, follow the release notes' **Verify**

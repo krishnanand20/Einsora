@@ -66,14 +66,21 @@ signs:
 nfpms:
   - id: packages
     package_name: einsora
-    file_name_template: "{{ .ConventionalFileName }}"
+    # A pre-release's package version has a ~ (0.1.0~rc.2), so it sorts before 0.1.0, but GitHub
+    # renames uploaded files with one (to 0.1.0.rc.2), and checksums.txt would list a name no one can
+    # download. The file is named as GitHub would, and the version inside keeps its ~.
+    file_name_template: '{{ replace .ConventionalFileName "~" "." }}'
     vendor: Einsora
     homepage: https://einsora.com
     maintainer: Krishnanand <krishnanand.dma@gmail.com>
+    # The first line is the one-line summary (apt's synopsis, rpm's Summary); the rest says more,
+    # in lines short enough for lintian and rpmlint (79 columns).
     description: |-
-      Einsora is a free, self-hosted GPU cloud. Run einsora up to launch notebooks and
-      OpenAI-compatible model endpoints on this machine, and einsora service install to keep it
-      running in the background. Docker runs its workloads on Linux.
+      Free, self-hosted GPU cloud for notebooks and model endpoints
+      Einsora is a free, self-hosted GPU cloud. Run einsora up to launch
+      notebooks and OpenAI-compatible model endpoints on this machine, and
+      einsora service install to keep it running in the background. Docker
+      runs its workloads on Linux.
     license: MIT
     formats: [deb, rpm]
     bindir: /usr/bin

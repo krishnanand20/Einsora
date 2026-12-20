@@ -190,13 +190,21 @@ jobs:
           distribution: goreleaser
           version: v2.18.3
           args: release --snapshot --clean --skip=sign,sbom
-      - name: the snapshot has what install.sh and the formula download
+      - name: the snapshot has every file a release needs, under names GitHub keeps
         run: |
           for f in einsora_darwin_arm64.tar.gz einsora_linux_amd64.tar.gz einsora_linux_arm64.tar.gz; do
             grep -q "  $f\$" dist/checksums.txt || { echo "::error::checksums.txt doesn't list $f"; exit 1; }
           done
           grep -Eq '  einsora-[^ ]+\.tar\.gz$' dist/checksums.txt ||
             { echo "::error::checksums.txt doesn't list the source archive"; exit 1; }
+          [ "$(grep -c '\.deb$' dist/checksums.txt)" -eq 2 ] && [ "$(grep -c '\.rpm$' dist/checksums.txt)" -eq 2 ] ||
+            { echo "::error::checksums.txt doesn't list two .deb and two .rpm packages"; exit 1; }
+          # Every name it lists is one GitHub keeps as it is (it renames a ~, say) and is in dist/, so
+          # sha256sum --check --ignore-missing never skips a file someone downloaded.
+          while read -r _ f || [ -n "$f" ]; do
+            echo "$f" | grep -Eq '^[A-Za-z0-9._-]+$' || { echo "::error::GitHub would rename $f"; exit 1; }
+            [ -f "dist/$f" ] || { echo "::error::checksums.txt lists $f, which isn't in dist/"; exit 1; }
+          done < dist/checksums.txt
 
   infra:
     runs-on: ubuntu-latest
