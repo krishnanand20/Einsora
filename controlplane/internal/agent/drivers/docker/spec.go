@@ -54,6 +54,12 @@ type deviceRequest struct {
 	Capabilities [][]string
 }
 
+// restartPolicy has Docker's types: MaximumRetryCount is a number in what Docker sends back.
+type restartPolicy struct {
+	Name              string
+	MaximumRetryCount int
+}
+
 type hostConfig struct {
 	LogConfig struct {
 		Type   string
@@ -76,7 +82,7 @@ type hostConfig struct {
 	ShmSize         int64
 	Init            bool
 	AutoRemove      bool
-	RestartPolicy   map[string]string
+	RestartPolicy   restartPolicy
 	Mounts          []mount
 	Tmpfs           map[string]string
 	DeviceRequests  []deviceRequest `json:",omitempty"`
@@ -159,7 +165,7 @@ func buildContainer(instance, imageID, dir, run, bundle, network, user, token st
 		HostConfig: hostConfig{Runtime: "runc", NetworkMode: network, ReadonlyRootfs: true,
 			CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}, PidsLimit: 512,
 			NanoCpus: int64(w.VCPUs) * 1_000_000_000, Memory: mem, MemorySwap: mem,
-			ShmSize: min(mem/8, 1<<30), Init: true, RestartPolicy: map[string]string{"Name": "no"},
+			ShmSize: min(mem/8, 1<<30), Init: true, RestartPolicy: restartPolicy{Name: "no"},
 			Tmpfs: map[string]string{"/tmp": fmt.Sprintf("rw,nosuid,nodev,mode=1777,size=%d", min(mem/4, 1<<30))},
 			Mounts: []mount{
 				{Type: "bind", Source: filepath.Join(dir, "data"), Target: "/work"},

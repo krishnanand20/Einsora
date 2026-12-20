@@ -127,36 +127,62 @@ func currentUser() (int, int) {
 	return uid, gid
 }
 
+// writeArtifact puts content at path, readable by any container user (0444; it holds public source,
+// never credentials). It's written whole under another name and renamed into place, so a crash never
+// leaves part of it; a part an older version left is written again.
 func writeArtifact(path string, content []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o444) //nolint:gosec // public source, never credentials
-	if errors.Is(err, os.ErrExist) {
-		existing, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // immutable source path derived from its checksum
-		if err != nil {
-			return err
-		}
-		defer func() { _ = existing.Close() }()
-		info, err := existing.Stat()
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0o004 == 0 {
-			return fmt.Errorf("runtime source must be a readable regular file")
-		}
-		data, err := io.ReadAll(io.LimitReader(existing, int64(len(content))+1))
-		if err != nil {
-			return err
-		}
-		if !bytes.Equal(data, content) {
-			return fmt.Errorf("runtime source does not match its checksum")
-		}
-		return nil
+	if ok, err := artifactMatches(path, content); err != nil || ok {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".artifact-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }() // nothing is left at tmp after the rename
+	_, err = f.Write(content)
+	if err == nil {
+		err = f.Chmod(0o444) // explicit: a umask would take read bits from a mode asked for at creation
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if closed := f.Close(); err == nil {
+		err = closed
 	}
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(content)
-	if closed := f.Close(); err == nil {
-		err = closed
+	return os.Rename(tmp, path)
+}
+
+// artifactMatches reports whether path is already a regular file holding content. A start under a
+// restrictive umask (027, 077) left one unreadable to a container's user: its content matches, so it
+// gets the mode it was meant to have, which fails if it isn't this user's.
+func artifactMatches(path string, content []byte) (bool, error) {
+	existing, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // immutable source path derived from its checksum
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
 	}
-	return err
+	if err != nil {
+		return false, err // a link is refused
+	}
+	defer func() { _ = existing.Close() }()
+	info, err := existing.Stat()
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("runtime source must be a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(existing, int64(len(content))+1))
+	if err != nil || !bytes.Equal(data, content) {
+		return false, err
+	}
+	if info.Mode().Perm() != 0o444 {
+		if err := existing.Chmod(0o444); err != nil {
+			return false, fmt.Errorf("runtime source mode: %w", err)
+		}
+	}
+	return true, nil
 }

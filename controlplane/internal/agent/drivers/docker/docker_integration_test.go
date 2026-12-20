@@ -5,6 +5,7 @@ package docker
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -28,7 +29,7 @@ func TestRealDockerNotebook(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(runs) })
-	d, err := New(Options{Root: filepath.Join(t.TempDir(), "state"), Runs: runs, Socket: os.Getenv("EINSORA_DOCKER_SOCKET")})
+	d, err := New(Options{Root: filepath.Join(t.TempDir(), "state"), Runs: runs, Socket: os.Getenv("EINSORA_DOCKER_SOCKET"), Log: slog.New(slog.NewTextHandler(t.Output(), nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

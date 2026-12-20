@@ -18,7 +18,7 @@ func (d *Driver) checkProtection(info containerInfo, st state) error {
 	mem := st.Desired.MemoryMiB * 1024 * 1024
 	if info.Config.User != d.user || h.Privileged || h.PidMode != "" || h.IpcMode != "" && h.IpcMode != "private" ||
 		h.NetworkMode != d.network(st.Desired.ID) || len(h.PortBindings) > 0 || h.PublishAllPorts || !h.ReadonlyRootfs || !h.Init || h.AutoRemove ||
-		h.RestartPolicy["Name"] != "no" || !slices.Contains(h.CapDrop, "ALL") || !slices.Contains(h.SecurityOpt, "no-new-privileges:true") {
+		h.RestartPolicy.Name != "no" || !slices.Contains(h.CapDrop, "ALL") || !slices.Contains(h.SecurityOpt, "no-new-privileges:true") {
 		return fmt.Errorf("docker did not apply the requested isolation")
 	}
 	if h.Memory != mem || h.MemorySwap != mem || h.PidsLimit != 512 || h.NanoCpus != int64(st.Desired.VCPUs)*1_000_000_000 {

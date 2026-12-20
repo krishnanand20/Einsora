@@ -1,0 +1,150 @@
+{
+ "Id": "bed97cc087a21593d3618483b22d5c3570898d7bb4a7e314c4c8d65c0d73b885",
+ "Config": {
+  "User": "501:111",
+  "Image": "sha256:b994d922a8a91411e7f6bd66dfab056a74b0b5561b3672d35250894c0092114d",
+  "Labels": {
+   "einsora.dev/agent-instance": "08045f700437b2a3",
+   "einsora.dev/attempt": "1",
+   "einsora.dev/run-id": "4e26b3b4",
+   "einsora.dev/spec-sha256": "250f7a3be75d156020c9f62e4847dedaf94d77581bf30492ebb4cef862609bff",
+   "einsora.dev/workload-id": "6fa0bca3-497a-446c-9896-7edf75694629",
+   "org.opencontainers.image.version": "24.04"
+  }
+ },
+ "State": {
+  "Status": "created",
+  "Running": false,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 0,
+  "ExitCode": 0,
+  "Error": "",
+  "StartedAt": "0001-01-01T00:00:00Z",
+  "FinishedAt": "0001-01-01T00:00:00Z"
+ },
+ "HostConfig": {
+  "Binds": null,
+  "ContainerIDFile": "",
+  "LogConfig": {
+   "Type": "json-file",
+   "Config": {
+    "max-file": "4",
+    "max-size": "16m",
+    "mode": "blocking"
+   }
+  },
+  "NetworkMode": "einsora-08045f700437b2a3-6fa0bca3-497a-446c-9896-7edf75694629",
+  "PortBindings": {},
+  "RestartPolicy": {
+   "Name": "no",
+   "MaximumRetryCount": 0
+  },
+  "AutoRemove": false,
+  "VolumeDriver": "",
+  "VolumesFrom": null,
+  "ConsoleSize": [
+   0,
+   0
+  ],
+  "CapAdd": null,
+  "CapDrop": [
+   "ALL"
+  ],
+  "CgroupnsMode": "private",
+  "Dns": null,
+  "DnsOptions": null,
+  "DnsSearch": null,
+  "ExtraHosts": null,
+  "GroupAdd": null,
+  "IpcMode": "private",
+  "Cgroup": "",
+  "Links": null,
+  "OomScoreAdj": 0,
+  "PidMode": "",
+  "Privileged": false,
+  "PublishAllPorts": false,
+  "ReadonlyRootfs": true,
+  "SecurityOpt": [
+   "no-new-privileges:true"
+  ],
+  "Tmpfs": {
+   "/tmp": "rw,nosuid,nodev,mode=1777,size=268435456"
+  },
+  "UTSMode": "",
+  "UsernsMode": "",
+  "ShmSize": 134217728,
+  "Runtime": "runc",
+  "Isolation": "",
+  "CpuShares": 0,
+  "Memory": 1073741824,
+  "NanoCpus": 2000000000,
+  "CgroupParent": "",
+  "BlkioWeight": 0,
+  "BlkioWeightDevice": null,
+  "BlkioDeviceReadBps": null,
+  "BlkioDeviceWriteBps": null,
+  "BlkioDeviceReadIOps": null,
+  "BlkioDeviceWriteIOps": null,
+  "CpuPeriod": 0,
+  "CpuQuota": 0,
+  "CpuRealtimePeriod": 0,
+  "CpuRealtimeRuntime": 0,
+  "CpusetCpus": "",
+  "CpusetMems": "",
+  "Devices": null,
+  "DeviceCgroupRules": null,
+  "DeviceRequests": null,
+  "MemoryReservation": 0,
+  "MemorySwap": 1073741824,
+  "MemorySwappiness": null,
+  "OomKillDisable": false,
+  "PidsLimit": 512,
+  "Ulimits": null,
+  "CpuCount": 0,
+  "CpuPercent": 0,
+  "IOMaximumIOps": 0,
+  "IOMaximumBandwidth": 0,
+  "Mounts": [
+   {
+    "Type": "bind",
+    "Source": "/tmp/TestRealDockerNotebook3264917787/001/state/workloads/6fa0bca3-497a-446c-9896-7edf75694629/data",
+    "Target": "/work"
+   },
+   {
+    "Type": "bind",
+    "Source": "/tmp/TestRealDockerNotebook3264917787/001/state/workloads/6fa0bca3-497a-446c-9896-7edf75694629/home",
+    "Target": "/home/einsora"
+   },
+   {
+    "Type": "bind",
+    "Source": "/tmp/td-live-3625213569/4e26b3b4",
+    "Target": "/run/einsora"
+   }
+  ],
+  "MaskedPaths": [
+   "/proc/acpi",
+   "/proc/asound",
+   "/proc/interrupts",
+   "/proc/kcore",
+   "/proc/keys",
+   "/proc/latency_stats",
+   "/proc/sched_debug",
+   "/proc/scsi",
+   "/proc/timer_list",
+   "/proc/timer_stats",
+   "/sys/devices/virtual/powercap",
+   "/sys/firmware"
+  ],
+  "ReadonlyPaths": [
+   "/proc/bus",
+   "/proc/fs",
+   "/proc/irq",
+   "/proc/sys",
+   "/proc/sysrq-trigger"
+  ],
+  "Init": true
+ }
+}
