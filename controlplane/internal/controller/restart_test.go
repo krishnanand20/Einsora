@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,6 +63,40 @@ func TestFailedReplicaRestartsOnItsOwn(t *testing.T) {
 		if containing(r, want) != 1 {
 			t.Errorf("timeline = %q; want %q", r, want)
 		}
+	}
+}
+
+// The note saying when a replica restarts comes after its failure in the timeline, with a clock
+// that moves on between reads, as a real one does (the timeline sorts by time).
+func TestARestartNoteFollowsItsFailure(t *testing.T) {
+	h := newHarness(t, map[string]int{"l40s-48gb": 2})
+	h.ctrl = controller.New(h.st, h.backend, testutil.Catalog(t), controller.Options{ProvisionTimeout: 10 * time.Minute},
+		slog.New(slog.DiscardHandler), func() time.Time { h.clock.Advance(time.Microsecond); return h.clock.Now() })
+	p := testutil.Internal
+	e := h.launchEndpoint(p, 2)
+	h.reconcile()
+	two := h.members(p, e)[2]
+	h.placedOn(two, domain.StateRunning, "l40s-48gb")
+	h.failNext(two)
+	h.reconcile()
+	events, err := h.svc.WorkloadEvents(context.Background(), p, two.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, note := -1, -1
+	for i, e := range events {
+		switch {
+		case e.To == domain.StateFailed && e.From != domain.StateFailed:
+			failed = i
+		case strings.HasPrefix(e.Reason, "restarting on its own in "):
+			note = i
+		}
+	}
+	if failed < 0 || note < failed || !events[note].At.Equal(events[failed].At) {
+		t.Fatalf("failure at %d, its restart note at %d; timeline = %q", failed, note, h.reasons(p, two.ID))
+	}
+	if got := h.workload(p, two); !got.RestartAt.Equal(events[failed].At.Add(10 * time.Second)) {
+		t.Errorf("restart at %v, want 10s after the failure at %v", got.RestartAt, events[failed].At)
 	}
 }
 

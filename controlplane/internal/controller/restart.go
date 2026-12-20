@@ -43,20 +43,23 @@ func (c *Controller) failAndRestart(ctx context.Context, w domain.Workload, reas
 		n = 0 // it ran a while, so this is a new failure, not the last one again
 	}
 	_ = c.tryTransitionThen(ctx, w, domain.StateFailed, reason, func(q store.Queries, w *domain.Workload) error {
+		// The failure's own time (Transition sets UpdatedAt): a note dated now, read before the
+		// transaction, would come before the failure in the timeline, which sorts by time.
+		at := w.UpdatedAt
 		if n >= restartsInARow {
 			if err := q.SetRestart(ctx, w.TenantID, w.ID, w.State, n, time.Time{}); err != nil {
 				return err
 			}
 			w.Restarts = n
 			return service.Note(ctx, q, *w, fmt.Sprintf(
-				"it isn't restarted on its own again: it failed after %d restarts in a row. Start it to try again", n), now)
+				"it isn't restarted on its own again: it failed after %d restarts in a row. Start it to try again", n), at)
 		}
 		d := restartDelay(n + 1)
-		if err := q.SetRestart(ctx, w.TenantID, w.ID, w.State, n+1, now.Add(d)); err != nil {
+		if err := q.SetRestart(ctx, w.TenantID, w.ID, w.State, n+1, at.Add(d)); err != nil {
 			return err
 		}
-		w.Restarts, w.RestartAt = n+1, now.Add(d)
-		return service.Note(ctx, q, *w, fmt.Sprintf("restarting on its own in %s (restart %d of %d in a row)", d, n+1, restartsInARow), now)
+		w.Restarts, w.RestartAt = n+1, at.Add(d)
+		return service.Note(ctx, q, *w, fmt.Sprintf("restarting on its own in %s (restart %d of %d in a row)", d, n+1, restartsInARow), at)
 	})
 }
 
