@@ -545,6 +545,66 @@ func TestUnknownStatusDecidesNothing(t *testing.T) {
 	}
 }
 
+// While the runtime can't say how a workload is (its machine is offline, say), why is noted once,
+// whatever else its timeline says in between, such as its user opening it. It's noted again once the
+// runtime could say and then can't, after the workload changes state, and at most once more by a
+// new leader.
+func TestAnUnknownStatusIsNotedOncePerStint(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, map[string]int{"l40s-48gb": 1})
+	p := testutil.Acme
+	w := h.create(p, "nb", 1)
+	h.reconcile()
+	h.reconcile()
+	h.expect(p, w.ID, domain.StateRunning)
+	aside := func() {
+		t.Helper()
+		cur := h.workload(p, w)
+		if err := h.st.InTx(ctx, func(q store.Queries) error {
+			return service.Note(ctx, q, cur, "opening in the browser requested by its user", h.clock.Now())
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(want int) {
+		t.Helper()
+		if n := containing(h.reasons(p, w.ID), "forced by test"); n != want {
+			t.Fatalf("noted %d times, want %d: %q", n, want, h.reasons(p, w.ID))
+		}
+	}
+	h.backend.SetObserved(w.ID, cluster.ObservedUnknown)
+	h.reconcile()
+	aside()
+	h.reconcile()
+	aside()
+	h.reconcile()
+	expect(1)
+	h.backend.SetObserved(w.ID, cluster.ObservedReady) // back
+	h.reconcile()
+	h.backend.SetObserved(w.ID, cluster.ObservedUnknown) // gone again
+	h.reconcile()
+	aside()
+	h.reconcile()
+	expect(2)
+	// A new leader knows only the timeline: the latest entry isn't the note, so it says it again,
+	// once.
+	h.ctrl = controller.New(h.st, h.backend, testutil.Catalog(t), controller.Options{ProvisionTimeout: 10 * time.Minute},
+		slog.New(slog.DiscardHandler), h.clock.Now)
+	h.reconcile()
+	aside()
+	h.reconcile()
+	expect(3)
+	// Stopping waits on the runtime too, and says so, once.
+	if _, err := h.svc.StopWorkload(ctx, p, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.reconcile()
+	aside()
+	h.reconcile()
+	h.expect(p, w.ID, domain.StateStopping)
+	expect(4)
+}
+
 // leader records when its controller starts leading.
 type leader struct {
 	*fake.Backend

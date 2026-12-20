@@ -77,6 +77,19 @@ type Controller struct {
 	// controller last confirmed it, so a change is noted once and the timeline is read only then.
 	// A workload missing from it is looked up in its timeline.
 	waits map[uuid.UUID]string
+
+	// unknown is why the runtime couldn't say how each workload is (cluster.ObservedUnknown, such as
+	// while its machine is offline), as noted in its timeline in the last pass, so it's said once
+	// while it lasts, whatever else the timeline says in between (rule 14). Each pass rebuilds it
+	// (unknownNow): a workload the runtime could say about again, or that changed state, is noted
+	// again the next time it can't. A workload missing from it gets c.note's check of its latest entry.
+	unknown, unknownNow map[uuid.UUID]unknownNote
+}
+
+// unknownNote is what was noted about a workload in one state while the runtime couldn't say.
+type unknownNote struct {
+	state  domain.State
+	reason string
 }
 
 func New(st store.Store, b cluster.Backend, cat *catalog.Catalog, opts Options, log *slog.Logger, now func() time.Time) *Controller {
@@ -115,7 +128,7 @@ func (c *Controller) Run(ctx context.Context, interval time.Duration) error {
 	leading, stepDown := context.WithCancelCause(ctx)
 	defer stepDown(nil)
 	go c.renew(leading, stepDown, renewed, ttl)
-	c.cutOff, c.waits = nil, nil // another leader may have noted what happened since: the timelines say
+	c.cutOff, c.waits, c.unknown = nil, nil, nil // another leader may have noted what happened since: the timelines say
 	c.lead.Do(func() {
 		if l, ok := c.backend.(cluster.Leader); ok {
 			l.Lead()
@@ -238,6 +251,8 @@ func (c *Controller) takeLease(ctx context.Context, at time.Time, ttl time.Durat
 // ReconcileOnce runs one pass. Per-workload failures are logged and retried next pass;
 // only failures that stop a whole step are returned.
 func (c *Controller) ReconcileOnce(ctx context.Context) error {
+	c.unknownNow = map[uuid.UUID]unknownNote{}
+	defer func() { c.unknown, c.unknownNow = c.unknownNow, nil }()
 	return errors.Join(c.restart(ctx), c.admit(ctx), c.observe(ctx), c.park(ctx), c.remove(ctx))
 }
 
@@ -563,7 +578,7 @@ func (c *Controller) observe(ctx context.Context) error {
 			// Nothing is decided on it, not even the provisioning timeout: the runtime can't say,
 			// such as while its machine reconnects after a restart. A machine that stays away is
 			// reported failed by the backend in the end. The owner hears why it's waiting.
-			c.noteIf(ctx, w, reason)
+			c.noteUnknown(ctx, w, reason)
 			continue
 		case obs == cluster.ObservedFailed:
 			c.fail(ctx, w, "workload failed: "+reason)
@@ -647,7 +662,7 @@ func (c *Controller) park(ctx context.Context) error {
 			// parked when the machine returns.
 			c.stopped(ctx, w, "stopped: "+reason)
 		case cluster.ObservedUnknown:
-			c.noteIf(ctx, w, reason)
+			c.noteUnknown(ctx, w, reason)
 		case cluster.ObservedProgressing:
 			c.noteAgentProblem(ctx, w, reason)
 		}
@@ -679,7 +694,7 @@ func (c *Controller) remove(ctx context.Context) error {
 		case cluster.ObservedAbsent:
 			c.transition(ctx, w, domain.StateDeleted, "deleted")
 		case cluster.ObservedUnknown:
-			c.noteIf(ctx, w, reason)
+			c.noteUnknown(ctx, w, reason)
 		case cluster.ObservedProgressing:
 			c.noteAgentProblem(ctx, w, reason)
 		}
@@ -691,6 +706,21 @@ func (c *Controller) remove(ctx context.Context) error {
 func (c *Controller) noteIf(ctx context.Context, w domain.Workload, reason string) {
 	if reason != "" {
 		c.note(ctx, w, reason)
+	}
+}
+
+// noteUnknown notes why the runtime can't say how w is, once while that lasts in w's state (see
+// Controller.unknown).
+func (c *Controller) noteUnknown(ctx context.Context, w domain.Workload, reason string) {
+	if reason == "" {
+		return
+	}
+	if c.unknownNow == nil { // outside ReconcileOnce
+		c.unknownNow = map[uuid.UUID]unknownNote{}
+	}
+	n := unknownNote{w.State, service.CleanReason(reason)}
+	if c.unknown[w.ID] == n || c.note(ctx, w, reason) {
+		c.unknownNow[w.ID] = n
 	}
 }
 
