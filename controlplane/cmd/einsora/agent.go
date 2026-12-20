@@ -323,7 +323,15 @@ func runRemoteAgent(ctx context.Context, args []string) error {
 	if len(drivers) == 0 {
 		return errors.New("no configured workload driver is available on this machine")
 	}
-	log.Info("connecting machine agent", "machine_id", creds.MachineID)
+	// Which certificate it runs with, so an operator sees an enrollment or renewal took effect.
+	if leaf, err := creds.Leaf(); err == nil {
+		if *reenroll {
+			log.Info("renewed this machine's certificate by hand", "machine_id", creds.MachineID, "valid_until", leaf.NotAfter.UTC())
+		}
+		log.Info("connecting machine agent", "machine_id", creds.MachineID, "valid_from", leaf.NotBefore.UTC(), "valid_until", leaf.NotAfter.UTC())
+	} else {
+		log.Info("connecting machine agent", "machine_id", creds.MachineID)
+	}
 	ag := agent.New(conn, drivers, inventory.Detect, "dev", log)
 	return runAll(ctx,
 		ag.Run,

@@ -223,9 +223,10 @@ On the worker, privately set `EINSORA_ENROLLMENT_TOKEN` to this new token as abo
 einsora agent -reenroll -machine-id <machine-id>
 ```
 
-Use the same state directory. Renewal preserves the machine ID and saved workloads while replacing
-the private key and certificate. `-machine-id` must match the worker's saved identity before a
-request is sent. A separate pending key preserves the active key if a token is refused or a network
+Use the same state directory. Its log says `renewed this machine's certificate by hand`, and every
+start of an agent logs the certificate it runs with (`valid_from`, `valid_until`). Renewal preserves
+the machine ID and saved workloads while replacing the private key and certificate. `-machine-id`
+must match the worker's saved identity before a request is sent. A separate pending key preserves the active key if a token is refused or a network
 request fails. The old certificate stops working once renewal succeeds on the server. If the response
 is lost, retry with the same token and pending key. Expired or revoked certificates recover this
 way, with a fresh token.
@@ -239,7 +240,14 @@ einsora enroll-token -revoke-machine <machine-id> -tenant home
 ```
 
 Revoking an enrollment prevents redemption/retry. Revoking a machine also cancels its pending
-renewal tokens, denies new and existing TLS sessions, and removes its placement capacity. It does
-not remotely kill programs on an unreachable host. The controller records offline decisions and
-fails workloads after the existing grace period. To recover that machine, mint a new renewal token
-after revocation. Public API revocation routes are documented in the [API table](../architecture/control-plane.md#api).
+renewal tokens, denies new and existing TLS sessions, and removes its placement capacity. Within
+seconds its relay closes, so its endpoints answer `503` with `Retry-After`, and its workloads'
+timelines say `its machine is offline; waiting for it to reconnect`. The worker's agent keeps
+retrying, and its log says the control plane no longer accepts this machine's certificate (it was
+revoked or replaced). Revoking doesn't remotely kill programs on the worker: its workloads run on
+until the machine is renewed and its agent hears from the control plane again. After 10 minutes
+offline (counted again from a restart of the control plane) the control plane counts them failed,
+and their timelines say so (an endpoint's replicas
+then restart on their own, and wait for a machine). To recover that machine, mint a new renewal
+token after revocation. Public API revocation routes are documented in the
+[API table](../architecture/control-plane.md#api).

@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -217,6 +218,31 @@ func TestMutualTLSBindsIdentityAndChecksRevocationOnEveryRequest(t *testing.T) {
 	var remote *Error
 	if !errors.As(err, &remote) || remote.Status != http.StatusForbidden || remote.RequestID == "" || backend.calls.Load() != 1 {
 		t.Fatal("reused connection bypassed revocation", err)
+	}
+	// The worker's log says what happened and how to recover, never the server's own text.
+	if msg := err.Error(); !strings.Contains(msg, "revoked or replaced") || !strings.Contains(msg, "einsora agent -reenroll") ||
+		strings.Contains(msg, "not registered") {
+		t.Errorf("revoked machine's error = %q", msg)
+	}
+}
+
+func TestRefusalsSayHowToRecover(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		want   string
+	}{
+		{http.StatusUnauthorized, "expired, not valid yet, or not one it issued"},
+		{http.StatusForbidden, "revoked or replaced"},
+		{http.StatusTooManyRequests, ""},
+		{http.StatusServiceUnavailable, ""},
+	} {
+		msg := (&Error{Status: tc.status, RequestID: "r-1"}).Error()
+		if !strings.HasPrefix(msg, fmt.Sprintf("agent HTTPS request failed (HTTP %d, request r-1)", tc.status)) {
+			t.Errorf("%d: %q", tc.status, msg)
+		}
+		if tc.want == "" && strings.Contains(msg, "reenroll") || tc.want != "" && !strings.Contains(msg, tc.want) {
+			t.Errorf("%d: %q, want %q", tc.status, msg, tc.want)
+		}
 	}
 }
 

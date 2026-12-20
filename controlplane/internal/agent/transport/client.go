@@ -122,10 +122,19 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
+	msg := fmt.Sprintf("agent HTTPS request failed (HTTP %d)", e.Status)
 	if e.RequestID != "" {
-		return fmt.Sprintf("agent HTTPS request failed (HTTP %d, request %s)", e.Status, e.RequestID)
+		msg = fmt.Sprintf("agent HTTPS request failed (HTTP %d, request %s)", e.Status, e.RequestID)
 	}
-	return fmt.Sprintf("agent HTTPS request failed (HTTP %d)", e.Status)
+	// The control plane gives no reasons, so the machine's operator gets what each refusal means
+	// and how to recover from it, in the runbook's words.
+	switch e.Status {
+	case http.StatusUnauthorized:
+		msg += ": the control plane doesn't take this machine's certificate as valid now (expired, not valid yet, or not one it issued); renew it by hand with a new token (einsora agent -reenroll)"
+	case http.StatusForbidden:
+		msg += ": the control plane no longer accepts this machine's certificate (it was revoked or replaced); renew it by hand with a new token (einsora agent -reenroll)"
+	}
+	return msg
 }
 
 func (c *Conn) Sync(ctx context.Context, req protocol.SyncRequest) (protocol.SyncResponse, error) {
