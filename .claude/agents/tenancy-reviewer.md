@@ -50,7 +50,7 @@ trust matrix. Do not edit files. Report findings only.
 - Gateway failover only goes to the same tenant's resources or to shared pools, never to another tenant's.
 
 **Logs and transparency** (rule 14, ADR-0015)
-- Timelines, exports, and (planned) output and activity logs are tenant-scoped (404 across tenants), including for deleted workloads (`GetWorkloadHistory`).
+- Timelines, exports, workload output, and the activity log are tenant-scoped (404 across tenants), including for deleted workloads (`GetWorkloadHistory`).
 - Secrets never reach an export, a log line, or an error body. Every redaction is listed in `redactions`, and nothing else is dropped silently.
 - Controller decisions record a specific reason, not a bare state name, and retried failures get a note (`service.Note`), not just an operator log line. A new field a user supplied appears in the export.
 - Reasons come from a fixed vocabulary. Raw runtime messages and errors (Kubernetes, KServe, agents) never reach a reason: they name internal objects, show other tenants' activity, or echo credentials. Only trusted tenants see free-capacity counts.
