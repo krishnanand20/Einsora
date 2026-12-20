@@ -160,13 +160,17 @@ func buildContainer(instance, imageID, dir, run, bundle, network, user, token st
 	home := "/home/einsora"
 	config := containerConfig{
 		Image: imageID, User: user, WorkingDir: "/work", Labels: labels(instance, w),
+		// The agent's uid has no passwd entry in the image: USER and LOGNAME name it, as
+		// getpass.getuser() (torch, Triton) reads them before the passwd file.
 		Env: []string{"HOME=" + home, "TMPDIR=/tmp", "XDG_CACHE_HOME=" + home + "/.cache",
-			"NVIDIA_VISIBLE_DEVICES=void", "PYTHONDONTWRITEBYTECODE=1"},
+			"NVIDIA_VISIBLE_DEVICES=void", "PYTHONDONTWRITEBYTECODE=1", "USER=einsora", "LOGNAME=einsora"},
 		HostConfig: hostConfig{Runtime: "runc", NetworkMode: network, ReadonlyRootfs: true,
 			CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}, PidsLimit: 512,
 			NanoCpus: int64(w.VCPUs) * 1_000_000_000, Memory: mem, MemorySwap: mem,
 			ShmSize: min(mem/8, 1<<30), Init: true, RestartPolicy: restartPolicy{Name: "no"},
-			Tmpfs: map[string]string{"/tmp": fmt.Sprintf("rw,nosuid,nodev,mode=1777,size=%d", min(mem/4, 1<<30))},
+			// /tmp allows exec, as /work and the home do: torch.compile, pip builds, and numba
+			// load what they build there. nosuid and nodev stay.
+			Tmpfs: map[string]string{"/tmp": fmt.Sprintf("rw,exec,nosuid,nodev,mode=1777,size=%d", min(mem/4, 1<<30))},
 			Mounts: []mount{
 				{Type: "bind", Source: filepath.Join(dir, "data"), Target: "/work"},
 				{Type: "bind", Source: filepath.Join(dir, "home"), Target: home},

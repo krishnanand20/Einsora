@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 )
@@ -40,6 +41,11 @@ func (d *Driver) checkProtection(info containerInfo, st state) error {
 		if !ok || actual.Type != "bind" || actual.Source != wanted.Source || actual.ReadOnly != wanted.ReadOnly {
 			return fmt.Errorf("docker mount differs from its requested scope")
 		}
+	}
+	// /tmp is the only tmpfs. Programs may run there, as in /work, but setuid bits and device
+	// nodes are ignored. Containers from older agents (noexec) pass too.
+	if tmp := strings.Split(h.Tmpfs["/tmp"], ","); len(h.Tmpfs) != 1 || !slices.Contains(tmp, "nosuid") || !slices.Contains(tmp, "nodev") {
+		return fmt.Errorf("docker /tmp differs from its requested scope")
 	}
 	if st.Desired.Accelerator == domain.AcceleratorCPU {
 		if h.Runtime != "runc" || len(h.DeviceRequests) != 0 {

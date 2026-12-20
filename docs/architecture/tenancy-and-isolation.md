@@ -94,8 +94,9 @@ checks each machine:
 - `docker` runs only on Linux through a local rootful Engine without user-namespace remapping
   ([ADR-0018](../adr/0018-linux-docker-driver.md)). Each owner workload has non-root execution, a
   read-only root, no capabilities or privilege escalation, CPU/memory/no-swap/PID limits, its own
-  bridge network, and private data/home/run mounts. There are no published ports or host namespaces,
-  devices, files, or daemon socket mounts. The access proxy connects to its Unix socket. Create
+  bridge network, private data/home/run mounts, and a size-limited `/tmp` in memory, where programs
+  may run (as `torch.compile` needs) but setuid bits and device nodes are ignored. There are no
+  published ports or host namespaces, devices, files, or daemon socket mounts. The access proxy connects to its Unix socket. Create
   warnings and effective settings are checked before start, including recovery. NVIDIA allocations
   reserve exact physical UUIDs; CPU containers use runc with no GPUs. Missing toolkit support never
   changes an allocation to CPU. Unknown owned containers remain visible through parking and explicit

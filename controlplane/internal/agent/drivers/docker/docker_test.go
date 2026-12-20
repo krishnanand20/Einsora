@@ -51,6 +51,7 @@ type fakeEngine struct {
 	inspectFailures   int
 	failNetworkDelete bool
 	loseLimits        bool
+	tmpfs             map[string]string // replaces the applied tmpfs mounts, when set
 }
 
 func newFakeEngine(t *testing.T) *fakeEngine {
@@ -161,6 +162,9 @@ func (f *fakeEngine) serve(w http.ResponseWriter, r *http.Request) {
 		c.info.HostConfig = config.HostConfig
 		if f.loseLimits {
 			c.info.HostConfig.Memory = 0
+		}
+		if f.tmpfs != nil {
+			c.info.HostConfig.Tmpfs = f.tmpfs
 		}
 		f.containers[name] = c
 		f.respond(w, 201, map[string]any{"Id": name, "Warnings": f.warnings})
@@ -682,6 +686,46 @@ func TestUnsafeCreateCannotStartAfterTransientInspectFailure(t *testing.T) {
 			for _, c := range f.containers {
 				if c.info.State.Running || c.server != nil {
 					t.Fatal("unsafe container was started during recovery")
+				}
+			}
+		})
+	}
+}
+
+func TestTmpMustIgnoreSetuidAndDevices(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		tmpfs map[string]string
+		runs  bool
+	}{
+		{"an older agent's noexec /tmp", map[string]string{"/tmp": "rw,nosuid,nodev,mode=1777,size=1024"}, true},
+		{"setuid allowed", map[string]string{"/tmp": "rw,exec,nodev,mode=1777,size=1024"}, false},
+		{"devices allowed", map[string]string{"/tmp": "rw,exec,nosuid,mode=1777,size=1024"}, false},
+		{"another tmpfs", map[string]string{"/tmp": "rw,exec,nosuid,nodev,mode=1777,size=1024", "/var/tmp": "rw"}, false},
+		{"no /tmp", map[string]string{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeEngine(t)
+			f.tmpfs = tc.tmpfs
+			d := newTestDriver(t, f)
+			w := desired()
+			if err := d.Run(context.Background(), w); err != nil {
+				t.Fatal(err)
+			}
+			awaitStatus(t, d, w.ID, func(s protocol.Status) bool {
+				if tc.runs {
+					return s.State == protocol.StateReady
+				}
+				return s.State == protocol.StateFailed && s.Code == protocol.CodeDriverProblem
+			})
+			if tc.runs {
+				return
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			for _, c := range f.containers {
+				if c.info.State.Running {
+					t.Fatal("started a container whose /tmp allows setuid files or devices")
 				}
 			}
 		})

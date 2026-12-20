@@ -33,6 +33,15 @@ func TestContainerSpecHasOnlyPrivateMountsAndEnforcesLimits(t *testing.T) {
 	if !slices.Contains(c.Env, "NVIDIA_VISIBLE_DEVICES=void") || !slices.Contains(c.Cmd, "--ServerApp.sock="+containerSocket) {
 		t.Error("CPU isolation or private notebook socket missing")
 	}
+	// The uid has no passwd entry, so getpass.getuser() needs USER; torch.compile loads what
+	// it builds in /tmp, so /tmp allows exec, but never setuid files or devices.
+	if !slices.Contains(c.Env, "USER=einsora") || !slices.Contains(c.Env, "LOGNAME=einsora") {
+		t.Errorf("env = %v, want USER and LOGNAME", c.Env)
+	}
+	if tmp := strings.Split(c.HostConfig.Tmpfs["/tmp"], ","); !slices.Contains(tmp, "exec") ||
+		!slices.Contains(tmp, "nosuid") || !slices.Contains(tmp, "nodev") || slices.Contains(tmp, "noexec") {
+		t.Errorf("/tmp options = %v", tmp)
+	}
 	raw, _ := json.Marshal(c)
 	for _, forbidden := range []string{"PortBindings", "PublishAllPorts", "Privileged", "PidMode", "IpcMode", "docker.sock"} {
 		if strings.Contains(string(raw), forbidden) {
