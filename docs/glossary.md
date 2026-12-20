@@ -24,7 +24,7 @@
 | **Fallback** | An opt-in substitute (another GPU class, CPU, machine, replica, model, or region) used when the requested one is unavailable (ADR-0010) |
 | **Gateway API** | The Kubernetes ingress API that succeeds Ingress (Datacenter) |
 | **GGUF** | A code-free model file format used by llama.cpp: one file holds the weights, tokenizer, and chat template. A repository usually holds several quantizations of one model; an endpoint names one, as in `hf://org/model-GGUF:Q4_K_M`. `einsora-ml validate --format gguf` checks it (ADR-0013), and the `gguf-endpoint` image serves it (ADR-0022). |
-| **GPU class** | A catalog entry for what a workload runs on (`l40s-48gb`, `apple-silicon-32gb`, `cpu-4c-16g`), with its accelerator kind and the regions offering it. CPU classes are classes too. |
+| **GPU class** | A catalog entry for what a workload runs on (`l40s-48gb`, `apple-silicon-32gb`, `cpu-4c-16g`), with its accelerator kind and the regions offering it. An NVIDIA class lists the cards it takes, or takes any card by its memory (`nvidia-12gb`, ADR-0044). CPU classes are classes too. |
 | **GPU Operator** | NVIDIA operator that installs the driver, toolkit, device plugins, vfio-manager, MIG manager, and DCGM (Datacenter) |
 | **Host** | The owner of a machine that runs workloads. Can see guest data on their own machine. |
 | **Inference gateway** | The proxy in front of endpoints: endpoint keys (ADR-0032), request and token counts (ADR-0033), and rate limits per key (ADR-0034) are built into the access proxy, with failover between an endpoint's replicas (ADR-0038; ADR-0010) |

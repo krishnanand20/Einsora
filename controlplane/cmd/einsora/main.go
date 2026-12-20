@@ -270,12 +270,12 @@ func run(ctx context.Context, cmd string) error {
 		if cfg.Env != "dev" {
 			return errors.New("seed only runs with EINSORA_ENV=dev")
 		}
-		return devseed.Seed(ctx, st, time.Now())
+		return devseed.Seed(ctx, st, cat, time.Now())
 	case "dev":
 		if cfg.Env != "dev" {
 			return errors.New("dev only runs with EINSORA_ENV=dev")
 		}
-		if err := devseed.Seed(ctx, st, time.Now()); err != nil {
+		if err := devseed.Seed(ctx, st, cat, time.Now()); err != nil {
 			return err
 		}
 		runController, err := newController(cfg, log, st, cat)
@@ -835,6 +835,18 @@ func serveAPI(ctx context.Context, cfg config.Config, log *slog.Logger, st store
 	svc, _, err := networkAgentService(cfg, st, cat)
 	if err != nil {
 		return err
+	}
+	// A class new to the catalog gets a limit in each team, from its others (ADR-0044).
+	added, err := svc.AddClassLimits(ctx)
+	if err != nil {
+		return fmt.Errorf("limits for classes new to the catalog: %w", err)
+	}
+	for _, q := range added {
+		attrs := []any{"tenant", q.TenantID, "class", q.GPUClass, "max_gpus", q.MaxGPUs}
+		if q.MaxPerPerson != nil {
+			attrs = append(attrs, "max_gpus_per_person", *q.MaxPerPerson)
+		}
+		log.Info("gave a team a limit for a class new to the catalog, like its others", attrs...)
 	}
 	var authn auth.Authenticator
 	switch cfg.AuthMode {

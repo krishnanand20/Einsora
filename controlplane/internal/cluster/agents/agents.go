@@ -506,7 +506,7 @@ func (h *Hub) desired(ctx context.Context, m domain.Machine) ([]protocol.Desired
 	for _, w := range ws {
 		d := protocol.Desired{ID: w.ID, Mode: modeFor(w.Kind, w.State), Attempt: w.Attempt, Kind: w.Kind, Driver: w.Driver,
 			StrongIsolation: w.TenantID != m.TenantID}
-		if err := h.describe(&d, w); err != nil && d.Mode == protocol.ModeRun {
+		if err := h.describe(&d, w, m); err != nil && d.Mode == protocol.ModeRun {
 			// Removed from the catalog since. An agent leaves a workload that's already running
 			// alone, and refuses to start one it can't be told how to run; the controller decides
 			// what happens next. Removing and parking need no description.
@@ -517,10 +517,10 @@ func (h *Hub) desired(ctx context.Context, m domain.Machine) ([]protocol.Desired
 	return out, nil
 }
 
-// describe fills in what the agent needs to run w: its placed class's size (first, so even a
+// describe fills in what the agent needs to run w on m: its placed class's size (first, so even a
 // workload being removed says which GPUs it holds), and its image's runtime for that class's
-// accelerator.
-func (h *Hub) describe(d *protocol.Desired, w domain.Workload) error {
+// accelerator. A class that takes any model names the models of m's GPUs in it (ADR-0044).
+func (h *Hub) describe(d *protocol.Desired, w domain.Workload, m domain.Machine) error {
 	class := w.PlacedClass
 	if class == "" {
 		class = w.GPUClass
@@ -533,6 +533,9 @@ func (h *Hub) describe(d *protocol.Desired, w domain.Workload) error {
 	if g.Accelerator != domain.AcceleratorCPU {
 		d.Devices = w.GPUCount
 		d.DeviceModels = slices.Clone(g.Models)
+		if g.AnyModel {
+			d.DeviceModels = h.catalog.ModelsFor(g.ID, m.Accelerators, m.Region)
+		}
 	}
 	img, ok := h.catalog.Image(w.ImageID)
 	if !ok {

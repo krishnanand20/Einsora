@@ -11,6 +11,60 @@ import (
 	"github.com/krishnanand20/einsora/controlplane/internal/store"
 )
 
+// testAddQuota (ADR-0044): AddQuota sets a limit only where a team has none for the class, with its
+// cap per person, and never replaces one, a limit of 0 included; only in its own team.
+func testAddQuota(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	a, b := tenant(t, st, "alpha"), tenant(t, st, "bravo")
+	two := 2
+	tx(t, st, func(q store.Queries) error {
+		return q.SetQuota(ctx, domain.Quota{TenantID: a.ID, GPUClass: "l40s-48gb", MaxGPUs: 0})
+	})
+	tx(t, st, func(q store.Queries) error {
+		for _, c := range []struct {
+			quota domain.Quota
+			added bool
+		}{
+			{domain.Quota{TenantID: a.ID, GPUClass: "nvidia-12gb", MaxGPUs: 4, MaxPerPerson: &two}, true},
+			{domain.Quota{TenantID: a.ID, GPUClass: "nvidia-12gb", MaxGPUs: 9}, false},
+			{domain.Quota{TenantID: a.ID, GPUClass: "l40s-48gb", MaxGPUs: 9}, false},
+			{domain.Quota{TenantID: b.ID, GPUClass: "nvidia-12gb", MaxGPUs: 1}, true},
+		} {
+			if added, err := q.AddQuota(ctx, c.quota); err != nil || added != c.added {
+				t.Errorf("AddQuota(%+v) = %v, %v; want %v", c.quota, added, err, c.added)
+			}
+		}
+		for _, c := range []struct {
+			tenant  uuid.UUID
+			class   string
+			max     int
+			perUser *int
+		}{{a.ID, "nvidia-12gb", 4, &two}, {a.ID, "l40s-48gb", 0, nil}, {b.ID, "nvidia-12gb", 1, nil}} {
+			got, err := q.LockQuota(ctx, c.tenant, c.class)
+			if err != nil || got.MaxGPUs != c.max || (got.MaxPerPerson == nil) != (c.perUser == nil) ||
+				got.MaxPerPerson != nil && *got.MaxPerPerson != *c.perUser {
+				t.Errorf("%s after AddQuota = %+v, %v; want %d, per person %v", c.class, got, err, c.max, c.perUser)
+			}
+		}
+		return nil
+	})
+	minus := -1
+	for what, quota := range map[string]domain.Quota{
+		"a negative limit":         {TenantID: a.ID, GPUClass: "nvidia-8gb", MaxGPUs: -1},
+		"a negative cap by person": {TenantID: a.ID, GPUClass: "nvidia-8gb", MaxGPUs: 1, MaxPerPerson: &minus},
+	} {
+		if err := st.InTx(ctx, func(q store.Queries) error { _, err := q.AddQuota(ctx, quota); return err }); err == nil {
+			t.Errorf("%s was accepted", what)
+		}
+	}
+	if err := st.InTx(ctx, func(q store.Queries) error {
+		_, err := q.AddQuota(ctx, domain.Quota{TenantID: uuid.New(), GPUClass: "nvidia-8gb", MaxGPUs: 1})
+		return err
+	}); !domain.IsNotFound(err) {
+		t.Errorf("AddQuota for a team that doesn't exist = %v, want not found", err)
+	}
+}
+
 // testPersonQuotas (ADR-0030): a team's quota may cap what one person holds; an account may have
 // its own cap, only in its own team; what each account holds is counted from its own workloads; and
 // usage sums by account, class, and region, only within the team and the period.

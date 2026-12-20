@@ -51,7 +51,7 @@ func TestRemoteAgentRenewsItsCertificate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if err = devseed.Seed(ctx, st, time.Now()); err != nil {
+	if err = devseed.Seed(ctx, st, cat, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	// The machine enrolls 20 days ago, so its 30-day certificate is due now, and what's renewed now

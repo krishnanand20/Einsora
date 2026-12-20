@@ -82,7 +82,7 @@ func testRemoteAgentEnrollment(t *testing.T, db string) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if err = devseed.Seed(ctx, st, time.Now()); err != nil {
+	if err = devseed.Seed(ctx, st, cat, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	svc, ca, err := networkAgentService(cfg, st, cat)

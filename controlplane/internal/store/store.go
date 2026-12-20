@@ -50,6 +50,9 @@ type Queries interface {
 	TenantBySlug(ctx context.Context, slug string) (domain.Tenant, error)
 	TenantByID(ctx context.Context, id uuid.UUID) (domain.Tenant, error)
 	SetQuota(ctx context.Context, q domain.Quota) error
+	// AddQuota sets q only if the tenant has no quota for its class, and reports whether it did: a
+	// quota that exists, even one changed at the same moment, is never replaced (ADR-0044).
+	AddQuota(ctx context.Context, q domain.Quota) (bool, error)
 	Quotas(ctx context.Context, tenantID uuid.UUID) ([]domain.Quota, error)
 	// LockQuota returns the tenant's quota for a GPU class (MaxGPUs 0 if unset). Concurrent creates
 	// must serialize on it (a row lock in Postgres; SQLite runs one transaction at a time), so two

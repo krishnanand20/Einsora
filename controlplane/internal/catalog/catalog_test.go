@@ -10,6 +10,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
+	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/inventory"
 	"github.com/krishnanand20/einsora/controlplane/internal/catalog"
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 	"github.com/krishnanand20/einsora/controlplane/internal/testutil"
@@ -81,6 +82,16 @@ func TestValidate(t *testing.T) {
 		"endpoint without server": {func(c *catalog.Catalog) { c.Images[0].Runtimes[0].Server = "" }, "name their model server"},
 		"unknown accelerator":     {func(c *catalog.Catalog) { c.Images[0].Runtimes[0].Accelerators = []domain.AcceleratorKind{"tpu"} }, "unknown accelerator"},
 		"endpoint without format": {func(c *catalog.Catalog) { c.Images[0].Runtimes[0].ModelFormat = "" }, "model_format must be"},
+		"any model on apple":      {func(c *catalog.Catalog) { c.GPUClasses[1].AnyModel = true }, "any_model is for NVIDIA and AMD"},
+		"any model and models": {func(c *catalog.Catalog) {
+			c.GPUClasses[0].AnyModel, c.GPUClasses[0].Models = true, []string{"NVIDIA L40S"}
+		}, "any model or lists its models"},
+		"any model on kubernetes": {func(c *catalog.Catalog) { c.GPUClasses[0].AnyModel = true }, "only on node agents"},
+		"two classes by memory of one size": {func(c *catalog.Catalog) {
+			c.GPUClasses = append(c.GPUClasses,
+				catalog.GPUClass{ID: "nvidia-12gb", Accelerator: domain.AcceleratorNVIDIA, AnyModel: true, VRAMGB: 12, VCPUsPerGPU: 4, MemoryGiBPerGPU: 8},
+				catalog.GPUClass{ID: "geforce-12gb", Accelerator: domain.AcceleratorNVIDIA, AnyModel: true, VRAMGB: 12, VCPUsPerGPU: 4, MemoryGiBPerGPU: 8})
+		}, "already takes nvidia devices of 12 GB"},
 	}
 	for name, tt := range tests {
 		c := valid()
@@ -88,6 +99,12 @@ func TestValidate(t *testing.T) {
 		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: err = %v, want mention of %q", name, err, tt.want)
 		}
+	}
+	// A class by memory runs only on agents, so it needs no Kubernetes resource (ADR-0044).
+	c = valid()
+	c.GPUClasses = append(c.GPUClasses, catalog.GPUClass{ID: "nvidia-12gb", Accelerator: domain.AcceleratorNVIDIA, AnyModel: true, VRAMGB: 12, VCPUsPerGPU: 4, MemoryGiBPerGPU: 8})
+	if err := c.Validate(); err != nil {
+		t.Errorf("a class by memory: %v", err)
 	}
 }
 
@@ -243,8 +260,9 @@ func TestCheckLaunchUsesTheWorkloadsKind(t *testing.T) {
 	}
 }
 
-// Agents' devices match classes: NVIDIA by model name, a Mac by the largest tier its unified
-// memory holds. Nothing matches what the catalog doesn't list, or a region the class isn't in.
+// Agents' devices match classes: NVIDIA by model name, or else by the largest tier its memory
+// reaches, within 7% (ADR-0044); a Mac by the largest tier its unified memory holds. Nothing matches
+// below the smallest tier, an accelerator with no classes, or a region the class isn't in.
 func TestDevicesOn(t *testing.T) {
 	c := testutil.Catalog(t)
 	gib := func(n int64) int64 { return n * 1024 }
@@ -256,14 +274,30 @@ func TestDevicesOn(t *testing.T) {
 			map[string]int{"l40s-48gb": 2}},
 		"model names ignore case": {[]domain.Accelerator{{Kind: domain.AcceleratorNVIDIA, Model: "nvidia geforce rtx 4090", Count: 1}},
 			map[string]int{"rtx4090-24gb": 1}},
-		"an unlisted NVIDIA card": {[]domain.Accelerator{{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA T4", Count: 1}},
+		"an unlisted card that reports no memory": {[]domain.Accelerator{{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA T4", Count: 1}},
 			map[string]int{}},
+		"a T4 is the 16 GB tier": {[]domain.Accelerator{{Kind: domain.AcceleratorNVIDIA, Model: "Tesla T4", Count: 1, MemoryMiB: 15360}},
+			map[string]int{"nvidia-16gb": 1}},
+		"an 8 GB card reporting a little less": {[]domain.Accelerator{{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA GeForce RTX 3070", Count: 1, MemoryMiB: 8188}},
+			map[string]int{"nvidia-8gb": 1}},
+		"a 10 GB card is the 8 GB tier": {[]domain.Accelerator{{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA GeForce RTX 3080", Count: 2, MemoryMiB: 10240}},
+			map[string]int{"nvidia-8gb": 2}},
+		"an A100 not listed by name goes by memory": {[]domain.Accelerator{{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA A100-SXM4-80GB", Count: 1, MemoryMiB: 81920}},
+			map[string]int{"nvidia-80gb": 1}},
+		"a 2 GB card has no tier": {[]domain.Accelerator{{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA GeForce GT 1030", Count: 1, MemoryMiB: 2048}},
+			map[string]int{}},
+		"AMD has no classes yet": {[]domain.Accelerator{{Kind: domain.AcceleratorAMD, Model: "AMD Radeon RX 7900 XTX", Count: 1, MemoryMiB: 24560}},
+			map[string]int{}},
+		"a listed card and an unlisted one": {[]domain.Accelerator{
+			{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA GeForce RTX 4090", Count: 1, MemoryMiB: 24564},
+			{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA GeForce RTX 3060", Count: 1, MemoryMiB: 12288},
+		}, map[string]int{"rtx4090-24gb": 1, "nvidia-12gb": 1}},
 		"a 36 GB Mac is the 32 GB tier": {[]domain.Accelerator{{Kind: domain.AcceleratorApple, Model: "Apple M3 Pro", Count: 1, MemoryMiB: gib(36)}},
 			map[string]int{"apple-silicon-32gb": 1}},
 		"a 16 GB Mac": {[]domain.Accelerator{{Kind: domain.AcceleratorApple, Model: "Apple M2", Count: 1, MemoryMiB: gib(16)}},
 			map[string]int{"apple-silicon-16gb": 1}},
-		"an 8 GB Mac has no GPU tier": {[]domain.Accelerator{{Kind: domain.AcceleratorApple, Model: "Apple M1", Count: 1, MemoryMiB: gib(8)}},
-			map[string]int{}},
+		"an 8 GB Mac": {[]domain.Accelerator{{Kind: domain.AcceleratorApple, Model: "Apple M1", Count: 1, MemoryMiB: gib(8)}},
+			map[string]int{"apple-silicon-8gb": 1}},
 	} {
 		if got := c.DevicesOn(tt.accelerators, "local"); !maps.Equal(got, tt.want) {
 			t.Errorf("%s: DevicesOn = %v, want %v", name, got, tt.want)
@@ -276,6 +310,79 @@ func TestDevicesOn(t *testing.T) {
 	}
 	if got := limited.DevicesOn([]domain.Accelerator{{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA L40S", Count: 1}}, "local"); len(got) != 0 {
 		t.Errorf("in a region without the class: %v", got)
+	}
+	if got := limited.DevicesOn([]domain.Accelerator{{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA GeForce RTX 3060", Count: 1, MemoryMiB: 12288}}, "local"); len(got) != 0 {
+		t.Errorf("in a region without any class by memory: %v", got)
+	}
+	// A model's class elsewhere doesn't stop the card here: it goes by memory.
+	elsewhere := *c
+	elsewhere.GPUClasses = slices.Clone(c.GPUClasses)
+	for i, g := range elsewhere.GPUClasses {
+		if g.ID == "l40s-48gb" {
+			elsewhere.GPUClasses[i].Regions = []domain.Region{"eu-fra-1"}
+		}
+	}
+	if got := elsewhere.DevicesOn([]domain.Accelerator{{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA L40S", Count: 1, MemoryMiB: 46068}}, "local"); !maps.Equal(got, map[string]int{"nvidia-48gb": 1}) {
+		t.Errorf("an L40S where its class isn't offered: %v", got)
+	}
+}
+
+// Every GPU class an agent can offer fits what an agent offers of a typical machine with that GPU
+// (ADR-0044), or a GPU it detects would never run anything. Linux reports about 4% less memory than
+// is installed; a Mac reports all of it.
+func TestClassesFitTheMachinesThatHaveThem(t *testing.T) {
+	c := testutil.Catalog(t)
+	typical := map[string]struct {
+		installedGB, cpus int
+		linux             bool
+	}{
+		"nvidia-4gb": {8, 4, true}, "nvidia-6gb": {16, 8, true}, "nvidia-8gb": {16, 8, true},
+		"nvidia-12gb": {16, 8, true}, "nvidia-16gb": {16, 8, true}, "nvidia-24gb": {32, 12, true},
+		"nvidia-32gb": {32, 16, true}, "nvidia-48gb": {64, 16, true}, "nvidia-80gb": {128, 32, true},
+		"nvidia-96gb": {128, 24, true}, "rtx4090-24gb": {32, 16, true}, "l40s-48gb": {64, 16, true},
+		"a100-80gb": {128, 32, true}, "apple-silicon-8gb": {8, 8, false}, "apple-silicon-16gb": {16, 8, false},
+		"apple-silicon-32gb": {32, 8, false}, "apple-silicon-64gb": {64, 10, false}, "apple-silicon-128gb": {128, 16, false},
+	}
+	for _, g := range c.GPUClasses {
+		if g.Accelerator == domain.AcceleratorCPU {
+			continue
+		}
+		m, ok := typical[g.ID]
+		if !ok {
+			t.Errorf("class %s: say what machine it must fit", g.ID)
+			continue
+		}
+		mem := int64(m.installedGB) * 1024
+		if m.linux {
+			mem = mem * 96 / 100
+		}
+		cpus, usable := inventory.Usable(m.cpus, mem)
+		if g.VCPUsPerGPU > cpus || int64(g.MemoryGiBPerGPU)*1024 > usable {
+			t.Errorf("class %s asks for %d vCPUs and %d GiB, but a %d GB machine with %d CPUs offers %d and %d MiB",
+				g.ID, g.VCPUsPerGPU, g.MemoryGiBPerGPU, m.installedGB, m.cpus, cpus, usable)
+		}
+	}
+}
+
+// An agent is told which of its GPUs a class by memory may use: the models in that class, once each.
+func TestModelsFor(t *testing.T) {
+	c := testutil.Catalog(t)
+	machine := []domain.Accelerator{
+		{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA GeForce RTX 3060", Count: 1, MemoryMiB: 12288},
+		{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA GeForce RTX 3060", Count: 1, MemoryMiB: 12288},
+		{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA RTX A2000 12GB", Count: 1, MemoryMiB: 12282},
+		{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA GeForce RTX 3090", Count: 1, MemoryMiB: 24576},
+		{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA GeForce RTX 4090", Count: 1, MemoryMiB: 24564},
+	}
+	for class, want := range map[string][]string{
+		"nvidia-12gb":  {"NVIDIA GeForce RTX 3060", "NVIDIA RTX A2000 12GB"},
+		"nvidia-24gb":  {"NVIDIA GeForce RTX 3090"},
+		"rtx4090-24gb": {"NVIDIA GeForce RTX 4090"},
+		"nvidia-8gb":   nil,
+	} {
+		if got := c.ModelsFor(class, machine, "local"); !slices.Equal(got, want) {
+			t.Errorf("%s: ModelsFor = %v, want %v", class, got, want)
+		}
 	}
 }
 

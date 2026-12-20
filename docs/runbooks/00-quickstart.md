@@ -9,8 +9,8 @@
 
 | Machine | Minimum | For bigger models |
 |---|---|---|
-| Mac | Apple Silicon (M1 or newer), macOS 14+, 16 GB unified memory, 30 GB free disk | 64 GB+ unified memory |
-| Linux + NVIDIA | Ubuntu 22.04+ (or similar), NVIDIA driver installed, Docker with the NVIDIA container toolkit, 16 GB RAM | A GPU with 24 GB+ VRAM |
+| Mac | Apple Silicon (M1 or newer), macOS 14+, 8 GB unified memory (16 GB or more for most models), 30 GB free disk | 64 GB+ unified memory |
+| Linux + NVIDIA | Ubuntu 22.04+ (or similar), any NVIDIA GPU with 4 GB or more, NVIDIA driver installed, Docker with the NVIDIA container toolkit, 16 GB RAM | A GPU with 24 GB+ VRAM, in a machine with 32 GB+ RAM |
 | Linux, CPU only | Any 64-bit Linux with Docker, 16 GB RAM | — |
 
 ## Install

@@ -3,10 +3,12 @@ package service
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/google/uuid"
 
+	"github.com/krishnanand20/einsora/controlplane/internal/catalog"
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 	"github.com/krishnanand20/einsora/controlplane/internal/store"
 )
@@ -211,4 +213,83 @@ func (s *Service) SetAccountLimit(ctx context.Context, p domain.Principal, userI
 		}
 		return err
 	})
+}
+
+// AddClassLimits gives each team a limit for every class in the catalog it has none for: a class
+// added to the catalog after the team was made, which would otherwise refuse every launch
+// (ADR-0044). The new limit copies the team's largest for a class like it: the same accelerator, and
+// offered to the same teams (internal_only or not), with that limit's cap per person (the strictest,
+// between equal limits). With no class like it, the limit is 0, for the owner to raise: a limit is
+// never inferred from another kind of class, so a team allowed no RTX 4090 gets no other consumer
+// card either. A limit that exists is never changed, and a team with no limits at all is left alone.
+// The API runs this as it starts, and returns what it added, for the operator's log.
+func (s *Service) AddClassLimits(ctx context.Context) ([]domain.Quota, error) {
+	var tenants []domain.Tenant
+	if err := s.store.InTx(ctx, func(q store.Queries) (err error) {
+		tenants, err = q.ListTenants(ctx)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	var added []domain.Quota
+	for _, t := range tenants {
+		// One short transaction per team: SQLite runs one at a time.
+		err := s.store.InTx(ctx, func(q store.Queries) error {
+			quotas, err := q.Quotas(ctx, t.ID)
+			if err != nil || len(quotas) == 0 {
+				return err
+			}
+			have := map[string]bool{}
+			for _, quota := range quotas {
+				have[quota.GPUClass] = true
+			}
+			for _, g := range s.catalog.GPUClasses {
+				if have[g.ID] {
+					continue
+				}
+				quota := s.limitLike(quotas, g)
+				quota.TenantID, quota.GPUClass = t.ID, g.ID
+				ok, err := q.AddQuota(ctx, quota)
+				if err != nil {
+					return fmt.Errorf("add team %s's limit for %s: %w", t.Slug, g.ID, err)
+				}
+				if ok {
+					added = append(added, quota)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return added, err
+		}
+	}
+	return added, nil
+}
+
+// limitLike is the largest of quotas for classes like class (the same accelerator, and internal_only
+// or not), or 0 with none; between equal limits, the one with the strictest cap per person (a cap
+// beats none).
+func (s *Service) limitLike(quotas []domain.Quota, class catalog.GPUClass) domain.Quota {
+	same := slices.DeleteFunc(slices.Clone(quotas), func(quota domain.Quota) bool {
+		g, ok := s.catalog.GPUClass(quota.GPUClass)
+		return !ok || g.Accelerator != class.Accelerator || g.InternalOnly != class.InternalOnly
+	})
+	if len(same) == 0 {
+		return domain.Quota{}
+	}
+	best := same[0]
+	for _, quota := range same[1:] {
+		switch {
+		case quota.MaxGPUs > best.MaxGPUs:
+			best = quota
+		case quota.MaxGPUs == best.MaxGPUs && quota.MaxPerPerson != nil &&
+			(best.MaxPerPerson == nil || *quota.MaxPerPerson < *best.MaxPerPerson):
+			best = quota
+		}
+	}
+	if best.MaxPerPerson != nil {
+		n := *best.MaxPerPerson
+		best.MaxPerPerson = &n
+	}
+	return best
 }

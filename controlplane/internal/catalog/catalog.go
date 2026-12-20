@@ -43,9 +43,12 @@ type GPUClass struct {
 	// NodeSelector picks container-mode nodes carrying this GPU (GPU Feature Discovery labels).
 	NodeSelector map[string]string `json:"node_selector,omitempty"`
 	// Models are the device names node agents report for this class (NVIDIA and AMD), such as
-	// "NVIDIA L40S". A device model belongs to at most one class. Without it, agents never offer
-	// the class. Apple classes match by unified memory instead (DevicesOn).
+	// "NVIDIA L40S". A device model belongs to at most one class. Without them (or AnyModel), agents
+	// never offer the class. Apple classes match by unified memory instead (DevicesOn).
 	Models []string `json:"models,omitempty"`
+	// AnyModel makes an NVIDIA or AMD class take devices whose model no class lists, by memory, as
+	// Apple classes do (ADR-0044). Such classes run only on node agents.
+	AnyModel bool `json:"any_model,omitempty"`
 	// VCPUsPerGPU and MemoryGiBPerGPU size each unit: one GPU, or one CPU-class unit.
 	VCPUsPerGPU     int `json:"vcpus_per_gpu"`
 	MemoryGiBPerGPU int `json:"memory_gib_per_gpu"`
@@ -184,10 +187,18 @@ func (c *Catalog) Validate() error {
 	if len(c.Regions) == 0 {
 		errs = append(errs, errors.New("regions: list at least one (a Solo install has one, local)"))
 	}
-	seen, models := map[string]bool{}, map[string]string{}
+	seen, models, byMemory := map[string]bool{}, map[string]string{}, map[string]string{}
 	for _, g := range c.GPUClasses {
 		errs = append(errs, validateClass(g, seen, regions))
 		seen[g.ID] = true
+		if g.AnyModel || g.Accelerator == domain.AcceleratorApple {
+			// Matching by memory picks one class per size, so two of the same size would be a tie.
+			key := fmt.Sprintf("%s/%d", g.Accelerator, g.VRAMGB)
+			if other, dup := byMemory[key]; dup {
+				errs = append(errs, fmt.Errorf("class %q: class %q already takes %s devices of %d GB", g.ID, other, g.Accelerator, g.VRAMGB))
+			}
+			byMemory[key] = g.ID
+		}
 		for _, m := range g.Models {
 			key := strings.ToLower(m)
 			if other, dup := models[key]; dup {
@@ -211,7 +222,13 @@ func validateClass(g GPUClass, seen map[string]bool, regions map[domain.Region]b
 		return fmt.Errorf("class %q: missing or duplicate id", g.ID)
 	case !g.Accelerator.Valid():
 		return fmt.Errorf("class %q: accelerator must be nvidia, apple, amd, or cpu, got %q", g.ID, g.Accelerator)
-	case (g.Accelerator == domain.AcceleratorNVIDIA || g.Accelerator == domain.AcceleratorAMD) && g.ContainerResource == "":
+	case g.AnyModel && g.Accelerator != domain.AcceleratorNVIDIA && g.Accelerator != domain.AcceleratorAMD:
+		return fmt.Errorf("class %q: any_model is for NVIDIA and AMD classes (Apple classes always match by memory)", g.ID)
+	case g.AnyModel && len(g.Models) > 0:
+		return fmt.Errorf("class %q: a class takes any model or lists its models, not both", g.ID)
+	case g.AnyModel && kubernetes:
+		return fmt.Errorf("class %q: classes that take any model run only on node agents, so they take no Kubernetes fields", g.ID)
+	case (g.Accelerator == domain.AcceleratorNVIDIA || g.Accelerator == domain.AcceleratorAMD) && !g.AnyModel && g.ContainerResource == "":
 		return fmt.Errorf("class %q: container_resource is required for %s GPUs", g.ID, g.Accelerator)
 	case g.Accelerator == domain.AcceleratorApple && kubernetes:
 		return fmt.Errorf("class %q: Apple classes run only on node agents, so they take no Kubernetes fields", g.ID)
@@ -324,32 +341,62 @@ func CheckLaunch(tier domain.IsolationTier, class GPUClass, img Image, kind doma
 }
 
 // DevicesOn reports how many devices of each GPU class a machine's accelerators provide, among the
-// classes offered in region (ADR-0016). An NVIDIA or AMD device matches the class listing its model;
-// a Mac's GPU matches the largest Apple class whose vram_gb fits in its unified memory. CPU classes
-// need no devices, so they aren't listed.
+// classes offered in region (ADR-0016), as ClassOf matches them. CPU classes need no devices, so
+// they aren't listed.
 func (c *Catalog) DevicesOn(accelerators []domain.Accelerator, region domain.Region) map[string]int {
 	out := map[string]int{}
 	for _, a := range accelerators {
-		switch a.Kind {
-		case domain.AcceleratorNVIDIA, domain.AcceleratorAMD:
-			for _, g := range c.GPUClasses {
-				if g.Accelerator == a.Kind && g.OfferedIn(region) && slices.ContainsFunc(g.Models, func(m string) bool {
-					return strings.EqualFold(m, a.Model)
-				}) {
-					out[g.ID] += a.Count
-				}
+		if g, ok := c.ClassOf(a, region); ok {
+			out[g.ID] += a.Count
+		}
+	}
+	return out
+}
+
+// ClassOf is the class a device belongs to in region, if any: an NVIDIA or AMD device the class
+// listing its model, or else the largest class taking any model whose vram_gb its memory reaches
+// (ADR-0044); a Mac's GPU the largest Apple class whose vram_gb fits in its unified memory.
+func (c *Catalog) ClassOf(a domain.Accelerator, region domain.Region) (GPUClass, bool) {
+	best := GPUClass{}
+	switch a.Kind {
+	case domain.AcceleratorNVIDIA, domain.AcceleratorAMD:
+		for _, g := range c.GPUClasses {
+			if g.Accelerator == a.Kind && g.OfferedIn(region) && slices.ContainsFunc(g.Models, func(m string) bool {
+				return strings.EqualFold(m, a.Model)
+			}) {
+				return g, true
 			}
-		case domain.AcceleratorApple:
-			best := GPUClass{}
-			for _, g := range c.GPUClasses {
-				if g.Accelerator == domain.AcceleratorApple && g.OfferedIn(region) &&
-					int64(g.VRAMGB)*1024 <= a.MemoryMiB && g.VRAMGB > best.VRAMGB {
-					best = g
-				}
+		}
+		for _, g := range c.GPUClasses {
+			if g.Accelerator == a.Kind && g.AnyModel && g.OfferedIn(region) && reaches(a.MemoryMiB, g.VRAMGB) && g.VRAMGB > best.VRAMGB {
+				best = g
 			}
-			if best.ID != "" {
-				out[best.ID] += a.Count
+		}
+	case domain.AcceleratorApple:
+		for _, g := range c.GPUClasses {
+			if g.Accelerator == domain.AcceleratorApple && g.OfferedIn(region) &&
+				int64(g.VRAMGB)*1024 <= a.MemoryMiB && g.VRAMGB > best.VRAMGB {
+				best = g
 			}
+		}
+	}
+	return best, best.ID != ""
+}
+
+// reaches reports whether a device with memMiB of memory has a nominal gb: it may report up to 7%
+// less, as drivers do (an 8 GB card reports 8188 MiB, and ECC keeps a sixteenth of a datacenter
+// card's, so an L40S reports about 46068 MiB of 48 GB).
+func reaches(memMiB int64, gb int) bool {
+	return memMiB*100 >= int64(gb)*1024*93
+}
+
+// ModelsFor lists the models of accelerators that belong to class in region, as ClassOf matches
+// them: what an agent may use for a workload of a class that takes any model (ADR-0044).
+func (c *Catalog) ModelsFor(class string, accelerators []domain.Accelerator, region domain.Region) []string {
+	var out []string
+	for _, a := range accelerators {
+		if g, ok := c.ClassOf(a, region); ok && g.ID == class && !slices.Contains(out, a.Model) {
+			out = append(out, a.Model)
 		}
 	}
 	return out

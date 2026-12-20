@@ -12,6 +12,7 @@ import (
 	"github.com/krishnanand20/einsora/controlplane/internal/devseed"
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 	"github.com/krishnanand20/einsora/controlplane/internal/store/sqlitestore"
+	"github.com/krishnanand20/einsora/controlplane/internal/testutil"
 )
 
 func TestEnrollmentOperatorCLI(t *testing.T) {
@@ -25,7 +26,7 @@ func TestEnrollmentOperatorCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = devseed.Seed(ctx, st, time.Now()); err != nil {
+	if err = devseed.Seed(ctx, st, testutil.Catalog(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()

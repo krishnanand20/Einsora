@@ -14,10 +14,11 @@ This is the engineering plan. **What** each milestone must deliver is defined in
 | 5. Datacenter | M5: the Kubernetes profile | One Linux NVIDIA server (borrowed is fine), more later |
 | 6. Ecosystem | M6: AMD, serverless API across pools | Any |
 
-**Next** (decided on 2026-12-20, [product spec](product/product-spec.md#decision-log)): any GPU an agent
-detects gets a class (Phase 1, step 15), then Windows (Phase 3), then Phase 2's VM drivers and VM SSH.
-Phases overlap: Phase 1 stays open until step 15, `v0.1.0`, and its checks on fresh machines, and Phase 2
-until its VMs and the mixed-machine check.
+**Next** (decided on 2026-12-20, [product spec](product/product-spec.md#decision-log)): Windows (Phase 3),
+then Phase 2's VM drivers and VM SSH. Every NVIDIA GPU (4 GB or more) and Apple Silicon Mac an agent detects
+now gets a class (Phase 1, step 15, built).
+Phases overlap: Phase 1 stays open until `v0.1.0` and its checks on fresh machines, and Phase 2 until its
+VMs and the mixed-machine check.
 
 ## Phase 0: Foundations
 
@@ -61,7 +62,7 @@ Each step keeps `make lint test deploy-check build-all` green. Do the data-model
 | 12 | Docs | The website (`site/`) is built: a landing page, the thinking behind Einsora, the licence, and every document in this repository, rendered at build time and published by Cloudflare Pages to einsora.com. [control-plane.md](architecture/control-plane.md#api) has a table of every endpoint, with its CLI command. Left: turn [runbook 00](runbooks/00-quickstart.md) from planned into verified; remove "planned" notes as each item lands |
 | 13 | CLI | ✅ **Done.** `einsora catalog`, `launch`, `stop`, `start`, and `delete`, through the same API as the dashboard ([API table](architecture/control-plane.md#api)). Commands take a workload's name or ID: a name shared by several workloads is refused with their IDs, and `events` and `export` find deleted workloads by name too. `-json` prints the API's objects as sent (also on `workloads` and `machines`). `delete` asks on a terminal and needs `-y` without one. `launch -ssh-key` takes a key or a `.pub` file and refuses anything else before sending, so a private key never leaves the machine. Tested end to end through the API and the controller, including another tenant's workloads (not found by name or ID). |
 | 14 | Logs | **14a** ✅ **Built** ([ADR-0024](adr/0024-workload-output.md)): workload output, stdout and stderr. Drivers keep it in files (`agent.OutputReader`: macos-native, and sim for development); the agent sends whole lines every second with a new protocol call, `Output`, at offsets the control plane confirms, so restarts neither repeat nor drop it, cutting only between lines; removing a workload waits until its output is all sent. The control plane accepts it only for workloads placed on that machine, removes credentials in URLs (`REDACTED`, counted), and keeps it in the store (`workload_output`, numbered per workload), 14 days (`EINSORA_OUTPUT_RETENTION`, expired hourly by the region's controller) and up to 64 MiB per workload (`EINSORA_OUTPUT_MAX_MIB`, oldest first). `GET /v1/workloads/{id}/logs` (with `follow=true`), `einsora logs <workload> [-f] [-json]` (terminal escapes removed), the dashboard's **Output** section, and `output_logs` in the export. Lost, trimmed, and expired output, and output that isn't collected (VMs, Kubernetes, docker), is always said. **14b** ✅ **Implemented** ([ADR-0025](adr/0025-bounded-driver-output.md)): Docker output through the local Engine API, demultiplexed and mirrored in private files with durable per-container resume anchors. New containers keep four 16 MiB daemon log files. Native and Docker files reclaim old blocks at about 64 MiB per stream while the agent reads them, preserving open descriptors and absolute offsets. Skipped local bytes are counted; unknown-size Docker history gaps are explicit system notes. Initial/incomplete lines after gaps are omitted to protect credentials, and logs/export notes explain this. Deletion waits for asynchronous stop and successful final reads. Filesystem hole punching is required; native logs can grow while the agent is offline. **Live Docker/Linux validation is pending.** VM boot logs come with the VM drivers (Phase 2). |
-| 15 | GPUs | **Next.** Any GPU an agent detects gets a class, so it can run workloads. Today a GPU is used only if the catalog lists it: NVIDIA by model (L40S, A100 80GB PCIe, and RTX 4090) and Apple Silicon by memory (16, 32, 64, and 128 GB), so most other NVIDIA cards, among them the GeForce cards in most Windows PCs (Phase 3), get none, and neither do Macs with 8 GB. Needs an ADR: classes from the model and memory detected, kept in the store, and what invited people may use. |
+| 15 | GPUs | ✅ **Built** ([ADR-0044](adr/0044-every-detected-gpu-gets-a-class.md)): every NVIDIA GPU with 4 GB or more and every Apple Silicon Mac gets a class, with nothing to configure. A card the catalog doesn't list by name (it lists the L40S, A100 80GB PCIe, and RTX 4090) takes the largest of `nvidia-4gb` to `nvidia-96gb` its memory reaches, within 7%, since drivers report a little less (a 10 GB card is `nvidia-8gb`, and gets all 10); a Mac with 8 GB gets `apple-silicon-8gb`. These classes run on node agents, for owners' teams (`internal_only`), as the RTX 4090 and Apple classes do: invited teams need the VM drivers (Phase 2). Each class fits what an agent offers of a typical machine with that GPU, and a test pins it there. The hub tells an agent which of its cards a class may use. A class added to the catalog later gets a limit in every team when the API starts, copied from the team's limit for classes like it (the same accelerator and audience: the new NVIDIA classes copy the RTX 4090's), or 0, never changing one that exists. Live checks on GeForce cards come with Docker's on Linux and with Windows (Phase 3). |
 
 ## Phase 2: Lab (→ M2)
 
@@ -105,8 +106,8 @@ users, quotas, VMs, fallbacks, and endpoint API keys.
 
 **Done when:** on a fresh Windows 11 PC with an NVIDIA GPU, one command installs Einsora, `einsora up`
 opens the dashboard (or `einsora agent` joins a Lab), and a notebook and a model endpoint run on its GPU
-(CUDA, through WSL2) or on CPU, from the dashboard, CLI, or API. Built next, after step 15 of Phase 1:
-most Windows PCs have GeForce cards, which need it.
+(CUDA, through WSL2) or on CPU, from the dashboard, CLI, or API. Built next. Most Windows PCs have GeForce
+cards, which get a class by their memory since step 15 of Phase 1 ([ADR-0044](adr/0044-every-detected-gpu-gets-a-class.md)).
 
 - [ ] How Einsora runs on Windows, in an ADR: `einsora` built for Windows (the CLI, `einsora up`, and the agent) with its workloads in a WSL2 distribution of its own, or all of it inside WSL2; and what a workload may reach of its host, since WSL2 mounts the Windows drives and can start Windows programs unless that's turned off
 - [ ] `windows/amd64` in `make build-all`, the releases, and CI, with the tests run on Windows (rule 11 gains it)

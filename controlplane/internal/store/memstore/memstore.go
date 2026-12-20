@@ -309,6 +309,16 @@ func (q *queries) SetQuota(_ context.Context, quota domain.Quota) error {
 	return nil
 }
 
+func (q *queries) AddQuota(ctx context.Context, quota domain.Quota) (bool, error) {
+	if _, ok := q.d.quotas[quotaKey{quota.TenantID, quota.GPUClass}]; ok {
+		return false, nil
+	}
+	if err := q.SetQuota(ctx, quota); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (q *queries) Quotas(_ context.Context, tenantID uuid.UUID) ([]domain.Quota, error) {
 	var out []domain.Quota
 	for k, v := range q.d.quotas {

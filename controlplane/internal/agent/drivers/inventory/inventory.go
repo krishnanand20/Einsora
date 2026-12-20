@@ -24,15 +24,19 @@ func Detect(ctx context.Context) (protocol.Inventory, error) {
 		return protocol.Inventory{}, err
 	}
 	cpus := runtime.NumCPU()
-	inv := protocol.Inventory{
+	usableCPUs, usableMem := Usable(cpus, mem)
+	return protocol.Inventory{
 		OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: cpus, MemoryMiB: mem,
 		Accelerators: accelerators(ctx, mem),
-		UsableCPUs:   max(cpus-max(1, cpus/4), 1), UsableMemoryMiB: mem * 3 / 4,
-	}
-	if inv.UsableCPUs > cpus {
-		inv.UsableCPUs = cpus
-	}
-	return inv, nil
+		UsableCPUs:   usableCPUs, UsableMemoryMiB: usableMem,
+	}, nil
+}
+
+// Usable is what Einsora may use of a machine with cpus CPUs and memMiB of memory: all but a quarter
+// of its CPUs (at least one kept, and at least one used) and three quarters of its memory. The
+// catalog's classes are sized to fit it (ADR-0044).
+func Usable(cpus int, memMiB int64) (int, int64) {
+	return min(max(cpus-max(1, cpus/4), 1), cpus), memMiB * 3 / 4
 }
 
 // parseMeminfo reads MemTotal from /proc/meminfo, in MiB.

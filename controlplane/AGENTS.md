@@ -28,7 +28,8 @@ internal/store/         Store/Queries interfaces
                         and restored into a Target, which sqlitestore and pgstore provide; Tables lists what a backup holds
 internal/service/       business operations, tenant-scoped; Transition() is the single path for state changes
                         teams.go: teams, roles, invites, members, and who sees which workload (ADR-0029)
-                        quotas.go, usage.go: GPU limits per team, person, and account, and usage reports (ADR-0030)
+                        quotas.go, usage.go: GPU limits per team, person, and account, and usage reports (ADR-0030);
+                        AddClassLimits: limits for classes new to the catalog, as the API starts (ADR-0044)
                         activity.go: the activity log (ADR-0031); endpoint_keys.go: endpoint keys and their rate limits (ADR-0032, ADR-0034);
                         inference.go: model requests and tokens (ADR-0033); idempotency.go: Idempotency-Key claims and answers (ADR-0037);
                         replicas.go: an endpoint's replicas, made, scaled, and managed through the endpoint (ADR-0038);
@@ -77,7 +78,7 @@ internal/agent/         the node agent: syncs with the control plane and runs wo
   drivers/pythonruntime/ shared embedded Python model policy and workers (regenerate with ml/scripts/bundle_native.py)
 internal/metering/      usage accounting: events → metered intervals → hourly usage records per attempt (no money)
 internal/output/        workload output (ADR-0024): stores what agents ship, credentials removed, and trims and expires it, counting what's removed
-internal/devseed/       dev tenants (acme and globex untrusted, internal trusted)
+internal/devseed/       dev tenants (acme and globex untrusted, internal trusted), with a limit for every class (0 where none is given)
 internal/testutil/      fixtures: real catalog, seeded store, manual clock, self-signed server certificates, a Postgres schema per test
 internal/loadtest/      load tests on SQLite: the gateway, the API, agents syncing (EINSORA_LOAD=1, make load-test)
 migrations/             goose SQL files embedded into the binary: postgres/ and sqlite/, one file per version in each

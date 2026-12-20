@@ -331,6 +331,18 @@ func (q *queries) SetQuota(ctx context.Context, quota domain.Quota) error {
 	return mapErr(err, "tenant")
 }
 
+func (q *queries) AddQuota(ctx context.Context, quota domain.Quota) (bool, error) {
+	res, err := q.db.ExecContext(ctx, `
+		INSERT INTO quotas (tenant_id, gpu_class, max_gpus, max_gpus_per_person) VALUES (?, ?, ?, ?)
+		ON CONFLICT (tenant_id, gpu_class) DO NOTHING`,
+		quota.TenantID, quota.GPUClass, quota.MaxGPUs, quota.MaxPerPerson)
+	if err != nil {
+		return false, mapErr(err, "tenant")
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 const quotaCols = `tenant_id, gpu_class, max_gpus, max_gpus_per_person`
 
 func scanQuota(r scanner) (domain.Quota, error) {

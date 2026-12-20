@@ -32,6 +32,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("WorkloadOutput", func(t *testing.T) { testWorkloadOutput(t, newStore(t)) })
 	t.Run("TeamsMembersAndInvites", func(t *testing.T) { testTeams(t, newStore(t)) })
 	t.Run("PersonQuotasAndUsageTotals", func(t *testing.T) { testPersonQuotas(t, newStore(t)) })
+	t.Run("AddQuotaKeepsWhatExists", func(t *testing.T) { testAddQuota(t, newStore(t)) })
 	t.Run("ActivityLog", func(t *testing.T) { testActivity(t, newStore(t)) })
 	t.Run("EndpointKeys", func(t *testing.T) { testEndpointKeys(t, newStore(t)) })
 	t.Run("InferenceUsage", func(t *testing.T) { testInferenceUsage(t, newStore(t)) })

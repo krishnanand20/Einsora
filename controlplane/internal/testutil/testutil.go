@@ -56,7 +56,7 @@ func Catalog(t testing.TB) *catalog.Catalog {
 func SeededStore(t testing.TB) store.Store {
 	t.Helper()
 	st := memstore.New()
-	if err := devseed.Seed(context.Background(), st, T0); err != nil {
+	if err := devseed.Seed(context.Background(), st, Catalog(t), T0); err != nil {
 		t.Fatal(err)
 	}
 	return st

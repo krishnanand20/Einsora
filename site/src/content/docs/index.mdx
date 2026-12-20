@@ -247,9 +247,9 @@ commercially.
 | Phase | What it delivers | Status |
 |---|---|---|
 | **0. Foundations** | Architecture, core platform, ML validator, dashboard, logs and transparency | <span class="status-built">Done</span> |
-| **1. Solo** | One-command install on a Mac or Linux box; notebooks and model endpoints on the local GPU | <span class="status-next">In progress</span>: `einsora up`, the drivers, and the release pipeline done, and `v0.1.0-rc.2` out; detecting any GPU, and `v0.1.0`, next |
+| **1. Solo** | One-command install on a Mac or Linux box; notebooks and model endpoints on the local GPU | <span class="status-next">In progress</span>: `einsora up`, the drivers, the release pipeline, and a class for every NVIDIA GPU (4 GB or more) and Apple Silicon Mac done, and `v0.1.0-rc.2` out; `v0.1.0` next |
 | **2. Lab** | Mixed Mac and Linux machines; users, invites, quotas; VMs; fallbacks; a relay for remote access | <span class="status-next">In progress</span>: machines joining over the network; teams, roles, and invites; GPU limits per person, usage reports, an activity log, endpoint API keys, request and token counts, rate limits per key, a relay to workloads on other machines, fallbacks, endpoint replicas with failover, backups, a Lab on Postgres, and a Python SDK, built. VMs after Windows |
-| **3. Windows** | A Windows PC with an NVIDIA GPU, alone or in a Lab: notebooks and model endpoints on CUDA through WSL2, or CPU | <span class="status-next">Next</span>, after detecting any GPU |
+| **3. Windows** | A Windows PC with an NVIDIA GPU, alone or in a Lab: notebooks and model endpoints on CUDA through WSL2, or CPU | <span class="status-next">Next</span> |
 | **4. Sharing** | Invite-only and community pools: idle detection, preemption, managed inference, fair share | <span class="status-later">Planned</span> |
 | **5. Datacenter** | Kubernetes in production: KubeVirt, KServe, Ceph, Postgres HA, SSO, audit logs | <span class="status-later">Planned</span> |
 | **6. Ecosystem** | AMD ROCm, a serverless model API across pools, Terraform | <span class="status-later">Planned</span> |

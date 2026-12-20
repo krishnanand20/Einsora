@@ -63,7 +63,7 @@ func openStore(t *testing.T) store.Store {
 	}
 	t.Cleanup(st.Close)
 	t.Logf("store: %s", kind)
-	if err := devseed.Seed(ctx, st, testutil.T0); err != nil {
+	if err := devseed.Seed(ctx, st, testutil.Catalog(t), testutil.T0); err != nil {
 		t.Fatal(err)
 	}
 	return st
