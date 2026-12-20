@@ -72,6 +72,11 @@ type Controller struct {
 	// may be tried again, after a replica taking another's place failed.
 	noted  map[uuid.UUID]movesNote
 	paused map[uuid.UUID]time.Time
+
+	// waits is what each queued workload's timeline says it waits for (unplaced.waitsFor), as this
+	// controller last confirmed it, so a change is noted once and the timeline is read only then.
+	// A workload missing from it is looked up in its timeline.
+	waits map[uuid.UUID]string
 }
 
 func New(st store.Store, b cluster.Backend, cat *catalog.Catalog, opts Options, log *slog.Logger, now func() time.Time) *Controller {
@@ -110,7 +115,7 @@ func (c *Controller) Run(ctx context.Context, interval time.Duration) error {
 	leading, stepDown := context.WithCancelCause(ctx)
 	defer stepDown(nil)
 	go c.renew(leading, stepDown, renewed, ttl)
-	c.cutOff = nil // another leader may have noted what happened since: the timelines say
+	c.cutOff, c.waits = nil, nil // another leader may have noted what happened since: the timelines say
 	c.lead.Do(func() {
 		if l, ok := c.backend.(cluster.Leader); ok {
 			l.Lead()
@@ -258,6 +263,7 @@ func (c *Controller) admit(ctx context.Context) error {
 	c.settleMoves(ctx, slices.Concat(waiting, holding))
 	if len(waiting) == 0 && !slices.ContainsFunc(holding, mayMoveBack) {
 		clear(c.noted)
+		c.waits = nil
 		return nil
 	}
 	if err := c.store.InTx(ctx, func(q store.Queries) error {
@@ -320,13 +326,14 @@ func (c *Controller) admit(ctx context.Context) error {
 	}
 	// Then fallbacks (ADR-0010, ADR-0037), in the same order, for what didn't fit: after every
 	// workload has had its own class, so a fallback never takes room another workload asked for.
+	waits := make(map[uuid.UUID]string, len(later))
 	for _, u := range later {
 		w := u.w
 		placed, tried := c.admitFallback(ctx, free, w, u.format)
 		if placed {
 			continue
 		}
-		if w.State == domain.StatePending {
+		reason := func() string {
 			why := u.why
 			if why == "" {
 				why = c.waitingReason(ctx, w, u.free)
@@ -334,15 +341,26 @@ func (c *Controller) admit(ctx context.Context) error {
 			if len(w.Fallback) > 0 && tried == "" {
 				why += fmt.Sprintf("; it accepts %s after waiting %s", strings.Join(w.Fallback, " or "), w.FallbackAfter)
 			}
-			if !c.transition(ctx, w, domain.StateQueued, why) {
+			return why
+		}
+		// A queued workload's timeline says so when what it waits for changes (rule 14): a machine's
+		// driver arrives but there's no room, say, or the machine goes away.
+		switch kind := u.waitsFor(); {
+		case w.State == domain.StatePending:
+			if !c.transition(ctx, w, domain.StateQueued, reason()) {
 				continue
 			}
 			w.State = domain.StateQueued
+			waits[w.ID] = kind
+		case c.waits[w.ID] == kind || c.noteUnlessSaid(ctx, w, waitingFor, kind, waitKind, reason):
+			waits[w.ID] = kind
 		}
 		if tried != "" {
-			c.note(ctx, w, tried)
+			said := service.CleanReason(tried)
+			c.noteUnlessSaid(ctx, w, fallbacksNotYet, said, service.CleanReason, func() string { return tried })
 		}
 	}
+	c.waits = waits
 	// Last, so a move back never takes room a waiting workload asked for (ADR-0010).
 	c.moveBack(ctx, free, holding)
 	return nil
@@ -356,6 +374,60 @@ type unplaced struct {
 	// format is the model format its own class's server loads, for an endpoint: a fallback must
 	// load the same, since an endpoint has one model.
 	format string
+}
+
+// waitsFor is what u's workload waits for, without the numbers that change while it does (free
+// units come and go): its class's capacity, or choose's fixed reason up to its detail.
+func (u unplaced) waitsFor() string {
+	if u.why == "" {
+		return fmt.Sprintf("waiting for %s capacity", u.w.GPUClass)
+	}
+	return waitKind(u.why)
+}
+
+// The start of every waiting reason, and of the note that no fallback can be used yet: what
+// noteUnlessSaid looks for.
+const (
+	waitingFor      = "waiting for "
+	fallbacksNotYet = "none of its fallbacks can be used yet"
+)
+
+// waitKind is a waiting reason up to its detail. Every one reads "waiting for <what>", then
+// perhaps ": <detail>" and "; it accepts <fallbacks> …".
+func waitKind(reason string) string {
+	if i := strings.IndexAny(reason, ":;"); i >= 0 {
+		return reason[:i]
+	}
+	return reason
+}
+
+// noteUnlessSaid notes reason() on waiting w unless its timeline, since this wait began (when it
+// last became pending), already has an entry starting with prefix about the same thing: one whose
+// kindOf is kind. Other entries in between don't matter. It reports whether the timeline now says it.
+func (c *Controller) noteUnlessSaid(ctx context.Context, w domain.Workload, prefix, kind string, kindOf func(string) string, reason func() string) bool {
+	said := false
+	err := c.store.InTx(ctx, func(q store.Queries) error {
+		events, err := q.Events(ctx, w.ID)
+		if err != nil {
+			return err
+		}
+		said = false
+		for _, e := range slices.Backward(events) {
+			if strings.HasPrefix(e.Reason, prefix) {
+				said = kindOf(e.Reason) == kind
+				break
+			}
+			if e.To == domain.StatePending && e.From != domain.StatePending {
+				break // where this wait began: what's before it was about another
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		c.log.Warn("couldn't read a waiting workload's timeline", "workload", w.ID, "err", err)
+		return false
+	}
+	return said || c.note(ctx, w, reason())
 }
 
 // admitFallback places w on the first of its fallbacks it may launch on, that its team's and its
@@ -430,7 +502,7 @@ func (c *Controller) admitFallback(ctx context.Context, free *pool, w domain.Wor
 		}
 		return true, ""
 	}
-	return false, fmt.Sprintf("none of its fallbacks can be used yet: %s; still waiting for %s or one of them",
+	return false, fmt.Sprintf(fallbacksNotYet+": %s; still waiting for %s or one of them",
 		strings.Join(skipped, "; "), w.GPUClass)
 }
 
