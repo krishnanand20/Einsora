@@ -18,15 +18,19 @@ export function memoryShown(mib: number): string {
   return mib > 0 ? `${Math.round(mib / 1024)} GiB` : "unknown";
 }
 
-/** A machine's GPUs: "1 × Apple M3 Pro", "2 × NVIDIA L40S (48 GiB each)", or "none". */
+/**
+ * A machine's GPUs and the class each runs as (ADR-0044): "1 × Apple M3 Pro, class apple-silicon-32gb",
+ * "2 × NVIDIA L40S (45 GiB each), class l40s-48gb", "1 × NVIDIA GeForce GT 1030 (2 GiB each), no class",
+ * or "none".
+ */
 export function gpusShown(m: Pick<Machine, "accelerators">): string {
   if (m.accelerators.length === 0) return "none";
   return m.accelerators
     .map((a) => {
       const each = a.kind !== "apple" && a.memory_mib > 0 ? ` (${memoryShown(a.memory_mib)} each)` : "";
-      return `${a.count} × ${a.model}${each}`;
+      return `${a.count} × ${a.model}${each}, ${a.gpu_class ? `class ${a.gpu_class}` : "no class"}`;
     })
-    .join(", ");
+    .join("; ");
 }
 
 /** The system a machine runs: "macOS, Apple Silicon" or "Linux, x86-64". */

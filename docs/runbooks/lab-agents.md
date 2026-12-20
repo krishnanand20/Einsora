@@ -104,7 +104,8 @@ with the original token before it expires; the pending key is already saved. Do 
 identity or workload directory to retry. A lost or expired token needs a fresh operator token. If the machine was already registered before
 the response was lost, mint it with `-machine <original-machine-id>` from the original token response.
 
-`einsora machines` shows the registered machine after its first inventory report. Placement still
+`einsora machines` shows the registered machine after its first inventory report, with the class each GPU runs as
+(ADR-0044; `no class` for a card below 4 GB, or one your team may not use). Placement still
 uses ownership, region, driver isolation and explicit compute classes; joining never enables sharing.
 Use the normal workload API/CLI to launch and read `einsora logs <workload>` and its timeline.
 Open its notebooks and endpoints from the dashboard, as for local ones: on the control-plane host, or

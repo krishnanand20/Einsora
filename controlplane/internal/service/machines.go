@@ -19,6 +19,9 @@ type MachineInfo struct {
 	// Workloads counts the tenant's own workloads holding the machine now (provisioning, running,
 	// stopping, or being deleted). Another tenant's never show here, even on the tenant's machine.
 	Workloads int
+	// GPUClasses holds, for each of Accelerators, the class it belongs to in the machine's region, as
+	// placement matches it (ADR-0044); "" for none, or for a class the team may not launch.
+	GPUClasses []string
 }
 
 // MachineCertificateInfo is public lifecycle metadata, never certificate/key material.
@@ -42,7 +45,7 @@ func (s *Service) ListMachines(ctx context.Context, p domain.Principal) ([]Machi
 		}
 		now := s.now()
 		for _, m := range machines {
-			info, err := machineInfo(ctx, q, m, counts[m.ID], now)
+			info, err := s.machineInfo(ctx, q, t, m, counts[m.ID], now)
 			if err != nil {
 				return err
 			}
@@ -65,14 +68,19 @@ func (s *Service) GetMachine(ctx context.Context, p domain.Principal, id uuid.UU
 		if err != nil {
 			return err
 		}
-		out, err = machineInfo(ctx, q, m, counts[m.ID], s.now())
+		out, err = s.machineInfo(ctx, q, t, m, counts[m.ID], s.now())
 		return err
 	})
 	return out, err
 }
 
-func machineInfo(ctx context.Context, q store.Queries, m domain.Machine, workloads int, now time.Time) (MachineInfo, error) {
-	out := MachineInfo{Machine: m, Online: m.Online(now), Workloads: workloads}
+func (s *Service) machineInfo(ctx context.Context, q store.Queries, t domain.Tenant, m domain.Machine, workloads int, now time.Time) (MachineInfo, error) {
+	out := MachineInfo{Machine: m, Online: m.Online(now), Workloads: workloads, GPUClasses: make([]string, len(m.Accelerators))}
+	for i, a := range m.Accelerators {
+		if g, ok := s.catalog.ClassOf(a, m.Region); ok && g.VisibleTo(t.Tier) {
+			out.GPUClasses[i] = g.ID
+		}
+	}
 	c, err := q.AgentCertificate(ctx, m.TenantID, m.ID)
 	if domain.IsNotFound(err) {
 		return out, nil

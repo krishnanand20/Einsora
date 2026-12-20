@@ -3,8 +3,8 @@ import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { api } from "../api/client";
-import type { CreateWorkload, WorkloadKind } from "../api/types";
-import { fallbackClasses, launchableClasses, maxFallbacks, maxReplicas, modelField, runtimeFor } from "../workloads";
+import type { CreateWorkload, GpuClass, WorkloadKind } from "../api/types";
+import { classesByMachines, fallbackClasses, launchableClasses, maxFallbacks, maxReplicas, modelField, runtimeFor } from "../workloads";
 
 const kinds: { value: WorkloadKind; label: string }[] = [
   { value: "endpoint", label: "Model endpoint" },
@@ -12,10 +12,20 @@ const kinds: { value: WorkloadKind; label: string }[] = [
   { value: "vm", label: "GPU VM" },
 ];
 
+function classOption(g: GpuClass) {
+  return (
+    <option key={g.id} value={g.id}>
+      {g.display_name}
+    </option>
+  );
+}
+
 export function LaunchPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const catalog = useQuery({ queryKey: ["catalog"], queryFn: api.catalog });
+  // Only to list the classes your machines have first; the form works without it.
+  const machines = useQuery({ queryKey: ["machines"], queryFn: api.listMachines });
   const [kind, setKind] = useState<WorkloadKind>("endpoint");
   const [imageId, setImageId] = useState("");
   const [region, setRegion] = useState("");
@@ -38,7 +48,8 @@ export function LaunchPage() {
   const images = catalog.data.images.filter((i) => i.kind === kind);
   const image = images.find((i) => i.id === imageId) ?? images[0];
   const regionId = region || regions[0]?.id || "";
-  const gpus = launchableClasses(catalog.data.gpu_classes, image, regionId);
+  const { yours, others } = classesByMachines(launchableClasses(catalog.data.gpu_classes, image, regionId), machines.data?.items);
+  const gpus = [...yours, ...others];
   const gpu = gpus.find((g) => g.id === classId) ?? gpus[0];
   const runtime = gpu && kind === "endpoint" ? runtimeFor(image, gpu.accelerator) : undefined;
   const server = runtime?.server;
@@ -122,11 +133,14 @@ export function LaunchPage() {
           <label>
             Runs on
             <select value={gpu?.id ?? ""} onChange={(e) => setClassId(e.target.value)}>
-              {gpus.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.display_name}
-                </option>
-              ))}
+              {yours.length === 0 ? (
+                gpus.map(classOption)
+              ) : (
+                <>
+                  <optgroup label="On your machines">{yours.map(classOption)}</optgroup>
+                  {others.length > 0 && <optgroup label="Other classes">{others.map(classOption)}</optgroup>}
+                </>
+              )}
             </select>
           </label>
           <label>

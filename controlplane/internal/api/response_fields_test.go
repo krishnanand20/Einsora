@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 )
 
 var updateFields = flag.Bool("update", false, "rewrite testdata/response-fields.json")
@@ -32,7 +30,7 @@ var responseShapes = map[string]any{
 	"OutputPage":       outputPageView{},
 	"Access":           accessView{},
 	"Machine":          machineView{},
-	"Accelerator":      domain.Accelerator{},
+	"Accelerator":      acceleratorView{},
 	"AgentCertificate": machineCertificateView{},
 	"EndpointKey":      createdEndpointKeyView{},
 	"Team":             teamView{},

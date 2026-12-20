@@ -13,15 +13,15 @@ import (
 // machineView is one of the caller's own machines (ADR-0013): its name is the label its agent
 // registered, shown only to its owner. It never carries addresses, paths, or another tenant's work.
 type machineView struct {
-	ID           uuid.UUID            `json:"id"`
-	Name         string               `json:"name"`
-	Region       domain.Region        `json:"region"`
-	OS           string               `json:"os"`
-	Arch         string               `json:"arch"`
-	CPUs         int                  `json:"cpus"`
-	MemoryMiB    int64                `json:"memory_mib"`
-	Accelerators []domain.Accelerator `json:"accelerators"`
-	Sharing      domain.SharingLevel  `json:"sharing"`
+	ID           uuid.UUID           `json:"id"`
+	Name         string              `json:"name"`
+	Region       domain.Region       `json:"region"`
+	OS           string              `json:"os"`
+	Arch         string              `json:"arch"`
+	CPUs         int                 `json:"cpus"`
+	MemoryMiB    int64               `json:"memory_mib"`
+	Accelerators []acceleratorView   `json:"accelerators"`
+	Sharing      domain.SharingLevel `json:"sharing"`
 	// Status is online or offline, from when its agent was last seen (seen within the last
 	// domain.MachineSeenWithin); last_seen_at is absent until it's been seen at all.
 	Status           string                  `json:"status"`
@@ -29,6 +29,13 @@ type machineView struct {
 	Workloads        int                     `json:"workloads"` // your workloads holding it now: provisioning, running, stopping, or being deleted
 	CreatedAt        time.Time               `json:"created_at"`
 	AgentCertificate *machineCertificateView `json:"agent_certificate,omitempty"`
+}
+
+// acceleratorView is a machine's GPUs of one model, as its agent reported them, and the class they
+// run as here (ADR-0044), absent when none the team may launch takes them.
+type acceleratorView struct {
+	domain.Accelerator
+	GPUClass string `json:"gpu_class,omitempty"`
 }
 
 type machineCertificateView struct {
@@ -40,10 +47,13 @@ type machineCertificateView struct {
 func toMachineView(m service.MachineInfo) machineView {
 	v := machineView{
 		ID: m.ID, Name: m.Name, Region: m.Region, OS: m.OS, Arch: m.Arch, CPUs: m.CPUs, MemoryMiB: m.MemoryMiB,
-		Accelerators: m.Accelerators, Sharing: m.Sharing, Status: "offline", Workloads: m.Workloads, CreatedAt: m.CreatedAt,
+		Accelerators: make([]acceleratorView, len(m.Accelerators)), Sharing: m.Sharing, Status: "offline", Workloads: m.Workloads, CreatedAt: m.CreatedAt,
 	}
-	if v.Accelerators == nil {
-		v.Accelerators = []domain.Accelerator{}
+	for i, a := range m.Accelerators {
+		v.Accelerators[i] = acceleratorView{Accelerator: a}
+		if i < len(m.GPUClasses) {
+			v.Accelerators[i].GPUClass = m.GPUClasses[i]
+		}
 	}
 	if m.Online {
 		v.Status = "online"

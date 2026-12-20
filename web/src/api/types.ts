@@ -250,12 +250,16 @@ export interface AccessGrant {
   expires_at?: string;
 }
 
-/** A GPU (or an Apple Silicon GPU) on a machine, as its agent reported it. Mirrors domain.Accelerator. */
+/**
+ * A GPU (or an Apple Silicon GPU) on a machine, as its agent reported it, and the class it runs as
+ * there (ADR-0044), absent when none the team may launch takes it. Mirrors api.acceleratorView.
+ */
 export interface MachineAccelerator {
   kind: Accelerator;
   model: string;
   count: number;
   memory_mib: number; // per device; unified memory on Apple Silicon
+  gpu_class?: string;
 }
 
 /**

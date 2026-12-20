@@ -364,6 +364,7 @@ type Accelerator struct {
 	Model     string `json:"model"`
 	Count     int    `json:"count"`
 	MemoryMiB int64  `json:"memory_mib"`
+	GPUClass  string `json:"gpu_class,omitempty"` // the class it runs as there (ADR-0044); none if empty
 }
 
 // ListMachines lists the caller's machines.

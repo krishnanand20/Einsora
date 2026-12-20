@@ -130,3 +130,40 @@ func TestMachinesAreTheTenantsOwn(t *testing.T) {
 		t.Errorf("acme's own machine = %+v, %v", m, err)
 	}
 }
+
+// Each of a machine's GPUs shows the class it runs as (ADR-0044): by name, or by memory; none for a
+// card below every class, or for a class the team may not launch (an invited team and a GeForce).
+func TestMachinesShowEachGPUsClass(t *testing.T) {
+	st := testutil.SeededStore(t)
+	svc := service.New(st, testutil.Catalog(t), testutil.NewClock(testutil.T0).Now)
+	ctx := context.Background()
+	gpus := []domain.Accelerator{
+		{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA L40S", Count: 1, MemoryMiB: 46068},
+		{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA GeForce RTX 3060", Count: 1, MemoryMiB: 12288},
+		{Kind: domain.AcceleratorNVIDIA, Model: "NVIDIA GeForce GT 1030", Count: 1, MemoryMiB: 2048},
+	}
+	for _, slug := range []string{"internal", "acme"} {
+		if err := st.InTx(ctx, func(q store.Queries) error {
+			tn, err := q.TenantBySlug(ctx, slug)
+			if err != nil {
+				return err
+			}
+			return q.CreateMachine(ctx, domain.Machine{ID: uuid.New(), TenantID: tn.ID, Name: "pc", Region: domain.RegionLocal, OS: "linux",
+				Arch: "amd64", CPUs: 16, MemoryMiB: 64 * 1024, Accelerators: gpus, Sharing: domain.SharingPrivate, CreatedAt: testutil.T0})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for p, want := range map[*domain.Principal][]string{
+		&testutil.Internal: {"l40s-48gb", "nvidia-12gb", ""},
+		&testutil.Acme:     {"l40s-48gb", "", ""}, // nvidia-12gb is internal_only
+	} {
+		machines, err := svc.ListMachines(ctx, *p)
+		if err != nil || len(machines) != 1 {
+			t.Fatalf("%s's machines = %+v, %v", p.TenantSlug, machines, err)
+		}
+		if got := machines[0].GPUClasses; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+			t.Errorf("%s's GPU classes = %q, want %q", p.TenantSlug, got, want)
+		}
+	}
+}

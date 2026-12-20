@@ -125,7 +125,8 @@ func TestCLIMachines(t *testing.T) {
 	if err := runClient(ctx, "machines", nil, cli{out: &out}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"studio", "online", "darwin/arm64", "36 GiB", "1 × Apple M3 Pro"} {
+	// acme is an invited team, and Apple classes are for owners' teams only (internal_only).
+	for _, want := range []string{"studio", "online", "darwin/arm64", "36 GiB", "1 × Apple M3 Pro (no class)"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output is missing %q:\n%s", want, out.String())
 		}

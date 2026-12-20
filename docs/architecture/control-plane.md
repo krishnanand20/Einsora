@@ -257,7 +257,7 @@ anyone else naming another team gets a 404.
 | Method and path | Does | CLI |
 |---|---|---|
 | `GET /v1/catalog` | Regions (the first is the default), the GPU and CPU classes the tenant may use, and images with what runs them | `einsora catalog` |
-| `GET /v1/machines`, `GET /v1/machines/{id}` | The caller's machines, including public agent certificate status/expiry for network machines | `einsora machines` |
+| `GET /v1/machines`, `GET /v1/machines/{id}` | The caller's machines, with the class each GPU runs as (`gpu_class`, ADR-0044), and public agent certificate status/expiry for network machines | `einsora machines` |
 | `POST /v1/agent-enrollments` | Admins: create a fifteen-minute token for a new `name`, or renew an existing `machine_id`, in this listener's `region`. Local browser session + current `password` required; API tokens cannot mint credentials. **201**, token shown once | `einsora enroll-token` (local operator, private database) |
 | `GET /v1/agent-enrollments`, `DELETE /v1/agent-enrollments/{id}` | Admins: list/revoke the team's enrollments; the list also says whether enrollment is enabled and its configured region; no token hashes or raw tokens in lists | `einsora enroll-token -list / -revoke` (local operator) |
 | `POST /v1/machines/{id}/revoke-agent` | Admins: revoke its machine certificate and cancel pending renewal tokens | `einsora enroll-token -revoke-machine` (local operator) |

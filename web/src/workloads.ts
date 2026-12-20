@@ -1,4 +1,4 @@
-import type { Accelerator, CatalogImage, GpuClass, Workload, WorkloadEvent, WorkloadState } from "./api/types";
+import type { Accelerator, CatalogImage, GpuClass, Machine, Workload, WorkloadEvent, WorkloadState } from "./api/types";
 
 export type Action = "stop" | "start" | "delete";
 
@@ -174,6 +174,18 @@ export function modelField(format: string | undefined): { label: string; placeho
  * The classes a launch can use: offered in the region, able to host VMs if it's a VM, and with a
  * runtime for the image. The API checks the same; this only keeps impossible choices off the form.
  */
+/**
+ * Splits classes into those your machines' GPUs run as (ADR-0044), first, and the rest, each in
+ * catalog order. Without machines that have GPUs (a Datacenter, or none joined yet), all are others.
+ */
+export function classesByMachines(
+  classes: GpuClass[],
+  machines: Pick<Machine, "accelerators">[] | undefined,
+): { yours: GpuClass[]; others: GpuClass[] } {
+  const ids = new Set((machines ?? []).flatMap((m) => m.accelerators.flatMap((a) => (a.gpu_class ? [a.gpu_class] : []))));
+  return { yours: classes.filter((g) => ids.has(g.id)), others: classes.filter((g) => !ids.has(g.id)) };
+}
+
 export function launchableClasses(
   classes: GpuClass[],
   image: CatalogImage | undefined,

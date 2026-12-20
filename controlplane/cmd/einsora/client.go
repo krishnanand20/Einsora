@@ -389,11 +389,16 @@ func classShown(w client.Workload) string {
 // printable is client.Printable, for the tables printed here.
 func printable(s string) string { return client.Printable(s) }
 
-// gpus describes a machine's GPUs, such as "1 × Apple M3 Pro", or "none".
+// gpus describes a machine's GPUs and the class each runs as (ADR-0044), such as
+// "1 × Apple M3 Pro (apple-silicon-32gb)", "1 × NVIDIA GeForce GT 1030 (no class)", or "none".
 func gpus(m client.Machine) string {
 	var parts []string
 	for _, a := range m.Accelerators {
-		parts = append(parts, fmt.Sprintf("%d × %s", a.Count, a.Model))
+		class := a.GPUClass
+		if class == "" {
+			class = "no class"
+		}
+		parts = append(parts, fmt.Sprintf("%d × %s (%s)", a.Count, printable(a.Model), printable(class)))
 	}
 	if len(parts) == 0 {
 		return "none"

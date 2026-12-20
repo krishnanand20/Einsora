@@ -23,12 +23,17 @@ describe("machine facts", () => {
     expect(memoryShown(36 * 1024)).toBe("36 GiB");
     expect(memoryShown(0)).toBe("unknown");
     expect(gpusShown({ accelerators: [] })).toBe("none");
-    expect(gpusShown({ accelerators: [{ kind: "apple", model: "Apple M3 Pro", count: 1, memory_mib: 36864 }] })).toBe(
-      "1 × Apple M3 Pro",
-    );
-    expect(gpusShown({ accelerators: [{ kind: "nvidia", model: "NVIDIA L40S", count: 2, memory_mib: 46068 }] })).toBe(
-      "2 × NVIDIA L40S (45 GiB each)",
-    );
+    expect(
+      gpusShown({ accelerators: [{ kind: "apple", model: "Apple M3 Pro", count: 1, memory_mib: 36864, gpu_class: "apple-silicon-32gb" }] }),
+    ).toBe("1 × Apple M3 Pro, class apple-silicon-32gb");
+    expect(
+      gpusShown({
+        accelerators: [
+          { kind: "nvidia", model: "NVIDIA L40S", count: 2, memory_mib: 46068, gpu_class: "l40s-48gb" },
+          { kind: "nvidia", model: "NVIDIA GeForce GT 1030", count: 1, memory_mib: 2048 },
+        ],
+      }),
+    ).toBe("2 × NVIDIA L40S (45 GiB each), class l40s-48gb; 1 × NVIDIA GeForce GT 1030 (2 GiB each), no class");
     expect(systemShown({ os: "darwin", arch: "arm64" })).toBe("macOS, Apple Silicon");
     expect(systemShown({ os: "linux", arch: "amd64" })).toBe("Linux, x86-64");
     expect(systemShown({ os: "linux", arch: "arm64" })).toBe("Linux, Arm64");

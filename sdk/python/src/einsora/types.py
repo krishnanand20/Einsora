@@ -242,12 +242,15 @@ class Export:
 
 @dataclass(frozen=True)
 class Accelerator:
-    """A machine's GPUs of one model, as its agent reported them; ``memory_mib`` is per device."""
+    """A machine's GPUs of one model, as its agent reported them; ``memory_mib`` is per device.
+    ``gpu_class`` is the class they run as there (ADR-0044); empty when none the team may launch
+    takes them."""
 
     kind: str = ""
     model: str = ""
     count: int = 0
     memory_mib: int = 0
+    gpu_class: str = ""
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
 

@@ -1,6 +1,7 @@
 {
   "Accelerator": [
     "count",
+    "gpu_class",
     "kind",
     "memory_mib",
     "model"

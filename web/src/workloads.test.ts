@@ -14,6 +14,7 @@ import {
   isReplica,
   isSettling,
   restartShown,
+  classesByMachines,
   launchableClasses,
   modelField,
   moveBackEffect,
@@ -197,6 +198,15 @@ describe("launchableClasses", () => {
     ],
   };
   const vm: CatalogImage = { ...endpoint, kind: "vm", runtimes: [{ accelerators: ["nvidia"] }] };
+
+  it("lists the classes your machines have first (ADR-0044)", () => {
+    const mac = { accelerators: [{ kind: "apple" as const, model: "Apple M3 Pro", count: 1, memory_mib: 36864, gpu_class: "mac" }] };
+    const tiny = { accelerators: [{ kind: "nvidia" as const, model: "NVIDIA GeForce GT 1030", count: 1, memory_mib: 2048 }] };
+    const ids = (s: { yours: GpuClass[]; others: GpuClass[] }) => [s.yours.map((g) => g.id), s.others.map((g) => g.id)];
+    expect(ids(classesByMachines(classes, [mac, tiny]))).toEqual([["mac"], ["l40s", "fra"]]);
+    expect(ids(classesByMachines(classes, [tiny]))).toEqual([[], ["l40s", "mac", "fra"]]);
+    expect(ids(classesByMachines(classes, undefined))).toEqual([[], ["l40s", "mac", "fra"]]);
+  });
 
   it("offers only what can run the image in the region", () => {
     expect(launchableClasses(classes, endpoint, "local").map((g) => g.id)).toEqual(["l40s", "mac"]);
