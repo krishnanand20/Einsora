@@ -1,6 +1,6 @@
 # 0028. Renew machine certificates automatically over the agent's own connection
 
-- **Status:** Proposed (built; mixed-machine verification pending, with 0027)
+- **Status:** Proposed (built; renewal by hand verified live across a Mac and a Linux machine with 0027, 2026-12-20; automatic renewal, on day 20, is tested with a clock, not live)
 - **Date:** 2026-11-26
 - **Deciders:** Krishnanand
 - **Builds on:** [0026](0026-agent-https-transport.md) (mTLS transport), [0027](0027-agent-enrollment-and-credentials.md)

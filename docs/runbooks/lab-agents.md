@@ -2,7 +2,8 @@
 
 This implements the first network-agent part of Phase 2 ([ADR-0027](../adr/0027-agent-enrollment-and-credentials.md)).
 Local TLS tests cover enrollment, reconnects, renewal and revocation, on SQLite and (in CI) on Postgres.
-Verification across real mixed Mac/Linux machines is pending. Notebooks and endpoints on every joined machine open from
+All of it was verified live on 2026-12-20 between a Mac and a Linux machine, each as the control plane:
+enrollment, notebooks and endpoints through the relay, renewal by hand, and revocation. Notebooks and endpoints on every joined machine open from
 the dashboard through the control plane: each agent keeps a relay to it over the same listener, with
 nothing to configure and no port opened on the worker ([ADR-0035](../adr/0035-relay-to-other-machines.md)).
 They open in a browser on the control-plane host, and from any other computer once you give workloads

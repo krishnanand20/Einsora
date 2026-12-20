@@ -1,6 +1,6 @@
 # 0027. Enroll machines with regional tokens and persistent credentials
 
-- **Status:** Proposed (implemented; mixed-machine verification pending)
+- **Status:** Proposed (implemented; verified live across a Mac and a Linux machine, each as the control plane, 2026-12-20)
 - **Date:** 2026-11-04
 - **Builds on:** [0016](0016-agent-protocol-and-machine-placement.md), [0026](0026-agent-https-transport.md)
 
