@@ -28,7 +28,7 @@ var tenants = []seedTenant{
 		"apple-silicon-8gb": 1, "apple-silicon-16gb": 1, "apple-silicon-32gb": 1, "apple-silicon-64gb": 1, "apple-silicon-128gb": 1,
 		"nvidia-4gb": 1, "nvidia-6gb": 1, "nvidia-8gb": 1, "nvidia-12gb": 1, "nvidia-16gb": 1,
 		"nvidia-24gb": 1, "nvidia-32gb": 1, "nvidia-48gb": 1, "nvidia-80gb": 1, "nvidia-96gb": 1,
-		"cpu-2c-8g": 4, "cpu-4c-16g": 2, "cpu-16c-64g": 1,
+		"cpu-2c-4g": 4, "cpu-2c-8g": 4, "cpu-4c-16g": 2, "cpu-16c-64g": 1,
 	}},
 }
 

@@ -21,7 +21,7 @@ upstream vLLM image.
 - **Apple Silicon classes** are sized by unified memory (`apple-silicon-8gb` to `apple-silicon-128gb`), because memory decides which models fit; one unit is the whole GPU of one Mac. They're for machines' owners only (rule 4). **CPU classes** are sized by vCPUs and memory (`cpu-4c-16g`, `cpu-16c-64g`).
 - **Images list runtimes in order of preference**, and a workload uses the first supporting its class's accelerator and, on an agent, its driver:
   - endpoints: the image decides the model format. `openai-endpoint` (safetensors): vLLM on NVIDIA, MLX on Apple. `gguf-endpoint` (GGUF, [ADR-0022](../docs/adr/0022-llama-cpp-endpoints.md)): llama.cpp on Apple (Metal), NVIDIA, and CPU; on agents only, since no Kubernetes runtime serves GGUF
-  - notebooks (`pytorch-notebook`): the CUDA container on NVIDIA and CPU, and a uv-managed environment with PyTorch on Macs for both Apple and explicitly selected CPU classes. That environment's lock file, with hashes, is `controlplane/internal/agent/drivers/macosnative/envs/jupyterlab-pytorch-mps.txt`, embedded in the binary; its header says how to regenerate it.
+  - notebooks (`pytorch-notebook`): a container with PyTorch's CUDA 12.8 build on NVIDIA (GPUs from Turing on, compute capability 7.5, on amd64; A100, Hopper, and Blackwell on arm64), and with its CPU build on CPU, both for amd64 and arm64, with the same packages and versions, from hash-checked locks (`images/containers/pytorch-notebook/requirements-*.txt`), and a uv-managed environment with PyTorch on Macs for both Apple and explicitly selected CPU classes. That environment's lock file, with hashes, is `controlplane/internal/agent/drivers/macosnative/envs/jupyterlab-pytorch-mps.txt`, embedded in the binary; its header says how to regenerate it.
   - VMs (`ubuntu-24.04-cuda`): NVIDIA passthrough today; macOS guests (Virtualization framework) arrive with the `macos-vz` driver
 - An endpoint runtime names its `server` and the `model_format` it loads: `safetensors` or `gguf`. A runtime runs only with a driver that serves its format and checks each model with `einsora-ml validate` in it first (rule 6): GGUF on `docker` and `macos-native`, never on Kubernetes. A GGUF model is named by one quantization, as in `hf://org/model-GGUF:Q4_K_M`.
 - A runtime's `ref` is what the backend runs: a CDI DataSource, container image, or KServe ServingRuntime on Kubernetes, or a name the node agent's driver understands (`macos-native`: `jupyterlab-pytorch-mps`, an environment whose lock is embedded in the binary). The optional `driver_refs` map names the supported agent drivers and their refs, such as `docker: <pinned image>` and `macos-native: jupyterlab-pytorch-mps`. A driver absent from a nonempty map cannot use that runtime. Without a map, legacy refs still work; `container_ref` is the older Docker override. The API shows accelerators and server, never runtime refs or the driver map.
@@ -46,11 +46,13 @@ Rules for images in user workloads:
 From the repository root, on an already configured Linux Docker host:
 
 ```bash
-docker build -f images/containers/pytorch-notebook/Dockerfile -t ghcr.io/krishnanand20/einsora-pytorch-notebook:0.1.0 .
+docker build -f images/containers/pytorch-notebook/Dockerfile -t ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0 .
+docker build -f images/containers/pytorch-notebook/Dockerfile --build-arg VARIANT=cuda \
+  -t ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0-cuda .  # for NVIDIA
 docker build -f images/containers/vllm-endpoint/Dockerfile -t ghcr.io/krishnanand20/einsora-vllm-endpoint:0.1.0 .
-docker build -f images/containers/llama-endpoint/Dockerfile -t ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.0 .
+docker build -f images/containers/llama-endpoint/Dockerfile -t ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.1 .
 docker build -f images/containers/llama-endpoint/Dockerfile --build-arg VARIANT=cuda \
-  -t ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.0-cuda .   # for NVIDIA
+  -t ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.1-cuda .   # for NVIDIA
 ```
 
 These are local tags matching `images/catalog.yaml`, not published images. Change the catalog refs
@@ -64,9 +66,10 @@ regenerate it. The CUDA base is several GB; build with BuildKit (Docker's defaul
 policy archive read-only; regenerate it with `python3 ml/scripts/bundle_native.py` after ML source
 changes. Container commands and auth are set by the driver, overriding image defaults.
 
-CPU notebooks use the same notebook image with runc and no GPU device request. NVIDIA workloads
+CPU notebooks use the notebook image's CPU variant with runc and no GPU device request. NVIDIA workloads
 require the NVIDIA container runtime and physical GPU UUID discovery. CPU model endpoints run
-llama.cpp in the CPU image with no GPU device request. Live Linux/CUDA validation is pending.
+llama.cpp in the CPU image with no GPU device request. Verified live on Linux (arm64) on CPU; live
+CUDA validation is pending.
 
 On Macs, an explicitly selected CPU notebook uses the same pinned environment as a Metal notebook.
 It runs CPU tensor operations normally, but arbitrary native code can still use Metal. The

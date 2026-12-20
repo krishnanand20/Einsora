@@ -53,7 +53,7 @@ func TestDescribeAnyModelClassNamesTheMachinesCards(t *testing.T) {
 
 func TestDescribeCPURuntimeForNativeAndDocker(t *testing.T) {
 	h := &Hub{catalog: testutil.Catalog(t)}
-	for driver, ref := range map[string]string{domain.DriverMacOSNative: "jupyterlab-pytorch-mps", domain.DriverDocker: "ghcr.io/krishnanand20/einsora-pytorch-notebook:0.1.0"} {
+	for driver, ref := range map[string]string{domain.DriverMacOSNative: "jupyterlab-pytorch-mps", domain.DriverDocker: "ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0"} {
 		w := domain.Workload{ImageID: "pytorch-notebook", PlacedClass: "cpu-2c-8g", GPUCount: 1, Driver: driver}
 		var d protocol.Desired
 		if err := h.describe(&d, w, domain.Machine{}); err != nil {

@@ -342,11 +342,9 @@ func TestClassesFitTheMachinesThatHaveThem(t *testing.T) {
 		"nvidia-96gb": {128, 24, true}, "rtx4090-24gb": {32, 16, true}, "l40s-48gb": {64, 16, true},
 		"a100-80gb": {128, 32, true}, "apple-silicon-8gb": {8, 8, false}, "apple-silicon-16gb": {16, 8, false},
 		"apple-silicon-32gb": {32, 8, false}, "apple-silicon-64gb": {64, 10, false}, "apple-silicon-128gb": {128, 16, false},
+		"cpu-2c-4g": {8, 4, true}, "cpu-2c-8g": {16, 4, true}, "cpu-4c-16g": {32, 8, true}, "cpu-16c-64g": {128, 24, true},
 	}
 	for _, g := range c.GPUClasses {
-		if g.Accelerator == domain.AcceleratorCPU {
-			continue
-		}
 		m, ok := typical[g.ID]
 		if !ok {
 			t.Errorf("class %s: say what machine it must fit", g.ID)
@@ -417,15 +415,16 @@ func TestRuntimeSelectionIncludesDriver(t *testing.T) {
 		accel       domain.AcceleratorKind
 		driver, ref string
 	}{
-		{"pytorch-notebook", domain.AcceleratorCPU, "", "ghcr.io/krishnanand20/einsora-pytorch-notebook:0.1.0"},
-		{"pytorch-notebook", domain.AcceleratorCPU, domain.DriverDocker, "ghcr.io/krishnanand20/einsora-pytorch-notebook:0.1.0"},
+		{"pytorch-notebook", domain.AcceleratorCPU, "", "ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0"},
+		{"pytorch-notebook", domain.AcceleratorCPU, domain.DriverDocker, "ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0"},
 		{"pytorch-notebook", domain.AcceleratorCPU, domain.DriverMacOSNative, "jupyterlab-pytorch-mps"},
 		{"pytorch-notebook", domain.AcceleratorNVIDIA, domain.DriverMacOSNative, ""},
+		{"pytorch-notebook", domain.AcceleratorNVIDIA, domain.DriverDocker, "ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0-cuda"},
 		{"pytorch-notebook", domain.AcceleratorCPU, domain.DriverMacOSContainer, ""},
 		{"openai-endpoint", domain.AcceleratorNVIDIA, domain.DriverDocker, "ghcr.io/krishnanand20/einsora-vllm-endpoint:0.1.0"},
 		{"openai-endpoint", domain.AcceleratorNVIDIA, "", "einsora-vllm"},
-		{"gguf-endpoint", domain.AcceleratorNVIDIA, domain.DriverDocker, "ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.0-cuda"},
-		{"gguf-endpoint", domain.AcceleratorCPU, domain.DriverDocker, "ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.0"},
+		{"gguf-endpoint", domain.AcceleratorNVIDIA, domain.DriverDocker, "ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.1-cuda"},
+		{"gguf-endpoint", domain.AcceleratorCPU, domain.DriverDocker, "ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.1"},
 		{"gguf-endpoint", domain.AcceleratorApple, domain.DriverMacOSNative, "llama-server"},
 		{"gguf-endpoint", domain.AcceleratorCPU, domain.DriverMacOSNative, "llama-server"},
 		{"gguf-endpoint", domain.AcceleratorApple, domain.DriverDocker, ""},

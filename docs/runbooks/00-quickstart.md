@@ -10,8 +10,8 @@
 | Machine | Minimum | For bigger models |
 |---|---|---|
 | Mac | Apple Silicon (M1 or newer), macOS 14+, 8 GB unified memory (16 GB or more for most models), 30 GB free disk | 64 GB+ unified memory |
-| Linux + NVIDIA | Ubuntu 22.04+ (or similar), any NVIDIA GPU with 4 GB or more, NVIDIA driver installed, Docker with the NVIDIA container toolkit, 16 GB RAM | A GPU with 24 GB+ VRAM, in a machine with 32 GB+ RAM |
-| Linux, CPU only | Any 64-bit Linux with Docker, 16 GB RAM | — |
+| Linux + NVIDIA | Ubuntu 22.04+ (or similar), any NVIDIA GPU with 4 GB or more (PyTorch notebooks need a GTX 16-series, RTX 20-series, or newer), NVIDIA driver 525 or newer (570 or newer for RTX 50-series), Docker with the NVIDIA container toolkit, 16 GB RAM | A GPU with 24 GB+ VRAM, in a machine with 32 GB+ RAM |
+| Linux, CPU only | Any 64-bit Linux with Docker, 8 GB RAM | 16 GB+ RAM |
 
 ## Install
 
@@ -245,7 +245,7 @@ and the timeline says so.
 ```bash
 cd controlplane
 EINSORA_CLUSTER_BACKEND=agent EINSORA_AGENT_DRIVERS=sim EINSORA_MACHINE_OWNER=internal go run ./cmd/einsora dev
-# in another terminal: a notebook on this Mac's GPU (use the tier its memory holds, or a CPU class such as cpu-2c-8g)
+# in another terminal: a notebook on this Mac's GPU (use the tier its memory holds, or a CPU class such as cpu-2c-4g)
 export EINSORA_DEV_TENANT=internal
 go run ./cmd/einsora launch notebook nb -image pytorch-notebook -class apple-silicon-32gb
 go run ./cmd/einsora events nb   # admitted: 1 × apple-silicon-32gb on <this machine> with sim
@@ -383,9 +383,13 @@ go run ./cmd/einsora setup -email you@example.com   # once
 go run ./cmd/einsora dev                            # then `make web-dev` from the repo root
 ```
 
-Sign in as the owner and launch a notebook on an available **CPU** class or a class matching the
-NVIDIA GPU's exact catalog model. If no NVIDIA runtime is usable, only CPU is advertised: a GPU
-request waits and is never silently converted to CPU. An NVIDIA model endpoint uses the same API
+Sign in as the owner and launch a notebook on an available **CPU** class or the class the machine's
+NVIDIA GPU runs as (`einsora machines` shows it; [ADR-0044](../adr/0044-every-detected-gpu-gets-a-class.md)). If no NVIDIA runtime is usable, only CPU is advertised: a GPU
+request waits and is never silently converted to CPU. NVIDIA notebooks run the `-cuda` image, with
+PyTorch's CUDA 12.8 build (its wheels bring CUDA's libraries, so the host needs only its NVIDIA driver
+and the container toolkit). That build runs on GPUs from Turing on (compute capability 7.5: GTX 16-series,
+RTX 20-series, T4, and newer) on amd64, and on A100, Hopper, and Blackwell GPUs on arm64; on an older
+GPU, such as a GTX 10-series, PyTorch says it can't use it. An NVIDIA model endpoint uses the same API
 connection and local API-token flow as the Mac example, with a vLLM-supported safetensors model
 such as `hf://Qwen/Qwen2.5-0.5B-Instruct`. Only the validated local snapshot is loaded. A GGUF
 endpoint, on NVIDIA or a CPU class, runs the `einsora-llama-endpoint` image (`-cuda` for NVIDIA) with
@@ -410,13 +414,14 @@ access, file persistence across stop/start, and cleanup:
 
 ```bash
 cd controlplane
-EINSORA_TEST_DOCKER_NOTEBOOK_IMAGE=ghcr.io/krishnanand20/einsora-pytorch-notebook:0.1.0 \
+EINSORA_TEST_DOCKER_NOTEBOOK_IMAGE=ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0 \
   go test ./internal/agent/drivers/docker -run TestRealDockerNotebook -count=1 -v
 ```
 
 This test creates and removes only its own workload on the existing daemon. The regular Go suite
 uses a local Engine API fixture to test cancellation, ownership, cgroup refusal, exact GPU UUID
-reservations, and recovery, without Docker or a GPU.
+reservations, and recovery, without Docker or a GPU, and decodes a real Docker Engine answer, so a
+field typed unlike Docker's fails on any machine.
 
 On a Mac with an existing driver-built Jupyter environment, the optional notebook integration test
 checks real sandboxed kernels over IPC on both CPU and Metal, without downloading packages:

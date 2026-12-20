@@ -87,6 +87,7 @@ record what you verified here:
 | kube-prometheus-stack | 75.15.1 | — |
 | Loki / Alloy | 6.35.0 / 1.2.0 | — |
 | vLLM image | v0.10.0 | — |
+| Notebook image (`images/containers/pytorch-notebook`) | 0.2.0-cuda (PyTorch 2.11.0, CUDA 12.8) | — |
 
 Check upgrade compatibility in pairs: Cilium with Gateway API, the GPU Operator with the driver
 and kernel, KubeVirt with CDI, and KServe with cert-manager.

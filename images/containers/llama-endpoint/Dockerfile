@@ -2,9 +2,9 @@
 # The GGUF endpoint image (ADR-0022): llama.cpp's own server image at v0.5.0 (build b11146), pinned
 # by digest, plus the Python worker's dependencies, pinned by hash. Build from the repository root,
 # once per variant:
-#   docker build -f images/containers/llama-endpoint/Dockerfile -t ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.0 .
+#   docker build -f images/containers/llama-endpoint/Dockerfile -t ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.1 .
 #   docker build -f images/containers/llama-endpoint/Dockerfile --build-arg VARIANT=cuda \
-#     -t ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.0-cuda .
+#     -t ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.1-cuda .
 # The driver supplies its bundled ML policy read-only and starts einsora_ml.llama_server, which
 # validates a GGUF model before execing /app/llama-server offline on a Unix socket.
 ARG VARIANT=cpu
@@ -24,6 +24,8 @@ RUN apt-get update \
  && /opt/einsora/venv/bin/pip install --no-cache-dir --require-hashes --only-binary :all: -r /tmp/requirements.txt \
  && rm /tmp/requirements.txt
 ENV PATH=/opt/einsora/venv/bin:$PATH
+# llama.cpp's libraries are in /app, which its image finds only from that directory; workloads run in /work.
+ENV LD_LIBRARY_PATH=/app${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 
 # The server listens on a Unix socket only, so the base image's TCP health check can't pass; the
 # agent checks /health on the socket instead.

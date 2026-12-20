@@ -209,6 +209,14 @@ gpu_classes:
 
   # CPU-only sizes, for data prep, small models, and opt-in fallback when GPUs are busy (ADR-0010).
   # gpu_count counts units of this size. CPU inference is roughly 10-50x slower than a GPU.
+  # cpu-2c-4g fits an 8 GB Linux PC, whose agent offers about 5.8 GiB.
+  - id: cpu-2c-4g
+    display_name: CPU, 2 vCPUs and 4 GiB
+    accelerator: cpu
+    vram_gb: 0
+    vcpus_per_gpu: 2
+    memory_gib_per_gpu: 4
+
   - id: cpu-2c-8g
     display_name: CPU, 2 vCPUs and 8 GiB
     accelerator: cpu
@@ -249,10 +257,14 @@ images:
     kind: notebook
     description: JupyterLab with PyTorch, on CUDA, Metal, or CPU. Your work directory persists across restarts.
     runtimes:
-      - accelerators: [nvidia, cpu]
-        ref: ghcr.io/krishnanand20/einsora-pytorch-notebook:0.1.0 # container image (images/containers/)
+      - accelerators: [nvidia]
+        ref: ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0-cuda # container image (images/containers/): PyTorch's CUDA 12.8 build, amd64 and arm64
         driver_refs:
-          docker: ghcr.io/krishnanand20/einsora-pytorch-notebook:0.1.0
+          docker: ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0-cuda
+      - accelerators: [cpu]
+        ref: ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0 # PyTorch's CPU build, amd64 and arm64
+        driver_refs:
+          docker: ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0
           macos-native: jupyterlab-pytorch-mps
       - accelerators: [apple]
         ref: jupyterlab-pytorch-mps # pinned native environment (ADR-0017)
@@ -292,11 +304,11 @@ images:
         model_format: gguf
         ref: llama-server
         driver_refs:
-          docker: ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.0-cuda # images/containers/llama-endpoint/
+          docker: ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.1-cuda # images/containers/llama-endpoint/
       - accelerators: [apple, cpu]
         server: llama.cpp
         model_format: gguf
         ref: llama-server
         driver_refs:
           macos-native: llama-server # pinned llama.cpp release, checked by SHA-256 (ADR-0022)
-          docker: ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.0
+          docker: ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.1

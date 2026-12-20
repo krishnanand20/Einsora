@@ -1,0 +1,16 @@
+# The notebook image's Python (Dockerfile): JupyterLab with PyTorch, at the versions the Mac's
+# notebook environment has (jupyterlab-pytorch-mps.in). One lock per variant and architecture, with
+# hashes, wheels only. PyTorch's own packages come from its index for the variant (uv's
+# --torch-backend: cpu, or cu128 for NVIDIA, whose wheels bring CUDA 12.8's libraries, so the host
+# needs only its NVIDIA driver, and run on compute capability 7.5 and newer on amd64, 8.0 and newer
+# on arm64); the rest come from PyPI. Each lock notes where each package is
+# from. Regenerate all four from this directory with:
+#   for v in cpu:cpu cuda:cu128; do for a in amd64:x86_64 arm64:aarch64; do
+#     uv pip compile requirements.in --python-version 3.12 --python-platform ${a#*:}-manylinux_2_28 \
+#       --torch-backend ${v#*:} --only-binary :all: --generate-hashes --emit-index-annotation \
+#       --no-header -o requirements-${v%%:*}-${a%%:*}.txt; done; done
+jupyterlab==4.6.5
+ipykernel==7.4.0
+ipywidgets
+torch==2.11.0
+numpy==2.5.4
