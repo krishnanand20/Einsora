@@ -199,27 +199,37 @@ func keepsDriver(w domain.Workload) bool {
 // accelerator with isolation the trust matrix allows for w's tenant on this machine. A workload
 // that keeps its driver gets only that one.
 func (s *slot) driverFor(w domain.Workload, g catalog.GPUClass) (string, bool) {
-	img, ok := s.cat.Image(w.ImageID)
-	if !ok {
-		return "", false
-	}
 	for _, d := range s.drivers {
-		if keepsDriver(w) && d.Name != w.Driver {
-			continue
-		}
-		spec, ok := domain.LookupDriver(d.Name)
-		if !ok || !slices.Contains(spec.Kinds, w.Kind) || !slices.Contains(spec.Accelerators, g.Accelerator) ||
-			!slices.Contains(d.Accelerators, g.Accelerator) {
-			continue
-		}
-		if _, ok := img.LaunchRuntime(g.Accelerator, d.Name); !ok {
-			continue
-		}
-		if s.m.CheckPlacement(w, d.Name) == nil {
+		if slices.Contains(d.Accelerators, g.Accelerator) && s.suits(d.Name, w, g) {
 			return d.Name, true
 		}
 	}
 	return "", false
+}
+
+// driverDown reports whether s has a driver for w that can't run anything now, such as while its
+// machine's libvirt is stopped.
+func (s *slot) driverDown(w domain.Workload, g catalog.GPUClass) bool {
+	return slices.ContainsFunc(s.drivers, func(d cluster.Driver) bool { return len(d.Accelerators) == 0 && s.suits(d.Name, w, g) })
+}
+
+// suits reports whether w could run on g with s's driver of that name, whatever it offers now.
+func (s *slot) suits(driver string, w domain.Workload, g catalog.GPUClass) bool {
+	if keepsDriver(w) && driver != w.Driver {
+		return false
+	}
+	spec, ok := domain.LookupDriver(driver)
+	if !ok || !slices.Contains(spec.Kinds, w.Kind) || !slices.Contains(spec.Accelerators, g.Accelerator) {
+		return false
+	}
+	img, ok := s.cat.Image(w.ImageID)
+	if !ok {
+		return false
+	}
+	if _, ok := img.LaunchRuntime(g.Accelerator, driver); !ok {
+		return false
+	}
+	return s.m.CheckPlacement(w, driver) == nil
 }
 
 // choose finds where w can run now on class g. If it can't, it says why, from a fixed vocabulary,
@@ -237,12 +247,13 @@ func (p *pool) choose(w domain.Workload, g catalog.GPUClass) (placement, int, st
 	if diskBound && len(candidates) == 0 {
 		return placement{}, 0, "waiting for its machine to come online: its disk is there", false
 	}
-	free, eligible, driverFound := 0, false, false
+	free, eligible, driverFound, driverDown := 0, false, false, false
 	var shared placement // the first machine with room that already runs another of its endpoint's replicas
 	sharedFree := -1
 	for _, s := range candidates {
 		driver, ok := s.driverFor(w, g)
 		driverFound = driverFound || ok
+		driverDown = driverDown || s.driverDown(w, g)
 		if !ok || !s.offers(g) {
 			continue
 		}
@@ -270,6 +281,8 @@ func (p *pool) choose(w domain.Workload, g catalog.GPUClass) (placement, int, st
 		return placement{}, 0, fmt.Sprintf("waiting for its machine to offer the %s driver again: its disk is there", w.Driver), false
 	case !eligible && diskBound:
 		return placement{}, 0, fmt.Sprintf("waiting for its machine to offer %s again: its disk is there", g.ID), false
+	case !eligible && !driverFound && driverDown:
+		return placement{}, 0, fmt.Sprintf("waiting for a machine that can run %s on %s: none here can right now; their logs say why", plural(w.Kind), g.ID), false
 	case !eligible && len(candidates) > 0 && !driverFound:
 		return placement{}, 0, fmt.Sprintf("waiting for a machine with a driver that runs %s on %s: none here has one yet", plural(w.Kind), g.ID), false
 	case !eligible:

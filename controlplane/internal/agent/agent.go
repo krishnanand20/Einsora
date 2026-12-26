@@ -35,7 +35,9 @@ import (
 type Driver interface {
 	// Name is the driver's name in domain.LookupDriver.
 	Name() string
-	// Accelerators are the kinds this driver can use on this machine.
+	// Accelerators are the kinds this driver can use on this machine now: none while it can't run
+	// anything, such as while what it drives is stopped. Asked at every sync, so it answers at once.
+	// Run can still be called then, for a workload placed here just before: it waits.
 	Accelerators() []domain.AcceleratorKind
 	// Run starts the workload d describes, creating it if needed. Idempotent.
 	Run(ctx context.Context, d protocol.Desired) error
@@ -59,7 +61,7 @@ type Agent struct {
 	log       *slog.Logger
 
 	mu       sync.Mutex
-	inv      protocol.Inventory // the last detected
+	inv      protocol.Inventory // the machine as last detected, without its drivers
 	invAt    time.Time
 	invSent  protocol.Inventory            // the last the control plane received
 	refused  map[uuid.UUID]protocol.Status // given but not run, reported until the next desired state
@@ -266,29 +268,29 @@ func (a *Agent) Sync(ctx context.Context, gen uint64, sendInventory bool) (proto
 	return resp, err
 }
 
-// detect refreshes the inventory every few minutes and reports whether it changed.
+// detect returns the inventory, and whether it changed since the control plane received it. The
+// machine is looked at again every few minutes, and what its drivers offer every time.
 func (a *Agent) detect(ctx context.Context) (protocol.Inventory, bool, error) {
 	a.mu.Lock()
-	cached, at := a.inv, a.invAt
+	inv, at := a.inv, a.invAt
 	a.mu.Unlock()
-	if !at.IsZero() && time.Since(at) < inventoryEvery {
+	if at.IsZero() || time.Since(at) >= inventoryEvery {
+		var err error
+		if inv, err = a.inventory(ctx); err != nil {
+			return protocol.Inventory{}, false, err
+		}
+		inv.AgentVersion = a.version
 		a.mu.Lock()
-		defer a.mu.Unlock()
-		return cached, !reflect.DeepEqual(cached, a.invSent), nil
+		a.inv, a.invAt = inv, time.Now()
+		a.mu.Unlock()
 	}
-	inv, err := a.inventory(ctx)
-	if err != nil {
-		return protocol.Inventory{}, false, err
-	}
-	inv.AgentVersion = a.version
+	inv.Drivers = nil
 	for _, d := range a.drivers {
 		inv.Drivers = append(inv.Drivers, protocol.Driver{Name: d.Name(), Accelerators: d.Accelerators()})
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	changed := !reflect.DeepEqual(inv, a.invSent)
-	a.inv, a.invAt = inv, time.Now()
-	return inv, changed, nil
+	return inv, !reflect.DeepEqual(inv, a.invSent), nil
 }
 
 // held is one workload a driver has. others are further drivers holding the same ID, which
@@ -470,7 +472,13 @@ func (a *Agent) Apply(ctx context.Context, desired []protocol.Desired) bool {
 			}
 			continue
 		}
-		if !slices.Contains(drv.Accelerators(), d.Accelerator) || !slices.Contains(spec.Kinds, d.Kind) {
+		offers := drv.Accelerators()
+		if len(offers) == 0 {
+			// It was placed here just before the driver stopped being able to run anything, as while
+			// libvirt restarts. The driver takes it all the same, and starts it once it can.
+			offers = spec.Accelerators
+		}
+		if !slices.Contains(offers, d.Accelerator) || !slices.Contains(spec.Kinds, d.Kind) {
 			refuse(d.ID, protocol.StateFailed, protocol.CodeInvalid)
 			continue
 		}

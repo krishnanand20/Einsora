@@ -64,7 +64,7 @@ func (f *fakeVirt) setFail(what string, err error) {
 func (f *fakeVirt) away(is bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, call := range []string{"domains", "domain", "startDomain", "shutdownDomain", "destroyDomain", "resumeDomain", "undefineDomain", "startNetwork",
+	for _, call := range []string{"check", "domains", "domain", "startDomain", "shutdownDomain", "destroyDomain", "resumeDomain", "undefineDomain", "startNetwork",
 		"removeNetwork", "defineFilter", "preparePool", "poolFree", "volume", "createVolume", "upload", "removeVolume"} {
 		delete(f.fail, call)
 		if is {
@@ -96,6 +96,12 @@ func (f *fakeVirt) with(do func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	do()
+}
+
+func (f *fakeVirt) check(context.Context) error {
+	done, err := f.on("check")
+	defer done()
+	return err
 }
 
 func (f *fakeVirt) domains(_ context.Context, prefix string) ([]domainInfo, error) {

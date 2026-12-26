@@ -180,7 +180,7 @@ vocabulary, never from raw runtime messages, and `service.CleanReason` cleans ev
 | queued, with fallbacks to wait for | `waiting for l40s-48gb capacity: requested 1 GPU(s), not enough free right now; it accepts a100-80gb or cpu-4c-16g after waiting 10m0s` |
 | admitted on a fallback | `admitted: 1 × a100-80gb; on a fallback it accepted, as l40s-48gb had no room for 10m0s`, after any fallbacks it skipped (`; cpu-4c-16g has no room`) |
 | no fallback could be used (note) | `none of its fallbacks can be used yet: a100-80gb has no room; cpu-4c-16g would take the team or its creator past their cpu-4c-16g limit; still waiting for l40s-48gb or one of them` |
-| queued (no machine) | `waiting for a machine that can run apple-silicon-32gb to come online`, `waiting for a machine with a driver that runs notebooks on cpu-4c-16g: none here has one yet`, or `waiting for its machine to come online: its disk is there` |
+| queued (no machine) | `waiting for a machine that can run apple-silicon-32gb to come online`, `waiting for a machine with a driver that runs notebooks on cpu-4c-16g: none here has one yet`, `waiting for a machine that can run VMs on cpu-2c-4g: none here can right now; their logs say why`, or `waiting for its machine to come online: its disk is there` |
 | machine offline (note) | `its machine is offline; waiting for it to reconnect` |
 | what an agent reports | A fixed reason per code: `starting on its machine`, `waiting for its machine's GPU to be free`, `it ran out of memory`, and so on; an unknown code reads `its machine reported a problem` |
 | retrying (note) | `couldn't start it on the runtime; retrying. The operator's log has the details under this workload's ID.` |

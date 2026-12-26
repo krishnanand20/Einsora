@@ -1,6 +1,6 @@
 # 0045. Run VMs on Linux machines with libvirt
 
-- **Status:** Proposed (roadmap Phase 2; CPU VMs built, booted on arm64 only so far)
+- **Status:** Proposed (roadmap Phase 2; CPU VMs built, and booted on arm64 and x86-64)
 - **Date:** 2026-12-25
 - **Deciders:** Krishnanand
 - **Builds on:** ADR-0013 (drivers), ADR-0014 (protecting hosts), ADR-0016 (the agent), ADR-0018 (the Docker driver)
@@ -63,12 +63,14 @@ disk; a restarted agent finds its running VMs; an attempt never starts twice. St
 shut down and turns it off after a minute. A VM shut down from inside has stopped by itself. A missing
 disk is reported, never replaced by an empty one.
 
-**When libvirt is away** (stopped, updated, or broken), VMs carry on without it, so they're never
-reported gone: their status is that the machine can't check on them, what was asked of them waits, and
-the machine's other workloads aren't affected. An agent that starts without a working libvirt still has
-the driver if there are VMs here. A running VM's timeline says when it isn't running normally (its
-machine's disk is full, someone paused it there, or it can't be checked) once that has lasted 20 seconds,
-and when it's over. Its usage is accounted meanwhile, since it holds its machine's memory (rule 5).
+**When libvirt is away** (stopped, updated, or broken), VMs carry on without it, so they're never reported
+gone: their status is that the machine can't check on them, what was asked of them waits, and the machine's
+other workloads aren't affected. An agent that starts without a working libvirt still has the driver if
+there are VMs here. Until libvirt answers and passes the KVM check again, the driver offers nothing, so no
+new VM is placed there; one placed just before waits, for as long as any VM may take to start. A running
+VM's timeline says when it isn't running normally (its machine's disk is full, someone paused it there, or
+it can't be checked) once that has lasted 20 seconds, and when it's over. Its usage is accounted meanwhile,
+since it holds its machine's memory (rule 5).
 
 ## Consequences
 

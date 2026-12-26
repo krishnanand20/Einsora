@@ -440,8 +440,8 @@ EINSORA_TEST_NATIVE_ENV=/absolute/path/to/native/envs/jupyterlab-pytorch-mps-<ha
 
 The `libvirt` driver runs Ubuntu 24.04 VMs with KVM on CPU classes, for you and for invited teams
 ([ADR-0045](../adr/0045-linux-vms-with-libvirt.md)). A VM reaches the internet, but not its host, the
-networks its host is on, or cloud metadata. Verified on Ubuntu 24.04 on arm64; on x86-64 nobody has booted one yet, so please
-report how it goes. GPU passthrough isn't built.
+networks its host is on, or cloud metadata. Verified on Ubuntu 24.04, on arm64 and x86-64.
+GPU passthrough isn't built.
 
 **1. Check for KVM.** `ls /dev/kvm` must list it. If it doesn't, turn on virtualization (Intel VT-x or AMD-V)
 in the firmware; on a cloud machine, it needs nested virtualization. Einsora never runs VMs under emulation.
@@ -482,7 +482,7 @@ ssh -o ProxyCommand="nc -U <socket>" ubuntu@dev     # nc is netcat-openbsd
 You're `ubuntu`, with `sudo`. Stopping a VM shuts it down, or turns it off after a minute, and keeps its
 disk; deleting it deletes the disk. If you shut it down from inside, its timeline says it stopped by itself:
 start it again from Einsora. While libvirt is stopped or being updated, VMs carry on, and Einsora says it can't
-check on them; what you ask of them is done once it's back.
+check on them; what you ask of them is done once it's back. No new VM is placed on that machine meanwhile.
 
 **Where its disk goes.** VM disks are in a libvirt storage pool named `einsora`, in
 `/var/lib/libvirt/images/einsora`. They grow as they're written, up to the image's size (40 GiB), so a machine

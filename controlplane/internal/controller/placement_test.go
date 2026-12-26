@@ -217,6 +217,37 @@ func TestDriversStickToTheirData(t *testing.T) {
 	}
 }
 
+// A machine whose driver can't run anything now, such as while its libvirt is stopped, gets nothing
+// new, and the reason says so rather than that no machine has the driver.
+func TestADriverThatOffersNothingNow(t *testing.T) {
+	cat := testutil.Catalog(t)
+	f := machines()
+	cpu, _ := cat.GPUClass("cpu-2c-4g")
+	vm := domain.Workload{ID: uuid.New(), TenantID: f.pc.TenantID, Region: domain.RegionLocal, Kind: domain.KindVM, ImageID: "ubuntu-24.04", GPUClass: cpu.ID, GPUCount: 1}
+	stopped := vm
+	stopped.MachineID, stopped.Driver = f.pc.ID, domain.DriverLibvirt
+	notebook := vm
+	notebook.Kind, notebook.ImageID = domain.KindNotebook, "pytorch-notebook"
+	for _, c := range []struct {
+		name   string
+		w      domain.Workload
+		offers []domain.AcceleratorKind
+		want   string // empty: placed
+	}{
+		{"a new VM", vm, []domain.AcceleratorKind{domain.AcceleratorCPU}, ""},
+		{"a new VM, and libvirt is down", vm, nil, "waiting for a machine that can run VMs on cpu-2c-4g: none here can right now; their logs say why"},
+		{"a stopped VM, and libvirt is down", stopped, nil, "waiting for its machine to offer the libvirt driver again: its disk is there"},
+		{"a notebook, which libvirt never runs", notebook, nil, "waiting for a machine with a driver that runs notebooks on cpu-2c-4g: none here has one yet"},
+	} {
+		capacity := cluster.Capacity{Machines: []cluster.MachineCapacity{{ID: f.pc.ID, VCPUs: 16, MemoryMiB: 64 << 10,
+			Drivers: []cluster.Driver{{Name: domain.DriverLibvirt, Accelerators: c.offers}}}}}
+		_, _, why, ok := newPool(cat, capacity, []domain.Machine{f.pc}, nil).choose(c.w, cpu)
+		if ok != (c.want == "") || why != c.want {
+			t.Errorf("%s: placed %v, %q; want %q", c.name, ok, why, c.want)
+		}
+	}
+}
+
 // The macOS licence allows two macOS VMs per Mac.
 func TestDriverLimitsPerMachine(t *testing.T) {
 	cat := testutil.Catalog(t)

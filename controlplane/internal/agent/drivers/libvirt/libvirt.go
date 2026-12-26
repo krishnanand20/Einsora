@@ -104,8 +104,8 @@ type Driver struct {
 	alloc   sync.Mutex    // choosing subnets
 	image   chan struct{} // held while a base image is fetched
 	guardMu sync.Mutex
-	guarded string // the filter libvirt has
-	away    atomic.Bool
+	guarded string                 // the filter libvirt has
+	problem atomic.Pointer[string] // why libvirt can't run VMs now, if it can't
 }
 
 // New connects to this machine's libvirt, and refuses one that can't use KVM.
@@ -132,7 +132,8 @@ func New(opts Options) (*Driver, error) {
 
 // newDriver makes a driver on hv, which unusable says is no good, if it isn't nil. Then there's no
 // driver, unless it has VMs here: without one they'd be reported gone, and deleting them would seem
-// to work while they ran on. With one they're reported as unchecked until libvirt is back.
+// to work while they ran on. With one they're reported as unchecked until libvirt is back, and it
+// offers nothing for new VMs until libvirt passes the check.
 func newDriver(opts Options, hv hypervisor, arch string, unusable error) (*Driver, error) {
 	if unusable != nil && !hasVMs(opts.Root) {
 		return nil, unusable
@@ -160,16 +161,30 @@ func newDriver(opts Options, hv hypervisor, arch string, unusable error) (*Drive
 	if opts.Log == nil {
 		opts.Log = slog.New(slog.DiscardHandler)
 	}
-	if unusable != nil {
-		opts.Log.Error("can't use libvirt, and there are VMs here; they can't be checked, stopped, or removed until it works again",
-			"err", redact.Secrets(unusable.Error()))
-	}
 	instance := sha256.Sum256([]byte(root))
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Driver{opts: opts, hv: hv, instance: hex.EncodeToString(instance[:8]), runs: runs, arch: arch,
+	d := &Driver{opts: opts, hv: hv, instance: hex.EncodeToString(instance[:8]), runs: runs, arch: arch,
 		client: &http.Client{}, images: images, dialGuest: dialVsock, addresses: machineAddresses, grace: shutdownGrace,
 		ctx: ctx, cancel: cancel, locks: map[uuid.UUID]*sync.Mutex{}, jobs: map[uuid.UUID]context.CancelFunc{},
-		bridges: map[uuid.UUID]*bridge{}, image: make(chan struct{}, 1)}, nil
+		bridges: map[uuid.UUID]*bridge{}, image: make(chan struct{}, 1)}
+	d.judge(unusable)
+	return d, nil
+}
+
+// judge records whether libvirt can run VMs now: err is why not. It logs when that changes.
+func (d *Driver) judge(err error) {
+	var now *string
+	if err != nil {
+		text := redact.Secrets(err.Error())
+		now = &text
+	}
+	was := d.problem.Swap(now)
+	switch {
+	case now != nil && (was == nil || *was != *now):
+		d.opts.Log.Warn("can't use libvirt: no VM starts here, and those here may not be checked, stopped, or removed, until it works again", "err", *now)
+	case now == nil && was != nil:
+		d.opts.Log.Info("libvirt works again")
+	}
 }
 
 // hasVMs reports whether a driver with this state directory has any workloads.
@@ -178,10 +193,28 @@ func hasVMs(root string) bool {
 	return err == nil && slices.ContainsFunc(entries, func(e os.DirEntry) bool { return uuid.Validate(e.Name()) == nil })
 }
 
+// assess decides whether libvirt can run VMs, given the error, if any, of listing them. One that
+// answers but couldn't run them before is checked again.
+func (d *Driver) assess(ctx context.Context, err error) {
+	if err == nil {
+		if d.problem.Load() == nil {
+			return
+		}
+		if err = d.hv.check(ctx); errors.Is(ctx.Err(), context.Canceled) { // nobody's asking any more
+			return
+		}
+	}
+	d.judge(err)
+}
+
 func (d *Driver) Name() string { return domain.DriverLibvirt }
 
-// Accelerators is only CPU until GPUs can be passed through (ADR-0045).
+// Accelerators is only CPU until GPUs can be passed through (ADR-0045), and nothing while libvirt
+// can't run VMs, so none are placed here meanwhile.
 func (d *Driver) Accelerators() []domain.AcceleratorKind {
+	if d.problem.Load() != nil {
+		return nil
+	}
 	return []domain.AcceleratorKind{domain.AcceleratorCPU}
 }
 
@@ -510,6 +543,9 @@ func (d *Driver) base(ctx context.Context, img image) (string, error) {
 }
 
 func (d *Driver) prepare(ctx context.Context, st state) {
+	if d.problem.Load() != nil {
+		return // it waits until libvirt can run it: the next status tries again
+	}
 	id := st.Desired.ID
 	base, err := d.base(ctx, d.images[st.Desired.Runtime.Ref][d.arch])
 	lock := d.lock(id)
@@ -762,12 +798,6 @@ func (d *Driver) Statuses(ctx context.Context) ([]protocol.Status, error) {
 	// A libvirt that's stopped, stuck, or being updated mustn't take the machine's other workloads
 	// offline with it, nor make its own VMs look gone: they carry on without it.
 	away := err != nil
-	switch was := d.away.Swap(away); {
-	case away && !was:
-		d.opts.Log.Warn("can't reach libvirt; its VMs, if any, can't be checked until it's back", "err", redact.Secrets(err.Error()))
-	case was && !away:
-		d.opts.Log.Info("libvirt is back")
-	}
 	vms := map[uuid.UUID]domainInfo{}
 	for _, info := range have {
 		vms[info.id] = info
@@ -799,6 +829,7 @@ func (d *Driver) Statuses(ctx context.Context) ([]protocol.Status, error) {
 		}
 		out = append(out, st)
 	}
+	d.assess(ctx, err)
 	return out, nil
 }
 
@@ -831,7 +862,7 @@ func (d *Driver) status(ctx context.Context, id uuid.UUID, info domainInfo, has,
 		if st.Disk {
 			s.Code = protocol.CodeStarting
 		}
-		if away {
+		if away || d.problem.Load() != nil {
 			s.Code = protocol.CodeUnchecked
 		}
 		d.schedule(st)

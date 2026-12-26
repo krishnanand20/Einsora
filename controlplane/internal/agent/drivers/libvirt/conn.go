@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	golibvirt "github.com/digitalocean/go-libvirt"
@@ -23,6 +24,9 @@ var errAway = errors.New("can't reach libvirt")
 // hypervisor is what the driver needs of libvirt. Removing something that isn't there succeeds;
 // anything else about a missing object is errNotFound.
 type hypervisor interface {
+	// check reports why this machine can't run the driver's VMs, if it can't.
+	check(ctx context.Context) error
+
 	// domains lists this installation's VMs: those whose names start with prefix.
 	domains(ctx context.Context, prefix string) ([]domainInfo, error)
 	domain(ctx context.Context, id uuid.UUID) (domainInfo, error)
@@ -144,7 +148,7 @@ func call[T any](ctx context.Context, c *conn, f func(*golibvirt.Libvirt) (T, er
 	}()
 	select {
 	case r := <-done:
-		if r.err != nil && !lv.IsConnected() { // it was stopped or restarted meanwhile
+		if r.err != nil && (!lv.IsConnected() || lost(r.err)) { // it was stopped or restarted meanwhile
 			return zero, fmt.Errorf("%w: %w", errAway, r.err)
 		}
 		return r.v, notFound(r.err)
@@ -154,6 +158,13 @@ func call[T any](ctx context.Context, c *conn, f func(*golibvirt.Libvirt) (T, er
 		}
 		return zero, ctx.Err()
 	}
+}
+
+// lost reports whether err is go-libvirt's for a connection that ended during a call, which it can
+// return a moment before it says the connection is gone.
+func lost(err error) bool {
+	var broken *net.OpError
+	return errors.Is(err, golibvirt.ErrInterrupted) || errors.Is(err, syscall.EINVAL) || errors.As(err, &broken)
 }
 
 func do(ctx context.Context, c *conn, f func(*golibvirt.Libvirt) error) error {
@@ -190,8 +201,7 @@ func ignore(err error, codes ...golibvirt.ErrorNumber) error {
 	return err
 }
 
-// check reports whether this machine's libvirt can run the driver's VMs: with KVM, never emulated,
-// and with vsock.
+// check needs KVM, never emulation, and vsock.
 func (c *conn) check(ctx context.Context) error {
 	caps, err := call(ctx, c, func(lv *golibvirt.Libvirt) (string, error) {
 		return lv.ConnectGetDomainCapabilities(nil, nil, nil, golibvirt.OptString{"kvm"}, 0)

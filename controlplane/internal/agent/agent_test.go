@@ -231,6 +231,76 @@ func TestAgentSendsItsInventoryWhenNeeded(t *testing.T) {
 	}
 }
 
+// moody is a driver that can't always run something: meanwhile, what it's given waits.
+type moody struct {
+	*sim.Driver
+	down bool
+}
+
+func (m *moody) Accelerators() []domain.AcceleratorKind {
+	if m.down {
+		return nil
+	}
+	return m.Driver.Accelerators()
+}
+
+func (m *moody) Statuses(ctx context.Context) ([]protocol.Status, error) {
+	all, err := m.Driver.Statuses(ctx)
+	for i := range all {
+		if m.down {
+			all[i].State, all[i].Code = protocol.StateProgressing, protocol.CodeUnchecked
+		}
+	}
+	return all, err
+}
+
+// What a driver offers is reported as soon as it changes. A workload placed with one that has just
+// stopped offering anything is still given to it, once; what the driver could never run is refused.
+func TestADriverThatCannotRunAnythingNow(t *testing.T) {
+	ctx := context.Background()
+	c := &conn{}
+	d := &moody{Driver: sim.New(domain.AcceleratorApple, domain.AcceleratorCPU)}
+	a := agent.New(c, []agent.Driver{d}, macInventory, "test", slog.New(slog.DiscardHandler))
+	last := func() protocol.SyncRequest { return c.sent[len(c.sent)-1] }
+	if _, err := a.Sync(ctx, 0, true); err != nil {
+		t.Fatal(err)
+	}
+
+	d.down = true
+	w, never := gpuWorkload(protocol.ModeRun), gpuWorkload(protocol.ModeRun)
+	never.Kind = "a kind of no driver"
+	strange := gpuWorkload(protocol.ModeRun)
+	strange.Accelerator, strange.Devices = "an accelerator of no driver", 0
+	a.Apply(ctx, []protocol.Desired{w, never, strange})
+	got := statuses(t, a, c)
+	if st := got[w.ID]; st.State != protocol.StateProgressing || st.Code != protocol.CodeUnchecked || st.Attempt != 1 {
+		t.Errorf("placed as its driver went down: %+v; want it to wait", st)
+	}
+	for _, id := range []uuid.UUID{never.ID, strange.ID} {
+		if st := got[id]; st.State != protocol.StateFailed || st.Code != protocol.CodeInvalid {
+			t.Errorf("what the driver never runs: %+v; want it refused", st)
+		}
+	}
+	if inv := last().Inventory; inv == nil || len(inv.Drivers) != 1 || len(inv.Drivers[0].Accelerators) != 0 || inv.CPUs != 11 {
+		t.Errorf("the driver went down, and the inventory sent is %+v", inv)
+	}
+	if statuses(t, a, c); last().Inventory != nil {
+		t.Error("an unchanged inventory was sent again")
+	}
+	if sts, _ := d.Statuses(ctx); len(sts) != 1 {
+		t.Errorf("the driver has %d workloads, want the one it can run later", len(sts))
+	}
+
+	d.down = false
+	a.Apply(ctx, []protocol.Desired{w})
+	if st := statuses(t, a, c)[w.ID]; st.State != protocol.StateReady || st.Attempt != 1 {
+		t.Errorf("once its driver works: %+v; want it started", st)
+	}
+	if inv := last().Inventory; inv == nil || len(inv.Drivers[0].Accelerators) != 2 {
+		t.Errorf("the driver works again, and the inventory sent is %+v", inv)
+	}
+}
+
 // slow blocks Run until released.
 type slow struct {
 	agent.Driver

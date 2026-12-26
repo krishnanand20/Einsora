@@ -6,16 +6,20 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	golibvirt "github.com/digitalocean/go-libvirt"
 	"github.com/google/uuid"
 
 	"github.com/krishnanand20/einsora/controlplane/internal/agent"
@@ -502,6 +506,91 @@ func TestAnAgentThatStartsWithoutLibvirt(t *testing.T) {
 	r.wait(w.ID, protocol.StateProgressing, protocol.CodeUnchecked)
 	r.hv.away(false)
 	r.wait(w.ID, protocol.StateReady)
+}
+
+// New VMs are offered a place here only while libvirt can run them. One that answers again but can't
+// use KVM offers none, though the VMs it has are still checked on.
+func TestWhatIsOfferedFollowsLibvirt(t *testing.T) {
+	r := newRig(t)
+	r.sshd()
+	offers := func(when string, want bool) {
+		t.Helper()
+		if _, err := r.d.Statuses(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Contains(r.d.Accelerators(), domain.AcceleratorCPU); got != want {
+			t.Errorf("%s: offers CPU %v, want %v", when, got, want)
+		}
+	}
+	offers("a working libvirt", true)
+	w := desired()
+	r.run(w)
+	r.wait(w.ID, protocol.StateReady)
+	r.hv.away(true)
+	offers("libvirt stopped", false)
+	r.hv.away(false)
+	r.hv.setFail("check", errors.New("libvirt can't use KVM on this machine"))
+	offers("libvirt back without KVM", false)
+	r.wait(w.ID, protocol.StateReady)
+	called, off := context.WithCancel(context.Background())
+	off()
+	r.hv.setFail("check", nil)
+	if _, err := r.d.Statuses(called); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.d.Accelerators()) != 0 {
+		t.Error("a check that was called off decided something")
+	}
+	offers("libvirt back", true)
+
+	r.d.Close()
+	r.unusable = errors.New("libvirt can't use KVM on this machine")
+	r.open()
+	if len(r.d.Accelerators()) != 0 {
+		t.Error("a driver that starts without a usable libvirt offers CPU")
+	}
+	r.hv.setFail("check", r.unusable)
+	offers("started without KVM", false)
+
+	// Placed here just before: they wait, and one that's stopped meanwhile was never here to lose its
+	// disk.
+	waits, stops := desired(), desired()
+	r.run(waits)
+	r.run(stops)
+	r.wait(waits.ID, protocol.StateProgressing, protocol.CodeUnchecked)
+	if err := r.d.Stop(context.Background(), stops.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(stops.ID, protocol.StateStopped)
+	if n := r.hv.now().starts; n != 1 {
+		t.Errorf("%d VMs started, want 1: none starts without KVM", n)
+	}
+	r.hv.setFail("check", nil)
+	offers("KVM is back", true)
+	r.wait(waits.ID, protocol.StateReady)
+	stops.Attempt = 2
+	r.run(stops)
+	r.wait(stops.ID, protocol.StateReady)
+}
+
+// A call cut short by a restart of libvirt means it's away, whatever go-libvirt says of it; what
+// libvirt itself answers doesn't.
+func TestALostConnection(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"interrupted":       {golibvirt.ErrInterrupted, true},
+		"already closed":    {syscall.EINVAL, true},
+		"a broken pipe":     {fmt.Errorf("send: %w", &net.OpError{Op: "write", Net: "unix", Err: syscall.EPIPE}), true},
+		"libvirt's answer":  {golibvirt.Error{Code: uint32(golibvirt.ErrNoDomain), Message: "no domain"}, false},
+		"the driver's own":  {errors.New("read libvirt's capabilities: EOF"), false},
+		"nothing went away": {nil, false},
+	} {
+		if got := lost(c.err); got != c.want {
+			t.Errorf("%s: lost %v, want %v", name, got, c.want)
+		}
+	}
 }
 
 // A VM that's slow to start doesn't hold up what the machine says of its others.
