@@ -1,8 +1,10 @@
 package metering_test
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -296,6 +298,51 @@ func TestAnHourSplitBetweenPlacementsIsTwoRecords(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// A workload deleted while it waited for a machine never ran: there's nothing to account, and nothing
+// wrong to log. One that ran without a placement is logged until it can be accounted.
+func TestOnlyUnaccountedTimeIsAnError(t *testing.T) {
+	for name, c := range map[string]struct {
+		states []domain.State
+		logged bool
+	}{
+		"deleted while queued":        {[]domain.State{domain.StatePending, domain.StateQueued, domain.StateDeleting, domain.StateDeleted}, false},
+		"still queued":                {[]domain.State{domain.StatePending, domain.StateQueued}, false},
+		"running without a placement": {[]domain.State{domain.StatePending, domain.StateProvisioning, domain.StateRunning}, true},
+	} {
+		st := testutil.SeededStore(t)
+		ctx := context.Background()
+		if err := st.InTx(ctx, func(q store.Queries) error {
+			tn, err := q.TenantBySlug(ctx, "acme")
+			if err != nil {
+				return err
+			}
+			w := domain.Workload{ID: uuid.New(), TenantID: tn.ID, Name: "w", Kind: domain.KindVM, State: c.states[len(c.states)-1], ImageID: "ubuntu-24.04",
+				GPUClass: "cpu-2c-4g", GPUCount: 1, Params: map[string]string{}, CreatedBy: "t", CreatedAt: at(0), UpdatedAt: at(3), Region: domain.RegionLocal}
+			if err := q.CreateWorkload(ctx, w); err != nil {
+				return err
+			}
+			var from domain.State
+			for i, to := range c.states {
+				if err := q.AppendEvent(ctx, domain.Event{WorkloadID: w.ID, From: from, To: to, Reason: "test", At: at(i)}); err != nil {
+					return err
+				}
+				from = to
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var log bytes.Buffer
+		m := metering.New(st, slog.New(slog.NewTextHandler(&log, nil)), func() time.Time { return at(90) })
+		if n, err := m.MeterOnce(ctx); err != nil || n != 0 {
+			t.Errorf("%s: wrote %d, %v; want nothing", name, n, err)
+		}
+		if got := strings.Contains(log.String(), "not accounted yet"); got != c.logged {
+			t.Errorf("%s: logged %v, want %v: %s", name, got, c.logged, log.String())
+		}
+	}
 }
 
 // Events from before migration 00017 recorded no placement. Fallbacks came with it, so those hours

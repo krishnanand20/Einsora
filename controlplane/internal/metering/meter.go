@@ -60,15 +60,18 @@ func (m *Meter) MeterOnce(ctx context.Context) (int, error) {
 			return err
 		}
 		for _, w := range ws {
-			if w.PlacedClass == "" {
-				// Never write a record that says nothing about what ran: records are permanent. The
-				// controller records a missing placement, and the next pass accounts these hours.
-				m.log.Error("usage not accounted yet: the workload has no placement", "workload", w.ID, "tenant", w.TenantID)
-				continue
-			}
 			events, err := q.Events(ctx, w.ID)
 			if err != nil {
 				return err
+			}
+			ran := MeteredIntervals(events, closed)
+			if w.PlacedClass == "" {
+				// Never write a record that says nothing about what ran: records are permanent. The
+				// controller records a missing placement, and the next pass accounts these hours.
+				if len(ran) > 0 { // one that only waited, and never ran, has nothing to account
+					m.log.Error("usage not accounted yet: the workload has no placement", "workload", w.ID, "tenant", w.TenantID)
+				}
+				continue
 			}
 			// Accounted for what actually ran and where (ADR-0010, rule 9): each interval under the
 			// attempt and placement its opening event recorded, since a fallback or a restart can
@@ -77,7 +80,7 @@ func (m *Meter) MeterOnce(ctx context.Context) (int, error) {
 			// they ran on the class asked for, even if the workload is on a fallback by now; and on
 			// its machine, as they were accounted before.
 			legacy := Placement{Attempt: 0, Class: w.GPUClass, MachineID: w.MachineID}
-			for p, intervals := range ByAttempt(MeteredIntervals(events, closed), legacy) {
+			for p, intervals := range ByAttempt(ran, legacy) {
 				for hour, secs := range SplitHourly(intervals) {
 					if hour.Before(since) || secs == 0 {
 						continue
