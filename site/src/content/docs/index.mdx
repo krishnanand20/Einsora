@@ -41,11 +41,11 @@ and followed live (`einsora logs -f`), from Macs and Docker alike; `v0.1.0` is n
 	<Card title="Model endpoints" icon="rocket">
 		An OpenAI-compatible API for an open model: MLX on Macs and vLLM on NVIDIA for safetensors, and
 		llama.cpp for GGUF on Macs, NVIDIA, or CPU. Only code-free weights are served, never pickle or
-		remote code. **Built**; llama.cpp's first runs on real hardware are next.
+		remote code. **Built.**
 	</Card>
-	<Card title="GPU VMs" icon="puzzle">
-		A full VM with root over SSH: KVM with whole-GPU passthrough on Linux, macOS guests with Metal on
-		Macs. **Planned** for the Lab profile; KubeVirt in the Datacenter profile.
+	<Card title="VMs" icon="puzzle">
+		A full VM with root over SSH. **Built** for Linux machines with KVM, on CPU for now, walled off from
+		the host and the networks it's on. **Planned:** whole-GPU passthrough, and macOS guests with Metal on Macs.
 	</Card>
 	<Card title="CPU when GPUs are busy" icon="setting">
 		CPU instances, and opt-in fallbacks: another GPU class, CPU, or another machine. Never a silent
@@ -72,7 +72,7 @@ Packages come next. **In progress: this is Phase 1.** Windows PCs follow, throug
 node agent that connects outbound (it works behind NAT). Users, invites, quotas, VMs, and fallbacks.
 **In progress: Phase 2.** Machines join over the network, people join teams by invite link, admins
 cap what each person holds and see hours of use, and fallbacks, endpoint replicas, backups, and a Lab on
-Postgres are built; VMs come after Windows.
+Postgres are built, and so are VMs on Linux machines, on CPU for now; GPUs in VMs and VMs on Macs are next.
 
 </TabItem>
 <TabItem label="Datacenter">
@@ -106,8 +106,8 @@ validate today. **Planned: Phase 5.**
    memory. Every decision goes in the workload's timeline with its reason.
 
 3. **A node agent runs it.** Each machine's agent syncs with the control plane over one long-polled call
-   and runs workloads through drivers: sandboxed native processes on macOS, containers on Linux, and
-   VMs later ([ADR-0016](decisions/0016-agent-protocol-and-machine-placement/)). In a datacenter,
+   and runs workloads through drivers: sandboxed native processes on macOS, and containers and
+   VMs on Linux ([ADR-0016](decisions/0016-agent-protocol-and-machine-placement/)). In a datacenter,
    Kubernetes does this part.
 
 4. **You open it from the browser.** Each running workload gets its own host name, behind an access
@@ -248,8 +248,8 @@ commercially.
 |---|---|---|
 | **0. Foundations** | Architecture, core platform, ML validator, dashboard, logs and transparency | <span class="status-built">Done</span> |
 | **1. Solo** | One-command install on a Mac or Linux box; notebooks and model endpoints on the local GPU | <span class="status-next">In progress</span>: `einsora up`, the drivers, the release pipeline, and a class for every NVIDIA GPU (4 GB or more) and Apple Silicon Mac done, and `v0.1.0-rc.2` out; `v0.1.0` next |
-| **2. Lab** | Mixed Mac and Linux machines; users, invites, quotas; VMs; fallbacks; a relay for remote access | <span class="status-next">In progress</span>: machines joining over the network; teams, roles, and invites; GPU limits per person, usage reports, an activity log, endpoint API keys, request and token counts, rate limits per key, a relay to workloads on other machines, fallbacks, endpoint replicas with failover, backups, a Lab on Postgres, and a Python SDK, built. VMs after Windows |
-| **3. Windows** | A Windows PC with an NVIDIA GPU, alone or in a Lab: notebooks and model endpoints on CUDA through WSL2, or CPU | <span class="status-next">Next</span> |
+| **2. Lab** | Mixed Mac and Linux machines; users, invites, quotas; VMs; fallbacks; a relay for remote access | <span class="status-next">In progress</span>: machines joining over the network; teams, roles, and invites; GPU limits per person, usage reports, an activity log, endpoint API keys, request and token counts, rate limits per key, a relay to workloads on other machines, fallbacks, endpoint replicas with failover, backups, a Lab on Postgres, VMs on Linux (on CPU), and a Python SDK, built. GPUs in VMs, VMs on Macs, and SSH from other computers next |
+| **3. Windows** | A Windows PC with an NVIDIA GPU, alone or in a Lab: notebooks and model endpoints on CUDA through WSL2, or CPU | <span class="status-next">After Phase 2's VMs</span> |
 | **4. Sharing** | Invite-only and community pools: idle detection, preemption, managed inference, fair share | <span class="status-later">Planned</span> |
 | **5. Datacenter** | Kubernetes in production: KubeVirt, KServe, Ceph, Postgres HA, SSO, audit logs | <span class="status-later">Planned</span> |
 | **6. Ecosystem** | AMD ROCm, a serverless model API across pools, Terraform | <span class="status-later">Planned</span> |

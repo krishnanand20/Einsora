@@ -6,7 +6,7 @@
 |---|---|---|
 | Control plane store | SQLite file in the data directory, or Postgres for larger Labs | `einsora backup` takes a consistent copy while Einsora runs, and `einsora restore` loads it into SQLite or Postgres ([ADR-0041](../adr/0041-backups-that-restore-into-sqlite-or-postgres.md), [runbook](../runbooks/backup-and-restore.md)) |
 | Data directory | macOS: `~/Library/Application Support/Einsora`. Linux: `$XDG_DATA_HOME/einsora`, or `~/.local/share/einsora`. `EINSORA_DATA_DIR` chooses another. | Built; `einsora service` runs as the user, so it uses the same one |
-| Workload disks (VM images, notebook workspaces) | Local disk on the machine that runs the workload | **No replication.** A workload is tied to its machine's disk. |
+| Workload disks (VM disks, notebook workspaces) | Local disk on the machine that runs the workload; VM disks are in libvirt's storage pool `einsora` ([ADR-0045](../adr/0045-linux-vms-with-libvirt.md)) | **No replication.** A workload is tied to its machine's disk. |
 | Model cache | One per machine, deduplicated by sha256 and shared between workloads | Validated before first use |
 | Disk caps | Per workload, and a total for guests on shared machines (ADR-0014) | Planned |
 

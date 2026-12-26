@@ -112,6 +112,7 @@ func TestInputValidation(t *testing.T) {
 		want   domain.Code // "" = success
 	}{
 		{"valid vm", func(*service.CreateWorkloadInput) {}, vm, testutil.Acme, ""},
+		{"valid vm on CPUs", func(in *service.CreateWorkloadInput) { in.ImageID, in.GPUClass = "ubuntu-24.04", "cpu-2c-4g" }, vm, testutil.Internal, ""},
 		{"valid endpoint", func(*service.CreateWorkloadInput) {}, ep, testutil.Acme, ""},
 		{"vm without key", func(in *service.CreateWorkloadInput) { in.SSHPublicKey = "" }, vm, testutil.Acme, domain.CodeInvalid},
 		{"key with newline", func(in *service.CreateWorkloadInput) { in.SSHPublicKey += "\nruncmd: [evil]" }, vm, testutil.Acme, domain.CodeInvalid},

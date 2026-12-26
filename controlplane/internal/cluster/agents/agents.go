@@ -545,7 +545,7 @@ func (h *Hub) describe(d *protocol.Desired, w domain.Workload, m domain.Machine)
 	if !ok {
 		return fmt.Errorf("image %q has no runtime for %s", w.ImageID, g.Accelerator)
 	}
-	d.ImageID = img.ID
+	d.ImageID, d.DiskGiB = img.ID, img.RootDiskGiB
 	d.Runtime = protocol.Runtime{Ref: rt.Ref, Server: rt.Server, ModelFormat: rt.ModelFormat}
 	d.ModelURI, d.SSHPublicKey = w.Params[domain.ParamModelURI], w.Params[domain.ParamSSHPublicKey]
 	return nil
@@ -685,6 +685,9 @@ func (h *Hub) Observe(ctx context.Context, ref cluster.Ref) (cluster.Observed, s
 		return cluster.ObservedStopped, "", nil
 	case protocol.StateFailed:
 		return cluster.ObservedFailed, protocol.FailureReason(st.Code), nil
+	}
+	if ref.State == domain.StateRunning {
+		return cluster.ObservedProgressing, protocol.TroubleReason(st.Code), nil
 	}
 	return cluster.ObservedProgressing, protocol.ProgressReason(st.Code), nil
 }

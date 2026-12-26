@@ -6,8 +6,9 @@ in the `einsora-images` namespace. User VMs clone their root disk from it.
 Base images are **per region** (ADR-0009). Import the same versioned DataSource into every region's
 `einsora-images` namespace, so a catalog image means the same thing everywhere.
 
-Lab machines will use the same Ubuntu image as a qcow2 file with the `libvirt` driver. Macs will use macOS
-guest images with the `macos-vz` driver (ADR-0013). Both are planned.
+Solo and Lab machines on Linux use Ubuntu's stock cloud image, without a GPU: catalog id `ubuntu-24.04`, which
+the `libvirt` driver downloads and checks ([ADR-0045](../../../docs/adr/0045-linux-vms-with-libvirt.md)). GPU
+passthrough there, and macOS guests on Macs with the `macos-vz` driver (ADR-0013), are planned.
 
 ## Starting point: the stock cloud image
 

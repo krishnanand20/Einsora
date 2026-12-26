@@ -67,6 +67,10 @@ type Controller struct {
 	// a note nor misses saying an outage ended.
 	cutOff map[uuid.UUID]bool
 
+	// trouble is what's wrong with running workloads, and what their timelines say of it (noteTrouble).
+	// A workload missing from it is looked up in its timeline, once, as for cutOff.
+	trouble map[uuid.UUID]trouble
+
 	// Moving back from a fallback (ADR-0039): noted is what was last noted on each workload that
 	// could move back, so it's said once while the same holds; paused is when each endpoint's moves
 	// may be tried again, after a replica taking another's place failed.
@@ -128,7 +132,7 @@ func (c *Controller) Run(ctx context.Context, interval time.Duration) error {
 	leading, stepDown := context.WithCancelCause(ctx)
 	defer stepDown(nil)
 	go c.renew(leading, stepDown, renewed, ttl)
-	c.cutOff, c.waits, c.unknown = nil, nil, nil // another leader may have noted what happened since: the timelines say
+	c.cutOff, c.trouble, c.waits, c.unknown = nil, nil, nil, nil // another leader may have noted what happened since: the timelines say
 	c.lead.Do(func() {
 		if l, ok := c.backend.(cluster.Leader); ok {
 			l.Lead()
@@ -546,6 +550,11 @@ func (c *Controller) observe(ctx context.Context) error {
 				delete(c.cutOff, id)
 			}
 		}
+		for id := range c.trouble {
+			if !running[id] {
+				delete(c.trouble, id)
+			}
+		}
 	}()
 	for _, w := range ws {
 		running[w.ID] = w.State == domain.StateRunning
@@ -602,7 +611,13 @@ func (c *Controller) observe(ctx context.Context) error {
 				continue
 			}
 		case w.State == domain.StateRunning && obs == cluster.ObservedReady:
+			c.noteTrouble(ctx, w, "")
 			c.noteReachability(ctx, w, ref)
+			continue
+		case w.State == domain.StateRunning && obs == cluster.ObservedProgressing:
+			if reason != "" { // otherwise the machine hasn't said yet, or it's as good as running
+				c.noteTrouble(ctx, w, reason)
+			}
 			continue
 		}
 		// Still provisioning, including when the move to running didn't happen: a workload must

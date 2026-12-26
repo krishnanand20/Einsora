@@ -150,6 +150,7 @@ type Desired struct {
 	DeviceModels []string               `json:"device_models,omitempty"` // eligible physical GPU models, from the catalog
 	VCPUs        int                    `json:"vcpus"`
 	MemoryMiB    int64                  `json:"memory_mib"`
+	DiskGiB      int                    `json:"disk_gib,omitempty"` // a VM's root disk, from its image
 	ImageID      string                 `json:"image_id"`
 	Runtime      Runtime                `json:"runtime"`
 	// ModelURI is an endpoint's model (hf:// or s3://, never with credentials); SSHPublicKey is a
@@ -232,6 +233,10 @@ const (
 	CodePullingImage    Code = "pulling-image"
 	CodeRuntimeChanged  Code = "runtime-changed"
 	CodeSendingOutput   Code = "sending-output" // removing it waits until its output is with the control plane
+	CodeVMImage         Code = "vm-image"       // getting a VM's image, which takes minutes the first time
+	CodeDiskFull        Code = "disk-full"      // the machine's disk has no room for it
+	CodePaused          Code = "paused"         // someone paused it on its machine
+	CodeUnchecked       Code = "unchecked"      // the machine can't tell how it is; if it was running, it still may be
 )
 
 // Reason is the text an owner reads for code. Unknown codes, which a newer or hostile agent could
@@ -280,6 +285,14 @@ func Reason(code Code) string {
 		return "its container runtime policy changed; restart the workload to use the updated protections"
 	case CodeSendingOutput:
 		return "sending its last output to Einsora before removing it"
+	case CodeVMImage:
+		return "preparing its VM image on its machine; the first time, this downloads the image"
+	case CodeDiskFull:
+		return "its machine's disk is full; it needs space freed there"
+	case CodePaused:
+		return "it's paused on its machine"
+	case CodeUnchecked:
+		return "its machine can't check on it right now; the machine's log says why"
 	}
 	return "its machine reported a problem"
 }
@@ -294,11 +307,21 @@ func ProgressReason(code Code) string {
 	return Reason(code)
 }
 
+// TroubleReason is the text an owner reads for a workload that was running and is in progress again
+// with code, or empty when that's nothing to worry them with, such as its server being slow to answer.
+func TroubleReason(code Code) string {
+	switch code {
+	case CodeDiskFull, CodePaused, CodeUnchecked, CodeDriverProblem:
+		return Reason(code)
+	}
+	return ""
+}
+
 // FailureReason is the text an owner reads for a workload that failed with code. A failure without
 // a known code, which a hostile or buggy agent could send, reads as a problem, never as "starting".
 func FailureReason(code Code) string {
 	switch code {
-	case "", CodeStarting, CodePreparing, CodeDevicesBusy, CodeRemovingFailed, CodeFetchingModel, CodeValidatingModel, CodeLoadingModel, CodePullingImage:
+	case "", CodeStarting, CodePreparing, CodeDevicesBusy, CodeRemovingFailed, CodeFetchingModel, CodeValidatingModel, CodeLoadingModel, CodePullingImage, CodeVMImage, CodePaused, CodeUnchecked:
 		return Reason("unknown")
 	}
 	return Reason(code)

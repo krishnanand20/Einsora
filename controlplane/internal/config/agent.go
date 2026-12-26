@@ -14,7 +14,7 @@ func AgentFromEnv(getenv func(string) string) (Config, error) {
 		switch k {
 		case "EINSORA_CLUSTER_BACKEND":
 			return "agent"
-		case "EINSORA_AGENT_DRIVERS", "EINSORA_AGENT_STATE_DIR", "EINSORA_AGENT_RUN_DIR", "EINSORA_DOCKER_SOCKET", "EINSORA_LOG_LEVEL", "EINSORA_LOG_FILE":
+		case "EINSORA_AGENT_DRIVERS", "EINSORA_AGENT_STATE_DIR", "EINSORA_AGENT_RUN_DIR", "EINSORA_DOCKER_SOCKET", "EINSORA_LIBVIRT_SOCKET", "EINSORA_LOG_LEVEL", "EINSORA_LOG_FILE":
 			return getenv(k)
 		default:
 			return ""

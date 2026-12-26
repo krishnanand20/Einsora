@@ -45,7 +45,8 @@ has a role:
 - **What runs where today:** machines are private to their team, and sharing with other teams
   ([ADR-0014](../adr/0014-sharing-idle-compute.md)) isn't built. In a Datacenter an invited team runs
   behind KubeVirt or Kata; on Solo and Lab a new team runs only on machines enrolled into it, and an
-  invited team needs the VM drivers (Phase 2) to run on a Mac.
+  invited team's workloads there are VMs on Linux (`libvirt`, on CPU classes). On a Mac they wait for
+  `macos-vz` and `macos-container` (Phase 2).
 
 ## Trust matrix: what may run where
 
@@ -53,7 +54,7 @@ has a role:
 |---|---|---|---|---|
 | `kubernetes`: KubeVirt VM or Kata container | Strong | ✓ | ✓ | ✓ |
 | `kubernetes`: plain runc container | Weak | ✓ | ✗ | ✗ |
-| `libvirt` VM (Linux KVM) | Strong | ✓ | ✓ | ✓ if the host opts in |
+| `libvirt` VM (Linux KVM; built for CPU classes) | Strong | ✓ | ✓ | ✓ if the host opts in |
 | `docker` with Kata or gVisor | Strong | ✓ | ✓ | ✓ if the host opts in |
 | `docker` (runc) | Weak (shared kernel) | ✓ | ✗ | ✗ |
 | `macos-vz` macOS guest | Strong | ✓ | ✓ | ✓ if the host opts in (max 2 per Mac) |
@@ -102,6 +103,16 @@ checks each machine:
   changes an allocation to CPU. Unknown owned containers remain visible through parking and explicit
   removal, with durable cleanup records. Outbound network access includes the LAN; this is weak,
   owner-only isolation. Disk quotas are still planned; workload output is collected through the Engine API, with bounded private spools (ADR-0025). Linux/CUDA validation is pending.
+- `libvirt` runs VMs on Linux with KVM ([ADR-0045](../adr/0045-linux-vms-with-libvirt.md)), and never under
+  emulation. QEMU runs as libvirt's own user, confined per VM by AppArmor or SELinux. Each VM has its own
+  disk, capped at its image's size, and its own network, whose filter checks every frame before the host's
+  network code sees it: only ARP and IPv4 from the VM's own MAC and IP addresses pass; private, link-local,
+  carrier, multicast, and reserved ranges are blocked, and so are the public networks the host is on and its
+  gateways, apart from DHCP and DNS on the VM's own network. It gets no GPU, USB, graphics, shared folder, or nested virtualization. `sshd` is reached over
+  vsock through a private socket, so no port opens on the machine. Base images are checked by SHA-256. A guest can
+  still connect to a program on the host that listens on vsock, which Linux can't filter (the
+  [runbook](../runbooks/00-quickstart.md#run-a-vm-on-linux) says how to check for one), and open enough
+  connections to the internet to fill the host's connection table; that needs a limit before community pools.
 - Native CPU notebooks and endpoints can still use Metal (owner code controls its device choice; a
   CPU endpoint's llama.cpp is started with `--device none`, but the sandbox can't enforce that). The
   controller and agent therefore reserve the Apple GPU exclusively while one is active, including
@@ -174,12 +185,12 @@ checks each machine:
 
 **Compute**
 - Datacenter tenant pods get `automountServiceAccountToken: false`, no host namespaces, dropped capabilities, RuntimeDefault seccomp, requests equal to limits, and the Kata runtime class for untrusted tenants.
-- Agents run non-owner workloads only through strong-isolation drivers, per the matrix (enforced by placement and checked again by the agent). Drivers that can cap memory, CPU, GPU memory, and disk will (`docker` enforces CPU and memory through cgroups; the VM drivers are Phase 2; disk quotas are planned). `macos-native` can't: macOS has no per-process memory or CPU limits, so a native notebook can use the whole Mac, which is one reason it's for the owner's own workloads only. A machine's owner keeps a quarter of its CPUs and memory: placement uses only what the agent reports as usable.
+- Agents run non-owner workloads only through strong-isolation drivers, per the matrix (enforced by placement and checked again by the agent). Drivers that can cap memory, CPU, GPU memory, and disk will (`docker` enforces CPU and memory through cgroups; `libvirt` caps CPUs, memory, and disk; disk quotas for the others are planned). `macos-native` can't: macOS has no per-process memory or CPU limits, so a native notebook can use the whole Mac, which is one reason it's for the owner's own workloads only. A machine's owner keeps a quarter of its CPUs and memory: placement uses only what the agent reports as usable.
 - No GPU time-slicing between different users, ever. On a Mac, an untrusted user gets the whole GPU or none of it.
 
 **Network** (details in [networking.md](networking.md))
 - Datacenter: default-deny NetworkPolicy per tenant, egress to the public internet only, and no Kubernetes credentials for users.
-- Agents: guest workloads can't reach the LAN, private ranges, or the host. Community workloads have no internet unless the pool operator allows it.
+- Agents: guest workloads can't reach the LAN, private ranges, or the host (`libvirt` VMs, whoever owns them; built). Community workloads have no internet unless the pool operator allows it (planned).
 
 **Identity**
 - The tenant comes from a verified identity: a local account, OIDC, or an API token. There's no API parameter that names a tenant.

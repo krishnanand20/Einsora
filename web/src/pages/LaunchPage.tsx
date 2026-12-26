@@ -9,7 +9,7 @@ import { classesByMachines, fallbackClasses, launchableClasses, maxFallbacks, ma
 const kinds: { value: WorkloadKind; label: string }[] = [
   { value: "endpoint", label: "Model endpoint" },
   { value: "notebook", label: "Notebook" },
-  { value: "vm", label: "GPU VM" },
+  { value: "vm", label: "VM" },
 ];
 
 function classOption(g: GpuClass) {

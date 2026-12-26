@@ -157,7 +157,7 @@ func toCatalogView(c catalog.Catalog) catalogView {
 			}
 		}
 		v.GPUClasses[i] = gpuClassView{ID: g.ID, DisplayName: g.DisplayName, Accelerator: g.Accelerator, VRAMGB: g.VRAMGB,
-			SupportsVM: g.VMDeviceName != "", Regions: regions}
+			SupportsVM: g.TakesVMs(), Regions: regions}
 	}
 	for i, img := range c.Images {
 		runtimes := make([]runtimeView, len(img.Runtimes))

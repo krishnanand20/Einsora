@@ -104,6 +104,8 @@ func TestMachinePlacementFollowsTheTrustMatrix(t *testing.T) {
 		{"no driver here runs the owner's CPU VM, and the reason says so, not that the Mac is offline",
 			domain.Workload{TenantID: f.owner, Kind: domain.KindVM, ImageID: "ubuntu-24.04-cuda", GPUCount: 1},
 			"cpu-4c-16g", uuid.Nil, "", "waiting for a machine with a driver that runs VMs on cpu-4c-16g: none here has one yet"},
+		{"a CPU VM runs on its team's Linux machine, with libvirt, not docker",
+			domain.Workload{TenantID: f.pc.TenantID, Kind: domain.KindVM, ImageID: "ubuntu-24.04", GPUCount: 1}, "cpu-4c-16g", f.pc.ID, domain.DriverLibvirt, ""},
 	}
 	for _, tt := range tests {
 		p := newPool(cat, f.capacity, []domain.Machine{f.mac, f.pc}, nil)

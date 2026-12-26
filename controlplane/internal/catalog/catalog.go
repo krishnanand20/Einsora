@@ -62,6 +62,11 @@ func (g GPUClass) VisibleTo(tier domain.IsolationTier) bool {
 	return !g.InternalOnly || tier == domain.TierTrusted
 }
 
+// TakesVMs reports whether VMs can run on the class: with its GPUs passed through, or on CPUs alone.
+func (g GPUClass) TakesVMs() bool {
+	return g.VMDeviceName != "" || g.Accelerator == domain.AcceleratorCPU
+}
+
 // OfferedIn reports whether the class is offered in region r.
 func (g GPUClass) OfferedIn(r domain.Region) bool {
 	return len(g.Regions) == 0 || slices.Contains(g.Regions, r)
@@ -324,7 +329,7 @@ func CheckLaunch(tier domain.IsolationTier, class GPUClass, img Image, kind doma
 		return invalid("gpu_class %q isn't available to this tenant", class.ID)
 	case !class.OfferedIn(region):
 		return invalid("gpu_class %q isn't offered in region %q", class.ID, region)
-	case img.Kind == domain.KindVM && class.VMDeviceName == "" && class.Accelerator != domain.AcceleratorApple:
+	case img.Kind == domain.KindVM && !class.TakesVMs() && class.Accelerator != domain.AcceleratorApple:
 		return invalid("gpu_class %q cannot be attached to VMs", class.ID)
 	}
 	runtime, ok := img.RuntimeFor(class.Accelerator)

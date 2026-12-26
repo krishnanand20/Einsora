@@ -237,12 +237,12 @@ Every tenant also gets a namespace bundle: PSA baseline, a GPU `ResourceQuota`, 
 
 **Agents** (ADR-0013, ADR-0017, [ADR-0018](../adr/0018-linux-docker-driver.md), [ADR-0022](../adr/0022-llama-cpp-endpoints.md)). Built: `macos-native`
 notebooks (Apple GPU or explicit CPU), MLX endpoints, and llama.cpp endpoints (Apple GPU or CPU); Linux `docker` notebooks
-(CPU or NVIDIA), NVIDIA vLLM endpoints, and llama.cpp endpoints (NVIDIA or CPU). Linux/CUDA hardware validation is pending. Network enrollment is implemented ([ADR-0027](../adr/0027-agent-enrollment-and-credentials.md)); VM drivers remain Phase 2. `sim` runs
+(CPU or NVIDIA), NVIDIA vLLM endpoints, and llama.cpp endpoints (NVIDIA or CPU). Linux/CUDA hardware validation is pending. Network enrollment is implemented ([ADR-0027](../adr/0027-agent-enrollment-and-credentials.md)); Linux `libvirt` VMs run on CPU classes ([ADR-0045](../adr/0045-linux-vms-with-libvirt.md)); the Mac VM drivers remain Phase 2. `sim` runs
 nothing and is for development only.
 
 | Kind | Mac | Linux |
 |---|---|---|
-| vm | macOS guest (`macos-vz`, Metal) or Linux guest (CPU) | KVM guest (`libvirt`, VFIO GPU) |
+| vm | macOS guest (`macos-vz`, Metal) or Linux guest (CPU); planned | KVM guest (`libvirt`; on CPU classes, built; VFIO GPU planned) |
 | notebook | Native JupyterLab in a sandbox (`macos-native`, Metal or explicit CPU; built), or a Linux container in its own VM (`macos-container`, CPU) | Container (`docker`, CUDA or CPU) |
 | endpoint | MLX with safetensors, or llama.cpp with GGUF (`macos-native`, Metal or explicit CPU) | vLLM with safetensors (`docker`, NVIDIA), or llama.cpp with GGUF (`docker`, NVIDIA or CPU) |
 

@@ -65,7 +65,7 @@ func (f fixture) place(t *testing.T, tenant domain.Tenant, kind domain.WorkloadK
 func (f fixture) placeOn(t *testing.T, m domain.Machine, tenant domain.Tenant, kind domain.WorkloadKind, class string, state domain.State) domain.Workload {
 	t.Helper()
 	ctx := context.Background()
-	image := map[domain.WorkloadKind]string{domain.KindNotebook: "pytorch-notebook", domain.KindEndpoint: "openai-endpoint", domain.KindVM: "ubuntu-24.04-cuda"}[kind]
+	image := map[domain.WorkloadKind]string{domain.KindNotebook: "pytorch-notebook", domain.KindEndpoint: "openai-endpoint", domain.KindVM: "ubuntu-24.04"}[kind]
 	w := domain.Workload{ID: uuid.New(), TenantID: tenant.ID, Name: "w", Kind: kind, State: domain.StatePending, ImageID: image,
 		GPUClass: class, GPUCount: 1, Params: map[string]string{domain.ParamModelURI: "hf://Qwen/Qwen2.5-0.5B-Instruct"},
 		CreatedBy: "test", CreatedAt: testutil.T0, UpdatedAt: testutil.T0, Region: domain.RegionLocal}
@@ -92,6 +92,20 @@ func (f fixture) placeOn(t *testing.T, m domain.Machine, tenant domain.Tenant, k
 		t.Fatal(err)
 	}
 	return w
+}
+
+// A VM is described with the size of its root disk, which its driver enforces (ADR-0045).
+func TestAVMIsDescribedWithItsDisk(t *testing.T) {
+	f := newFixture(t)
+	vm := f.place(t, f.owner, domain.KindVM, "cpu-2c-4g", domain.StateProvisioning)
+	resp, err := f.hub.Conn(f.machine.ID).Sync(context.Background(), protocol.SyncRequest{Version: protocol.Version, Inventory: mac()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Workloads) != 1 || resp.Workloads[0].ID != vm.ID || resp.Workloads[0].DiskGiB != 40 ||
+		resp.Workloads[0].Kind != domain.KindVM || resp.Workloads[0].Accelerator != domain.AcceleratorCPU || resp.Workloads[0].Devices != 0 {
+		t.Errorf("desired = %+v", resp.Workloads)
+	}
 }
 
 func TestSyncSendsDesiredStateFromTheStore(t *testing.T) {
@@ -121,6 +135,9 @@ func TestSyncSendsDesiredStateFromTheStore(t *testing.T) {
 	if d.Driver != domain.DriverSim || d.Accelerator != domain.AcceleratorApple || d.Devices != 1 || d.VCPUs != 6 ||
 		d.MemoryMiB != 24*1024 || d.Runtime.Ref != "jupyterlab-pytorch-mps" || d.StrongIsolation {
 		t.Errorf("desired = %+v", d)
+	}
+	if d.DiskGiB != 0 {
+		t.Errorf("a notebook was given a root disk of %d GiB", d.DiskGiB)
 	}
 	if resp.SendInventory {
 		t.Error("the inventory was sent; the hub mustn't ask again")

@@ -188,6 +188,23 @@ func TestDockerOutsideDev(t *testing.T) {
 	}
 }
 
+func TestLibvirtOutsideDev(t *testing.T) {
+	settings := map[string]string{"EINSORA_ENV": "production", "EINSORA_CLUSTER_BACKEND": "agent",
+		"EINSORA_DATABASE_URL": "sqlite:/var/lib/einsora/einsora.db", "EINSORA_AUTH_MODE": "local",
+		"EINSORA_AGENT_DRIVERS": "docker,libvirt", "EINSORA_LIBVIRT_SOCKET": "/run/libvirt/virtqemud-sock"}
+	c, err := FromEnv(env(settings))
+	if err != nil || len(c.AgentDrivers) != 2 || c.LibvirtSocket != "/run/libvirt/virtqemud-sock" {
+		t.Fatalf("libvirt config = %+v, %v", c, err)
+	}
+	if c, err = AgentFromEnv(env(settings)); err != nil || c.LibvirtSocket != "/run/libvirt/virtqemud-sock" {
+		t.Errorf("a remote agent's libvirt config = %+v, %v", c, err)
+	}
+	settings["EINSORA_LIBVIRT_SOCKET"] = "qemu+tcp://elsewhere/system"
+	if _, err := FromEnv(env(settings)); err == nil {
+		t.Error("a libvirt on another machine was accepted")
+	}
+}
+
 func TestLoopbackAccessAddresses(t *testing.T) {
 	for _, addr := range []string{"127.0.0.1:8090", "[::1]:9000", "localhost:8090"} {
 		if _, err := FromEnv(env(map[string]string{"EINSORA_CLUSTER_BACKEND": "agent", "EINSORA_ACCESS_ADDR": addr})); err != nil {

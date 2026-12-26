@@ -32,8 +32,9 @@ nvidia.com/gpu.workload.config=vm-passthrough   # vfio-pci bound → nvidia.com/
 - From two nodes onward, dedicate nodes to a mode.
 - Capacity per GPU class counts passthrough nodes by `vm_device_name`, and container nodes by `container_resource` plus `node_selector`.
 
-On a Lab's Linux machines, the agent's `docker` and `libvirt` drivers switch modes the same way:
-a GPU is either given to containers or bound to vfio-pci for a VM, never both at once.
+On a Lab's Linux machines, a GPU goes to containers (`docker`). The `libvirt` driver runs VMs on CPU
+classes only so far; with GPU passthrough (Phase 2), a GPU will be either given to containers or bound to
+vfio-pci for a VM, never both at once ([ADR-0045](../adr/0045-linux-vms-with-libvirt.md)).
 
 ### Consumer NVIDIA cards (RTX 4090, 5090)
 

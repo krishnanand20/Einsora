@@ -71,9 +71,10 @@ type Config struct {
 	AgentURL        string
 	AgentCADir      string
 	// AgentRunDir holds workloads' Unix sockets (EINSORA_AGENT_RUN_DIR, ADR-0017/0018).
-	// Keep it short. Empty: ~/.einsora/run for native macOS; docker-state/run for Linux Docker.
+	// Keep it short. Empty: ~/.einsora/run for native macOS; docker-state/run and libvirt-state/run on Linux.
 	AgentRunDir           string
 	DockerSocket          string // local Unix socket only (EINSORA_DOCKER_SOCKET)
+	LibvirtSocket         string // local Unix socket only (EINSORA_LIBVIRT_SOCKET)
 	UntrustedRuntimeClass string
 	StorageClass          string
 	ImagesNamespace       string
@@ -126,6 +127,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		AgentCADir:            get("AGENT_CA_DIR", ""),
 		AgentRunDir:           get("AGENT_RUN_DIR", ""),
 		DockerSocket:          get("DOCKER_SOCKET", ""),
+		LibvirtSocket:         get("LIBVIRT_SOCKET", ""),
 		AccessAddr:            get("ACCESS_ADDR", "127.0.0.1:8090"),
 		AccessURL:             get("ACCESS_URL", ""),
 		AccessTLSCertFile:     get("ACCESS_TLS_CERT_FILE", ""),
@@ -237,10 +239,13 @@ func (c Config) validate() error {
 		if c.DockerSocket != "" && !filepath.IsAbs(c.DockerSocket) {
 			errs = append(errs, errors.New("EINSORA_DOCKER_SOCKET must be an absolute local Unix socket path"))
 		}
+		if c.LibvirtSocket != "" && !filepath.IsAbs(c.LibvirtSocket) {
+			errs = append(errs, errors.New("EINSORA_LIBVIRT_SOCKET must be an absolute local Unix socket path"))
+		}
 		for _, d := range c.AgentDrivers {
 			switch {
-			case d != domain.DriverSim && d != domain.DriverMacOSNative && d != domain.DriverDocker:
-				errs = append(errs, fmt.Errorf("EINSORA_AGENT_DRIVERS: unknown driver %q (sim, macos-native, and docker exist so far)", d))
+			case d != domain.DriverSim && d != domain.DriverMacOSNative && d != domain.DriverDocker && d != domain.DriverLibvirt:
+				errs = append(errs, fmt.Errorf("EINSORA_AGENT_DRIVERS: unknown driver %q (sim, macos-native, docker, and libvirt exist so far)", d))
 			case d == domain.DriverSim && c.Env != "dev":
 				errs = append(errs, errors.New("EINSORA_AGENT_DRIVERS=sim runs nothing, so it's only for EINSORA_ENV=dev"))
 			}

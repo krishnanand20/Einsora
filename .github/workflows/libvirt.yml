@@ -1,0 +1,71 @@
+name: libvirt
+
+# Boots a real VM with KVM on x86-64 and tries to reach everything a guest mustn't (ADR-0045). Only when
+# the driver changes, on any branch: it's slower than ci, and downloads Ubuntu's image (about 600 MB).
+on:
+  push:
+    paths:
+      - .github/workflows/libvirt.yml
+      - controlplane/go.mod
+      - controlplane/internal/agent/drivers/libvirt/**
+  pull_request:
+    paths:
+      - .github/workflows/libvirt.yml
+      - controlplane/go.mod
+      - controlplane/internal/agent/drivers/libvirt/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: libvirt-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: controlplane
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: controlplane/go.mod
+          cache-dependency-path: controlplane/go.sum
+      # As docs/runbooks/00-quickstart.md says, plus vsock's module where the runner's kernel keeps it apart.
+      - name: install libvirt
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy libvirt-daemon-system qemu-utils qemu-system-x86
+          sudo modprobe vhost_vsock || {
+            sudo apt-get install -qy "linux-modules-extra-$(uname -r)"
+            sudo modprobe vhost_vsock
+          }
+          sudo usermod -aG libvirt "$USER"
+          ls -l /dev/kvm /dev/vhost-vsock
+      # The guest mustn't reach machines beside its host, even at public addresses, as at a university.
+      - name: a neighbour with a public address
+        run: |
+          sudo ip netns add lan
+          sudo ip link add lan0 type veth peer name eth0 netns lan
+          sudo ip addr add 203.0.113.9/24 dev lan0
+          sudo ip link set lan0 up
+          sudo ip netns exec lan ip addr add 203.0.113.50/24 dev eth0
+          sudo ip netns exec lan ip link set eth0 up
+          sudo ip netns exec lan ip route add default via 203.0.113.9
+          (cd /tmp && sudo ip netns exec lan python3 -m http.server 8000 --bind 203.0.113.50 >/dev/null 2>&1 &)
+      - name: boot a VM and attack its isolation
+        run: sg libvirt -c "$(command -v go) test ./internal/agent/drivers/libvirt -run TestRealLibvirtVM -count=1 -v -timeout 15m"
+        env:
+          EINSORA_TEST_LIBVIRT: "1"
+          EINSORA_TEST_LIBVIRT_NEIGHBOUR: "203.0.113.50 8000"
+      - name: what libvirt said, if it failed
+        if: failure()
+        run: |
+          sudo journalctl -u libvirtd --no-pager | tail -50
+          sudo sh -c 'tail -n 40 /var/log/libvirt/qemu/*.log' || true

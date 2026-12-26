@@ -112,6 +112,13 @@ const (
 	ReasonReachable   = "can be opened and called again: its machine's relay connection is back"
 )
 
+// The timeline notes for a running workload that isn't running normally, such as a VM paused because
+// its machine's disk is full: TroublePrefix and why, then ReasonTroubleOver. A fixed vocabulary too.
+const (
+	TroublePrefix     = "it isn't running normally: "
+	ReasonTroubleOver = "it's running normally again"
+)
+
 type Backend interface {
 	// Capacity reports where workloads can go. Allocation comes from the store, because every
 	// workload goes through Einsora; the controller subtracts it.

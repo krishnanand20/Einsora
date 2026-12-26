@@ -60,8 +60,8 @@ export function TeamsPage() {
         </label>
         <p className="muted">
           Machines belong to one team, so a new team uses only machines enrolled into it (switch to it, then Machines →
-          Agent enrollment). An invited team gets strong isolation: on a Mac that means VMs, which Einsora can't run
-          yet. Sharing your own machines with other teams comes later.
+          Agent enrollment). An invited team gets strong isolation: it can run VMs on Linux machines, and nothing on
+          Macs yet. Sharing your own machines with other teams comes later.
         </p>
         {create.isError && <p className="error">{create.error.message}</p>}
         {create.isSuccess && (

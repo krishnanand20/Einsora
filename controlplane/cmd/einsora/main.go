@@ -25,6 +25,7 @@ import (
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/docker"
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/hostlock"
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/inventory"
+	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/libvirt"
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/macosnative"
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/sim"
 	"github.com/krishnanand20/einsora/controlplane/internal/api"
@@ -657,7 +658,7 @@ func machineIDFile(cfg config.Config) (string, error) {
 func localDrivers(cfg config.Config, idFile string, log *slog.Logger) []agent.Driver {
 	names := cfg.AgentDrivers
 	if len(names) == 0 {
-		names = []string{domain.DriverMacOSNative, domain.DriverDocker}
+		names = []string{domain.DriverMacOSNative, domain.DriverDocker, domain.DriverLibvirt}
 	}
 	var drivers []agent.Driver
 	for _, name := range names {
@@ -670,6 +671,17 @@ func localDrivers(cfg config.Config, idFile string, log *slog.Logger) []agent.Dr
 				continue
 			}
 			d, err := docker.New(docker.Options{Root: filepath.Join(filepath.Dir(idFile), "docker-state"), Runs: cfg.AgentRunDir, Socket: cfg.DockerSocket, Log: log.With("driver", name)})
+			if err != nil {
+				log.Info("driver not available here", "driver", name, "why", redact.Secrets(err.Error()))
+				continue
+			}
+			drivers = append(drivers, d)
+		case domain.DriverLibvirt:
+			if idFile == "" {
+				log.Warn("libvirt needs a persistent agent state directory")
+				continue
+			}
+			d, err := libvirt.New(libvirt.Options{Root: filepath.Join(filepath.Dir(idFile), "libvirt-state"), Runs: cfg.AgentRunDir, Socket: cfg.LibvirtSocket, Log: log.With("driver", name)})
 			if err != nil {
 				log.Info("driver not available here", "driver", name, "why", redact.Secrets(err.Error()))
 				continue

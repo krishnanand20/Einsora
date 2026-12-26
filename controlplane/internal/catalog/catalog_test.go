@@ -227,6 +227,10 @@ func TestCheckLaunch(t *testing.T) {
 			return g
 		}(), image("gguf-endpoint"), "local", "only the machine's owner", ""},
 		{"NVIDIA endpoint uses vLLM", domain.TierUntrusted, class("l40s-48gb"), image("openai-endpoint"), "local", "", "vllm"},
+		{"invited user's CPU VM", domain.TierUntrusted, class("cpu-2c-4g"), image("ubuntu-24.04"), "local", "", ""},
+		{"CPU VM image on a GPU", domain.TierTrusted, class("l40s-48gb"), image("ubuntu-24.04"), "local", "can't run on gpu_class", ""},
+		{"GPU VM image on CPUs", domain.TierTrusted, class("cpu-2c-4g"), image("ubuntu-24.04-cuda"), "local", "can't run on gpu_class", ""},
+		{"VM on a GPU class node agents can't pass through yet", domain.TierTrusted, class("nvidia-24gb"), image("ubuntu-24.04-cuda"), "local", "cannot be attached to VMs", ""},
 		{"unknown region", domain.TierTrusted, func() catalog.GPUClass {
 			g := class("l40s-48gb")
 			g.Regions = []domain.Region{"local"}
@@ -476,10 +480,11 @@ func TestDriverRefValidation(t *testing.T) {
 	for _, refs := range []map[string]string{{"typo": "env"}, {domain.DriverMacOSNative: " "}, {domain.DriverLibvirt: "env"}} {
 		cat := *testutil.Catalog(t)
 		cat.Images = append([]catalog.Image(nil), cat.Images...)
-		img := cat.Images[1]
+		i := slices.IndexFunc(cat.Images, func(img catalog.Image) bool { return img.ID == "pytorch-notebook" })
+		img := cat.Images[i]
 		img.Runtimes = append([]catalog.Runtime(nil), img.Runtimes...)
 		img.Runtimes[0].DriverRefs = refs
-		cat.Images[1] = img
+		cat.Images[i] = img
 		if err := cat.Validate(); err == nil {
 			t.Errorf("accepted invalid driver refs: %v", refs)
 		}

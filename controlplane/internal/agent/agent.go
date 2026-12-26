@@ -507,11 +507,7 @@ func (a *Agent) start(ctx context.Context, drv Driver, d protocol.Desired, refus
 		return
 	}
 	a.log.Error("driver couldn't run a workload", "workload", d.ID, "driver", d.Driver, "err", redact.Secrets(err.Error()))
-	code := protocol.CodeDriverProblem
-	var c codedError
-	if errors.As(err, &c) {
-		code = c.code
-	}
+	code := CodeOf(err)
 	refuse(d.ID, protocol.StateFailed, code)
 	a.startFailed[d.ID] = protocol.Status{ID: d.ID, Attempt: d.Attempt, State: protocol.StateFailed, Code: code}
 }
@@ -637,3 +633,12 @@ func (e codedError) Unwrap() error { return e.err }
 // WithCode marks a driver's error with the code the control plane should see, such as
 // CodeImage when an image couldn't be fetched.
 func WithCode(code protocol.Code, err error) error { return codedError{code: code, err: err} }
+
+// CodeOf is the code WithCode marked err with, or CodeDriverProblem.
+func CodeOf(err error) protocol.Code {
+	var c codedError
+	if errors.As(err, &c) {
+		return c.code
+	}
+	return protocol.CodeDriverProblem
+}

@@ -80,7 +80,8 @@ add `pool_max_conns=16` to the URL's query for more.
 ## Worker host
 
 Install the same Einsora version. On a Mac, install uv for native workloads; on Linux, prepare the
-local rootful Docker Engine and NVIDIA toolkit if using NVIDIA. Use a separate state directory from
+local rootful Docker Engine and NVIDIA toolkit if using NVIDIA, and libvirt to run VMs
+([setup](00-quickstart.md#run-a-vm-on-linux)); an invited team's machines run only VMs. Use a separate state directory from
 any Solo installation and run one agent on the host. Read the token into the environment privately;
 the example prompts without placing it in shell history or command arguments.
 
@@ -97,7 +98,7 @@ unset EINSORA_ENROLLMENT_TOKEN
 The agent verifies both before sending the token. It keeps its identity and workload data under
 the usual Einsora data directory's `agent/` subdirectory; `-state-dir <absolute-path>` or
 `EINSORA_AGENT_STATE_DIR` selects another private location. Drivers use `EINSORA_AGENT_DRIVERS`,
-`EINSORA_AGENT_RUN_DIR` and `EINSORA_DOCKER_SOCKET` as for Solo. No service is installed.
+`EINSORA_AGENT_RUN_DIR`, `EINSORA_DOCKER_SOCKET` and `EINSORA_LIBVIRT_SOCKET` as for Solo. No service is installed.
 
 After enrollment, restart with `einsora agent` (and the same state-directory override, if any).
 No token, server URL or fingerprint is needed. If the first enrollment response was lost, retry

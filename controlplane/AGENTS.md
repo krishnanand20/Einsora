@@ -61,7 +61,8 @@ internal/cluster/       Backend interface (runtime-neutral: Capacity, Run, Park,
                         Reachable: whether a remote workload's relay is up, for its timeline
 internal/controller/    reconcile loop: restart (ADR-0040) → admit (own class, then fallbacks; ADR-0037) → observe → park → remove; placement.go decides where workloads run;
                         moveback.go: moving workloads back from a fallback once their class has room (ADR-0039);
-                        restart.go: restarting failed replicas on their own, with a back-off and a limit (ADR-0040)
+                        restart.go: restarting failed replicas on their own, with a back-off and a limit (ADR-0040);
+                        trouble.go: noting when a running workload isn't running normally, and when that's over (ADR-0045)
 internal/agent/         the node agent: syncs with the control plane and runs workloads through drivers
   protocol/             the Sync messages, status codes, and the fixed reasons they map to
   transport/            bounded HTTPS/mTLS protocol.Conn and hub adapter (ADR-0026); registration/region/revocation authorization required;
@@ -74,6 +75,8 @@ internal/agent/         the node agent: syncs with the control plane and runs wo
   drivers/macosnative/  macos-native (darwin): JupyterLab (Apple GPU or CPU), MLX endpoints, and llama.cpp endpoints (Apple GPU or CPU;
                         a pinned release checked by SHA-256, llamacpp.go) in hashed uv environments under sandbox-exec
   drivers/docker/       docker (Linux): owner-only JupyterLab, NVIDIA vLLM, and llama.cpp (NVIDIA or CPU) through a local rootful Engine
+  drivers/libvirt/      libvirt (Linux, KVM): Ubuntu VMs on CPU classes, for invited teams too, each with its own disk, network,
+                        and packet filter, its sshd over vsock (ADR-0045). spec.go builds all the XML and cloud-init
   drivers/logfile/      private output windows, durable retained offsets, and filesystem block reclamation (ADR-0025)
   drivers/pythonruntime/ shared embedded Python model policy and workers (regenerate with ml/scripts/bundle_native.py)
 internal/metering/      usage accounting: events → metered intervals → hourly usage records per attempt (no money)
@@ -82,7 +85,7 @@ internal/devseed/       dev tenants (acme and globex untrusted, internal trusted
 internal/testutil/      fixtures: real catalog, seeded store, manual clock, self-signed server certificates, a Postgres schema per test
 internal/loadtest/      load tests on SQLite: the gateway, the API, agents syncing (EINSORA_LOAD=1, make load-test)
 migrations/             goose SQL files embedded into the binary: postgres/ and sqlite/, one file per version in each
-(planned) internal/agent/drivers/    macosvz, macoscontainer, libvirt (Phase 2)
+(planned) internal/agent/drivers/    macosvz, macoscontainer (Phase 2)
 cmd/einsora/agent.go   opt-in regional TLS listener, CA persistence and remote agent command (ADR-0027)
 cmd/einsora/agent_renew.go automatic machine-certificate renewal in the remote agent (ADR-0028)
 cmd/einsora/agent_tokens.go local operator enrollment/renewal/revocation command
@@ -99,6 +102,7 @@ told); and `domain` imports nothing internal.
 - **New store method:** add it to `store.Queries`, implement it in **every** store (memstore, pgstore, and sqlitestore), and add a case to `storetest`. Tenant-scoped methods take `tenantID` and filter by it.
 - **Schema change:** add `migrations/postgres/NNNNN_*.sql` and the same change in `migrations/sqlite/NNNNN_*.sql` (`TestDialectsMatch` checks both exist), and update `storetest.SchemaColumns` and `SchemaIndexes` (both stores' tests compare their schema with them). Never edit an applied migration. SQLite tables are `STRICT`, UUIDs are text, and times are fixed-width UTC text, so text order is time order (ADR-0012). Put a new table or column in `backup.Tables`, with its type, or a table in `backup.Skips` with why (`TestTablesMatchTheSchema` fails otherwise); a table goes after those it refers to. Once released, a table's place in `Tables` or `Skips` is part of the backup format: a restore checks backups against both, so retiring a table must keep older backups restorable (keep its name in `Skips`, for one).
 - **API responses:** the dashboard and the Python SDK mirror every answer's JSON. A new or changed field: update `web/src/api/types.ts`, run `go test ./internal/api -run TestResponseFields -update` (a new answer the SDK reads goes in `responseShapes`), and give `sdk/python/src/einsora/types.py` the same field; the SDK's tests fail until it has it (ADR-0042). A new route an API token may use gets an SDK method too ([sdk/python/AGENTS.md](../sdk/python/AGENTS.md)).
+- **libvirt's packet filter** (`libvirt/spec.go`, `filterXML`; ADR-0045) is what keeps a guest off its host and LAN. Match only `<mac>`, `<arp>`, and `<ip>`, and end with a rule that has no match at all: `<all/>`, `<tcp/>`, and `<udp/>` become iptables rules, which miss IPv6, VLAN, and other frames. After changing it, boot a real VM: `EINSORA_TEST_LIBVIRT=1 go test ./internal/agent/drivers/libvirt -run TestRealLibvirtVM -v` on a Linux machine with KVM.
 - **SQLite runs one transaction at a time** (one connection, `BEGIN IMMEDIATE`). That replaces Postgres's row locks, so never hold a transaction open while waiting on something else, never start one inside another, and keep transactions short: another process sharing the file waits at most 15 seconds.
 - **The SQLite file is private:** it and its `-wal`, `-shm`, and `-journal` files must be `0600` regular files, in a directory others can't write to. Paths are resolved to absolute file paths; `:memory:` and `file:` URIs are refused, because SQLite would read them as something other than the file that was checked. Keep `workload_events` append-only (a trigger enforces this).
 - **New cluster kind:** add the builder in `manifests/`, add the GVK to `kube.allowed`, and add the RBAC rule in `deploy/charts/einsora/templates/controller.yaml`. `TestBuildersOnlyEmitAllowedKinds` fails if the allowlist is missing an entry.

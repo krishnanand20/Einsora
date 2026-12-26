@@ -252,6 +252,18 @@ images:
       - accelerators: [nvidia]
         ref: ubuntu-24.04-cuda # CDI DataSource in the images namespace (images/vm/)
 
+  # Node agents only, until the Datacenter has a DataSource for it (deploy/catalog.yaml is its own).
+  - id: ubuntu-24.04
+    display_name: Ubuntu 24.04
+    kind: vm
+    root_disk_gib: 40
+    description: A full Linux VM on CPUs, with root. Log in as ubuntu over SSH with your key.
+    runtimes:
+      - accelerators: [cpu]
+        ref: ubuntu-24.04
+        driver_refs:
+          libvirt: ubuntu-24.04-20260926 # a pinned Ubuntu cloud image, checked by SHA-256 (ADR-0045)
+
   - id: pytorch-notebook
     display_name: PyTorch + JupyterLab
     kind: notebook

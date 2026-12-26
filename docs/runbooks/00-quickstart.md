@@ -13,6 +13,8 @@
 | Linux + NVIDIA | Ubuntu 22.04+ (or similar), any NVIDIA GPU with 4 GB or more (PyTorch notebooks need a GTX 16-series, RTX 20-series, or newer), NVIDIA driver 525 or newer (570 or newer for RTX 50-series), Docker with the NVIDIA container toolkit, 16 GB RAM | A GPU with 24 GB+ VRAM, in a machine with 32 GB+ RAM |
 | Linux, CPU only | Any 64-bit Linux with Docker, 8 GB RAM | 16 GB+ RAM |
 
+VMs also need Linux with KVM and libvirt ([below](#run-a-vm-on-linux)).
+
 ## Install
 
 **With the install script**, on a Mac or Linux:
@@ -109,7 +111,9 @@ running, as when you stop `einsora up`.
    connection**; call it with an API token (see [Run a model endpoint on your Mac](#run-a-model-endpoint-on-your-mac)
    and [Run a GGUF model with llama.cpp](#run-a-gguf-model-with-llamacpp)).
 
-3. **VM** (Phase 2): Launch → GPU VM.
+3. **VM** (Linux machines, on a CPU class): Launch → VM → "Ubuntu 24.04", with your SSH public key. Set
+   up libvirt first: [Run a VM on Linux](#run-a-vm-on-linux). VMs with a GPU, and VMs on Macs, are planned
+   (Phase 2).
 
 **From the CLI,** with an API token from the dashboard's **API tokens** page in `EINSORA_TOKEN`:
 
@@ -175,9 +179,9 @@ Who you invite into your own team becomes a **member**: they see only their own 
 **admin** sees everyone's. Only you, the owner, invite into your own team, because it's trusted. Members of your own team run on your machines natively, beside your
 workloads and not isolated from them, so invite only people you trust. For anyone else, create a
 separate, invited team (**Teams**, or `einsora teams create class -name "My class"`, then
-`EINSORA_TEAM=class einsora invites create …`): its workloads get strong isolation. Until the VM
-drivers (Phase 2) and machine sharing (Phase 4) arrive, an invited team runs only on machines enrolled into it,
-not on yours.
+`EINSORA_TEAM=class einsora invites create …`): its workloads get strong isolation. Until machine
+sharing (Phase 4) arrives, an invited team runs only on machines enrolled into it, not on yours: VMs on
+Linux machines ([below](#run-a-vm-on-linux)), and nothing yet on Macs, which need the Mac VM drivers (Phase 2).
 
 Limits count GPUs of a class held at once ([ADR-0030](../adr/0030-gpu-limits-and-usage-reports.md)):
 you set each team's, and its admins can cap what each person holds, or give someone their own limit.
@@ -430,6 +434,80 @@ checks real sandboxed kernels over IPC on both CPU and Metal, without downloadin
 cd controlplane
 EINSORA_TEST_NATIVE_ENV=/absolute/path/to/native/envs/jupyterlab-pytorch-mps-<hash> \
   go test ./internal/agent/drivers/macosnative -run TestRealNotebook -count=1 -v
+```
+
+### Run a VM on Linux
+
+The `libvirt` driver runs Ubuntu 24.04 VMs with KVM on CPU classes, for you and for invited teams
+([ADR-0045](../adr/0045-linux-vms-with-libvirt.md)). A VM reaches the internet, but not its host, the
+networks its host is on, or cloud metadata. Verified on Ubuntu 24.04 on arm64; on x86-64 nobody has booted one yet, so please
+report how it goes. GPU passthrough isn't built.
+
+**1. Check for KVM.** `ls /dev/kvm` must list it. If it doesn't, turn on virtualization (Intel VT-x or AMD-V)
+in the firmware; on a cloud machine, it needs nested virtualization. Einsora never runs VMs under emulation.
+
+**2. Install libvirt,** on Ubuntu or Debian:
+
+```bash
+sudo apt install libvirt-daemon-system qemu-utils qemu-system-x86          # Intel and AMD
+sudo apt install libvirt-daemon-system qemu-utils qemu-system-arm qemu-efi-aarch64   # arm64
+sudo modprobe vhost_vsock          # how Einsora reaches a VM; if it's not found: linux-modules-extra-$(uname -r)
+sudo usermod -aG libvirt "$USER"   # then restart the machine, so everything that runs as you has it
+```
+
+The `libvirt` group is close to root on that machine, like Docker's group: put only the person who runs
+Einsora in it. Guests never get it.
+
+**3. Check for programs listening on vsock.** `ss --vsock -l` should list none. A guest can connect to any it
+lists, because Linux has no filter for vsock; they're rare, and mostly guest agents where the host is a VM itself.
+
+**4. Restart `einsora up`** (or `einsora agent` on a Lab machine). If Einsora can't use libvirt, its log has a
+line `driver not available here` for `libvirt`, saying why. If you set `EINSORA_AGENT_DRIVERS`, add `libvirt`.
+
+**5. Launch and log in:**
+
+```bash
+einsora launch vm dev -image ubuntu-24.04 -class cpu-2c-4g -ssh-key ~/.ssh/id_ed25519.pub
+einsora events dev        # the first VM on a machine downloads the image, about 600 MB
+```
+
+For now you log in from the machine the VM runs on, as the user who runs Einsora there; from other
+computers is the next step. The VM's SSH is on a private socket, which Einsora's log names on the line
+`a VM's SSH is served on this machine`:
+
+```bash
+ssh -o ProxyCommand="nc -U <socket>" ubuntu@dev     # nc is netcat-openbsd
+```
+
+You're `ubuntu`, with `sudo`. Stopping a VM shuts it down, or turns it off after a minute, and keeps its
+disk; deleting it deletes the disk. If you shut it down from inside, its timeline says it stopped by itself:
+start it again from Einsora. While libvirt is stopped or being updated, VMs carry on, and Einsora says it can't
+check on them; what you ask of them is done once it's back.
+
+**Where its disk goes.** VM disks are in a libvirt storage pool named `einsora`, in
+`/var/lib/libvirt/images/einsora`. They grow as they're written, up to the image's size (40 GiB), so a machine
+can promise more than it has: when its disk fills up, its VMs pause until there's room, and their timelines
+say so. To keep them on another disk,
+make the pool yourself before the first VM:
+
+```bash
+virsh -c qemu:///system pool-define-as einsora dir --target /data/einsora-vms
+virsh -c qemu:///system pool-build einsora
+virsh -c qemu:///system pool-start einsora
+virsh -c qemu:///system pool-autostart einsora
+```
+
+**What stays behind.** The base image and a packet filter are shared by a machine's VMs, so they stay once the
+VMs are gone. After uninstalling Einsora, list them with `virsh -c qemu:///system vol-list einsora` and
+`virsh -c qemu:///system nwfilter-list`, and remove those named `einsora-…` with
+`virsh -c qemu:///system vol-delete --pool einsora <name>` and `virsh -c qemu:///system nwfilter-undefine <name>`.
+Then `pool-destroy einsora` and `pool-undefine einsora` remove the empty pool.
+
+To test a machine, with a real VM that tries to reach everything it mustn't:
+
+```bash
+cd controlplane
+EINSORA_TEST_LIBVIRT=1 go test ./internal/agent/drivers/libvirt -run TestRealLibvirtVM -count=1 -v -timeout 25m
 ```
 
 ### Local output retention
