@@ -382,7 +382,8 @@ and closes the relay, with its streams, if that fails; the agent reconnects with
 minute). A machine sets up its relay at most once every 5 seconds: the listener refuses a sooner one
 (`429 relay_too_soon`, with `Retry-After`) before it asks the store anything, counting only set-ups that
 passed authorization, and the agent never connects sooner, and waits as long as it's told. Pings find
-a dead relay within 45 seconds; at most 256 streams are open per machine. Once a machine's relay has
+a dead relay within 45 seconds; at most 256 streams are open per machine, and one the control plane closes is
+over there too, even if the workload never closes its end. Once a machine's relay has
 been gone for 20 seconds while it's online, its running workloads' timelines say they can't be opened
 or called, and say so again when it's back, once each per outage: the hub reports it
 (`Hub.Reachable`, the optional `cluster.Reachability`), and the controller notes it, reading what it

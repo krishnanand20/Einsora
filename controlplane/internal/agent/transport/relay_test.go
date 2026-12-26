@@ -22,25 +22,26 @@ import (
 )
 
 // relayFixture is a control plane's agent listener with the relay on, and a machine's agent keeping
-// its relay connected, with two workloads: an HTTP server and a raw echo, each on its own socket.
+// its relay connected, with three workloads, each on its own socket: an HTTP server, a raw echo, and a
+// deaf one, which accepts connections and never reads or closes them.
 type relayFixture struct {
-	machine, web, echo uuid.UUID
-	relays             chan protocol.Relay
-	revoked            *atomic.Bool
-	handler            *handler
-	conn               *Conn
+	machine, web, echo, deaf uuid.UUID
+	relays                   chan protocol.Relay
+	revoked                  *atomic.Bool
+	handler                  *handler
+	conn                     *Conn
 }
 
 func newRelayFixture(t *testing.T) relayFixture {
 	t.Helper()
 	a := newAuthority(t)
-	f := relayFixture{machine: uuid.New(), web: uuid.New(), echo: uuid.New(), relays: make(chan protocol.Relay, 4), revoked: new(atomic.Bool)}
+	f := relayFixture{machine: uuid.New(), web: uuid.New(), echo: uuid.New(), deaf: uuid.New(), relays: make(chan protocol.Relay, 4), revoked: new(atomic.Bool)}
 	dir, err := os.MkdirTemp("", "tr")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sockets := map[uuid.UUID]string{f.web: filepath.Join(dir, "web.sock"), f.echo: filepath.Join(dir, "echo.sock")}
+	sockets := map[uuid.UUID]string{f.web: filepath.Join(dir, "web.sock"), f.echo: filepath.Join(dir, "echo.sock"), f.deaf: filepath.Join(dir, "deaf.sock")}
 	web, err := net.Listen("unix", sockets[f.web])
 	if err != nil {
 		t.Fatal(err)
@@ -62,6 +63,26 @@ func newRelayFixture(t *testing.T) relayFixture {
 				return
 			}
 			go func() { _, _ = io.Copy(c, c); _ = c.Close() }()
+		}
+	}()
+	deaf, err := net.Listen("unix", sockets[f.deaf])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = deaf.Close() })
+	go func() {
+		var held []net.Conn // until the test ends
+		defer func() {
+			for _, c := range held {
+				_ = c.Close()
+			}
+		}()
+		for {
+			c, err := deaf.Accept()
+			if err != nil {
+				return
+			}
+			held = append(held, c)
 		}
 	}()
 
@@ -184,6 +205,33 @@ func TestRelayReachesOnlyItsMachinesReadyWorkloads(t *testing.T) {
 		t.Errorf("after reconnecting: %v", err)
 	} else {
 		_ = c.Close()
+	}
+}
+
+// A workload that never closes its connections, and one that never reads them either, can't use up its
+// machine's relay: a stream the control plane has closed is over (a VM's owner decides what its sshd
+// does; ADR-0046).
+func TestRelayStreamsEndWhateverTheWorkloadDoes(t *testing.T) {
+	f := newRelayFixture(t)
+	relay := f.next(t)
+	for name, sent := range map[string][]byte{"nothing sent": nil, "more sent than it reads": make([]byte, 256<<10)} {
+		for i := range relayStreams + 20 {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			c, err := relay.Dial(ctx, f.deaf)
+			cancel()
+			if err != nil {
+				t.Fatalf("%s: connection %d, after closing the others: %v", name, i+1, err)
+			}
+			if len(sent) > 0 {
+				wrote := make(chan struct{})
+				go func() { defer close(wrote); _, _ = c.Write(sent) }()
+				select {
+				case <-wrote:
+				case <-time.After(5 * time.Millisecond): // it's waiting for the workload
+				}
+			}
+			_ = c.Close()
+		}
 	}
 }
 

@@ -475,6 +475,10 @@ func (h relayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = c.Close() }()
+	// Once the control plane closes the stream, the workload's side goes too, whatever the workload is
+	// doing: one that never closes its own would otherwise keep the stream, one of the machine's 256.
+	stop := context.AfterFunc(r.Context(), func() { _ = c.Close() })
+	defer stop()
 	rc := http.NewResponseController(w)
 	w.WriteHeader(http.StatusOK)
 	if rc.Flush() != nil {
