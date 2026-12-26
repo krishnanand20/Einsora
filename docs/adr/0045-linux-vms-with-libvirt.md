@@ -5,6 +5,9 @@
 - **Deciders:** Krishnanand
 - **Builds on:** ADR-0013 (drivers), ADR-0014 (protecting hosts), ADR-0016 (the agent), ADR-0018 (the Docker driver)
 
+> **Extended 2026-12-26 ([ADR-0046](0046-ssh-into-vms-from-other-computers.md)):** `einsora ssh` logs in to a VM from
+> any computer, through the access proxy and the relay: the next step named below.
+
 ## Context
 
 An invited team's code may run only behind strong isolation (rule 4), and the Linux agent's one driver,

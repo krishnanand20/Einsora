@@ -50,9 +50,10 @@ func TestOpeningAWorkload(t *testing.T) {
 	ctx := context.Background()
 	id := running(t, st, domain.KindNotebook, domain.StateRunning, true)
 
-	ticket, expires, err := svc.OpenWorkload(ctx, testutil.Acme, id)
-	if err != nil || !strings.HasPrefix(ticket, "tat_") || !expires.Equal(testutil.T0.Add(service.AccessTicketTTL)) {
-		t.Fatalf("OpenWorkload = %q, %v, %v", ticket, expires, err)
+	open, err := svc.OpenWorkload(ctx, testutil.Acme, id)
+	ticket := open.Ticket
+	if err != nil || open.Kind != domain.KindNotebook || !strings.HasPrefix(ticket, "tat_") || !open.Expires.Equal(testutil.T0.Add(service.AccessTicketTTL)) {
+		t.Fatalf("OpenWorkload = %+v, %v", open, err)
 	}
 	_ = st.InTx(ctx, func(q store.Queries) error {
 		got, err := q.UseAccessTicket(ctx, credential.HashToken(ticket), testutil.T0)
@@ -70,13 +71,13 @@ func TestOpeningAWorkload(t *testing.T) {
 	})
 
 	// Another tenant can't, and can't tell it exists.
-	_, _, err = svc.OpenWorkload(ctx, testutil.Globex, id)
+	_, err = svc.OpenWorkload(ctx, testutil.Globex, id)
 	wantCode(t, err, domain.CodeNotFound)
-	_, _, err = svc.OpenWorkload(ctx, testutil.Acme, uuid.New())
+	_, err = svc.OpenWorkload(ctx, testutil.Acme, uuid.New())
 	wantCode(t, err, domain.CodeNotFound)
 }
 
-func TestOnlyRunningNotebooksOnAMachineOpen(t *testing.T) {
+func TestOnlyRunningWorkloadsOnAMachineOpen(t *testing.T) {
 	svc, st := setup(t)
 	ctx := context.Background()
 	tests := []struct {
@@ -90,11 +91,44 @@ func TestOnlyRunningNotebooksOnAMachineOpen(t *testing.T) {
 		{"a stopped notebook", domain.KindNotebook, domain.StateStopped, true, domain.CodeConflict},
 		{"an endpoint still starting", domain.KindEndpoint, domain.StateProvisioning, true, domain.CodeConflict},
 		{"a notebook on Kubernetes", domain.KindNotebook, domain.StateRunning, false, domain.CodeInvalid},
+		{"a VM still starting", domain.KindVM, domain.StateProvisioning, true, domain.CodeConflict},
+		{"a stopped VM", domain.KindVM, domain.StateStopped, true, domain.CodeConflict},
+		{"a VM on Kubernetes", domain.KindVM, domain.StateRunning, false, domain.CodeInvalid},
 	}
 	for _, tt := range tests {
 		id := running(t, st, tt.kind, tt.state, tt.onMachine)
-		if _, _, err := svc.OpenWorkload(ctx, testutil.Acme, id); !hasCode(err, tt.want) {
+		if _, err := svc.OpenWorkload(ctx, testutil.Acme, id); !hasCode(err, tt.want) {
 			t.Errorf("%s: %v; want %s", tt.name, err, tt.want)
+		}
+	}
+}
+
+// A running VM's ticket is for one SSH connection (ADR-0046), and its timeline says who asked. Its
+// team's admins get one, as its creator does; another member and another tenant get a 404.
+func TestSSHTickets(t *testing.T) {
+	svc, st := setup(t)
+	ctx := context.Background()
+	id := running(t, st, domain.KindVM, domain.StateRunning, true)
+	open, err := svc.OpenWorkload(ctx, testutil.Acme, id)
+	if err != nil || open.Kind != domain.KindVM || !strings.HasPrefix(open.Ticket, "tat_") || !open.Expires.Equal(testutil.T0.Add(service.AccessTicketTTL)) {
+		t.Fatalf("OpenWorkload = %+v, %v; want a ticket for a minute", open, err)
+	}
+	_ = st.InTx(ctx, func(q store.Queries) error {
+		got, err := q.UseAccessTicket(ctx, credential.HashToken(open.Ticket), testutil.T0)
+		if err != nil || got.WorkloadID != id || got.Subject != testutil.Acme.Actor() {
+			t.Errorf("the stored ticket = %+v, %v", got, err)
+		}
+		evs, _ := q.Events(ctx, id)
+		if len(evs) != 1 || evs[0].From != evs[0].To || evs[0].Reason != "an SSH connection requested by "+testutil.Acme.Actor() {
+			t.Errorf("timeline = %+v; want a note saying who asked", evs)
+		}
+		return nil
+	})
+	member := testutil.Acme
+	member.UserID, member.Role = uuid.New(), domain.RoleMember
+	for who, p := range map[string]domain.Principal{"a member who didn't launch it": member, "another tenant": testutil.Globex} {
+		if open, err := svc.OpenWorkload(ctx, p, id); !hasCode(err, domain.CodeNotFound) || open.Ticket != "" {
+			t.Errorf("%s: %+v, %v; want not found", who, open, err)
 		}
 	}
 }
@@ -102,11 +136,11 @@ func TestOnlyRunningNotebooksOnAMachineOpen(t *testing.T) {
 func TestEndpointAccessDoesNotIssueABrowserTicket(t *testing.T) {
 	svc, st := setup(t)
 	id := running(t, st, domain.KindEndpoint, domain.StateRunning, true)
-	ticket, expires, err := svc.OpenWorkload(context.Background(), testutil.Acme, id)
-	if err != nil || ticket != "" || !expires.IsZero() {
-		t.Fatalf("endpoint access = %q, %v, %v; want no ticket or expiry", ticket, expires, err)
+	open, err := svc.OpenWorkload(context.Background(), testutil.Acme, id)
+	if err != nil || open != (service.Opening{Kind: domain.KindEndpoint}) {
+		t.Fatalf("endpoint access = %+v, %v; want no ticket or expiry", open, err)
 	}
-	_, _, err = svc.OpenWorkload(context.Background(), testutil.Globex, id)
+	_, err = svc.OpenWorkload(context.Background(), testutil.Globex, id)
 	wantCode(t, err, domain.CodeNotFound)
 }
 
@@ -117,16 +151,16 @@ func TestExpiredTicketsAreCleared(t *testing.T) {
 	svc := service.New(st, testutil.Catalog(t), clock.Now)
 	ctx := context.Background()
 	id := running(t, st, domain.KindNotebook, domain.StateRunning, true)
-	old, _, err := svc.OpenWorkload(ctx, testutil.Acme, id)
+	old, err := svc.OpenWorkload(ctx, testutil.Acme, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	clock.Advance(service.AccessTicketTTL + time.Second)
-	if _, _, err := svc.OpenWorkload(ctx, testutil.Acme, id); err != nil {
+	if _, err := svc.OpenWorkload(ctx, testutil.Acme, id); err != nil {
 		t.Fatal(err)
 	}
 	_ = st.InTx(ctx, func(q store.Queries) error {
-		if _, err := q.UseAccessTicket(ctx, credential.HashToken(old), testutil.T0); !domain.IsNotFound(err) {
+		if _, err := q.UseAccessTicket(ctx, credential.HashToken(old.Ticket), testutil.T0); !domain.IsNotFound(err) {
 			t.Errorf("an expired ticket is still there: %v", err)
 		}
 		return nil

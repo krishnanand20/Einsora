@@ -34,9 +34,14 @@ type session struct {
 	user    uuid.UUID
 	server  string // the SHA-256 of the token of the server it opened: a new attempt has a new one
 	subject string
-	expires time.Time
+	ssh     bool                  // one SSH connection to a VM, with no cookie: its key opens nothing (ssh.go)
+	expires time.Time             // zero for an SSH connection whose account can be checked: it lasts as long as that allows
 	checked time.Time             // when its account was last found allowed; guarded by Server.mu
 	conns   map[net.Conn]struct{} // upgraded connections; guarded by Server.mu
+}
+
+func (sess *session) expired(now time.Time) bool {
+	return !sess.expires.IsZero() && !now.Before(sess.expires)
 }
 
 // session finds r's session for workload id, and its key: the first cookie, with the name for r's
@@ -53,7 +58,7 @@ func (s *Server) session(r *http.Request, id uuid.UUID) (string, *session, bool)
 		s.mu.Lock()
 		sess, ok := s.sessions[key]
 		s.mu.Unlock()
-		if ok && sess.workload == id && now.Before(sess.expires) {
+		if ok && !sess.ssh && sess.workload == id && !sess.expired(now) {
 			return key, sess, true
 		}
 	}
@@ -179,7 +184,7 @@ func (s *Server) Recheck(ctx context.Context) {
 	checks := map[check]bool{}
 	for key, sess := range sessions {
 		switch {
-		case !now.Before(sess.expires):
+		case sess.expired(now):
 			s.end(key, "it expired")
 			delete(sessions, key)
 		case sess.user != uuid.Nil:
@@ -227,12 +232,13 @@ func (s *Server) Watch(ctx context.Context) error {
 // session has already ended, the connection is closed at once.
 func (s *Server) track(key string, c net.Conn) net.Conn {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	sess, ok := s.sessions[key]
 	if !ok {
+		s.mu.Unlock()
 		_ = c.Close()
 		return c
 	}
+	defer s.mu.Unlock()
 	t := &trackedConn{Conn: c}
 	t.forget = func() {
 		s.mu.Lock()

@@ -31,7 +31,7 @@ upstream vLLM image.
 
 1. Build it: add a directory under `containers/` or `vm/`.
 2. Pin the base image by digest for releases. Scan it, for example with `trivy image`.
-3. Add it to `catalog.yaml` with the right `kind`, and a runtime (`accelerators`, `ref`, and `server` for endpoints) for each platform it supports, with `driver_refs` for agent-specific refs.
+3. Add it to `catalog.yaml` with the right `kind`, and a runtime (`accelerators`, `ref`, and `server` for endpoints) for each platform it supports, with `driver_refs` for agent-specific refs. A VM image also gets `ssh_user`, the user `einsora ssh` logs in as.
 4. Run `make test-cp`. The control plane tests load the catalog and fail on mistakes.
 
 Rules for images in user workloads:

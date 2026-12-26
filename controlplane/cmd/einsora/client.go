@@ -24,7 +24,7 @@ import (
 func isClientCommand(cmd string) bool {
 	switch cmd {
 	case "workloads", "machines", "catalog", "launch", "stop", "start", "scale", "move-back", "delete", "events", "logs", "export",
-		"teams", "members", "invites", "quotas", "usage", "activity", "keys":
+		"teams", "members", "invites", "quotas", "usage", "activity", "keys", "ssh":
 		return true
 	}
 	return false
@@ -36,6 +36,8 @@ type cli struct {
 	out         io.Writer
 	errOut      io.Writer // prompts, so they never mix with output a script reads
 	interactive bool      // in is a terminal someone can answer a prompt at
+	// exec replaces this process with a program (syscall.Exec, if nil).
+	exec func(path string, argv, env []string) error
 }
 
 // runClient implements the CLI commands that talk to a running API.
@@ -322,6 +324,8 @@ func runClient(ctx context.Context, cmd string, args []string, term cli) error {
 		return runActivity(ctx, c, args, term)
 	case "keys":
 		return runKeys(ctx, c, args, term)
+	case "ssh":
+		return runSSH(ctx, c, args, term)
 	}
 	return fmt.Errorf("unknown client command %q", cmd)
 }

@@ -86,6 +86,12 @@ func TestValidate(t *testing.T) {
 		"any model and models": {func(c *catalog.Catalog) {
 			c.GPUClasses[0].AnyModel, c.GPUClasses[0].Models = true, []string{"NVIDIA L40S"}
 		}, "any model or lists its models"},
+		"an ssh user for a notebook": {func(c *catalog.Catalog) {
+			c.Images[0].Kind, c.Images[0].SSHUser = domain.KindNotebook, "ubuntu"
+		}, "ssh_user is a VM image's"},
+		"an ssh user that's an option": {func(c *catalog.Catalog) {
+			c.Images[0].Kind, c.Images[0].SSHUser = domain.KindVM, "-oProxyCommand=evil"
+		}, "ssh_user is a VM image's"},
 		"any model on kubernetes": {func(c *catalog.Catalog) { c.GPUClasses[0].AnyModel = true }, "only on node agents"},
 		"two classes by memory of one size": {func(c *catalog.Catalog) {
 			c.GPUClasses = append(c.GPUClasses,

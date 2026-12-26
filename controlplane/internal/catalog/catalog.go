@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -100,6 +101,8 @@ type Image struct {
 	Kind        domain.WorkloadKind `json:"kind"`
 	Description string              `json:"description,omitempty"`
 	RootDiskGiB int                 `json:"root_disk_gib,omitempty"`
+	// SSHUser is the user a VM image logs in as (ADR-0046).
+	SSHUser string `json:"ssh_user,omitempty"`
 	// Runtimes are tried in order; the first that supports the class's accelerator is used.
 	Runtimes []Runtime `json:"runtimes"`
 }
@@ -252,6 +255,9 @@ func validateClass(g GPUClass, seen map[string]bool, regions map[domain.Region]b
 	return nil
 }
 
+// sshUser is a Linux user name: never one that ssh could take for an option.
+var sshUser = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+
 func validateImage(img Image, seen map[string]bool) error {
 	switch {
 	case img.ID == "" || seen[img.ID]:
@@ -260,6 +266,8 @@ func validateImage(img Image, seen map[string]bool) error {
 		return fmt.Errorf("image %q: invalid kind %q", img.ID, img.Kind)
 	case len(img.Runtimes) == 0:
 		return fmt.Errorf("image %q: list at least one runtime", img.ID)
+	case img.SSHUser != "" && (img.Kind != domain.KindVM || !sshUser.MatchString(img.SSHUser)):
+		return fmt.Errorf("image %q: ssh_user is a VM image's Linux user, such as ubuntu", img.ID)
 	}
 	for i, r := range img.Runtimes {
 		switch {

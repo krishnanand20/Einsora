@@ -572,6 +572,12 @@ func TestTargets(t *testing.T) {
 		return ok
 	}
 
+	overSSH := func(machine, id uuid.UUID) bool {
+		t.Helper()
+		_, ok := f.hub.SSH(machine, id)
+		return ok
+	}
+
 	report(true, ready, claimed)
 	token, dial, ok := f.hub.Target(f.machine.ID, w.ID)
 	if !ok || token != "t0ken" {
@@ -581,6 +587,9 @@ func TestTargets(t *testing.T) {
 		t.Errorf("dialing its socket: %v", err)
 	} else {
 		_ = c.Close()
+	}
+	if overSSH(f.machine.ID, w.ID) {
+		t.Error("a web server was reached as a VM's sshd")
 	}
 	if reachable(uuid.New(), w.ID) {
 		t.Error("reached through another machine")
@@ -601,6 +610,9 @@ func TestTargets(t *testing.T) {
 		report(true, st)
 		if reachable(f.machine.ID, w.ID) {
 			t.Errorf("%s: reachable", name)
+		}
+		if name != "no token" && overSSH(f.machine.ID, w.ID) {
+			t.Errorf("%s: reachable over SSH", name)
 		}
 	}
 
@@ -635,6 +647,83 @@ func TestTargets(t *testing.T) {
 	_ = second.Close()
 	if reachable(f.machine.ID, w.ID) {
 		t.Error("reachable through an ended relay")
+	}
+}
+
+// A VM's way in has no token, as its sshd checks the user's key itself (ADR-0046): the access proxy
+// reaches it for SSH, and never for the web, on the machine the store placed it on, and only while it's
+// ready there.
+func TestSSHTargets(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	vm := f.place(t, f.owner, domain.KindVM, "cpu-2c-4g", domain.StateRunning)
+	parked := f.place(t, f.owner, domain.KindVM, "cpu-2c-4g", domain.StateStopped)
+	dir, err := os.MkdirTemp("", "ag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "ssh.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	at := func(id uuid.UUID, state protocol.State, socket string) protocol.Status {
+		return protocol.Status{ID: id, Attempt: 1, State: state, Access: &protocol.Access{Socket: socket}}
+	}
+	report := func(conn protocol.Conn, sts ...protocol.Status) {
+		t.Helper()
+		if _, err := conn.Sync(ctx, protocol.SyncRequest{Version: protocol.Version, Inventory: mac(), Statuses: sts}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unreachable := func(what string, machine, id uuid.UUID) {
+		t.Helper()
+		if _, ok := f.hub.SSH(machine, id); ok {
+			t.Errorf("%s: reachable over SSH", what)
+		}
+		if _, _, ok := f.hub.Target(machine, id); ok {
+			t.Errorf("%s: reachable as a web server", what)
+		}
+	}
+
+	local := f.hub.Conn(f.machine.ID)
+	report(local, at(vm.ID, protocol.StateReady, sock), at(parked.ID, protocol.StateReady, sock))
+	dial, ok := f.hub.SSH(f.machine.ID, vm.ID)
+	if !ok {
+		t.Fatal("the local agent's ready VM isn't reachable")
+	}
+	if c, err := dial(ctx); err != nil {
+		t.Errorf("dialing its socket: %v", err)
+	} else {
+		_ = c.Close()
+	}
+	if _, _, ok := f.hub.Target(f.machine.ID, vm.ID); ok {
+		t.Error("a VM's sshd was reached as a web server")
+	}
+	unreachable("through another machine", uuid.New(), vm.ID)
+	unreachable("a VM its machine was told to park", f.machine.ID, parked.ID)
+	report(local, at(vm.ID, protocol.StateReady, "run/ssh.sock"))
+	unreachable("at a relative socket", f.machine.ID, vm.ID)
+	report(local, at(vm.ID, protocol.StateProgressing, sock))
+	unreachable("while it starts", f.machine.ID, vm.ID)
+
+	// Another machine's: through its relay, never at the socket it names.
+	if _, err := f.hub.Sync(ctx, f.machine.ID, protocol.SyncRequest{Version: protocol.Version, Inventory: mac(),
+		Statuses: []protocol.Status{at(vm.ID, protocol.StateReady, sock)}}); err != nil {
+		t.Fatal(err)
+	}
+	unreachable("on another machine without a relay", f.machine.ID, vm.ID)
+	relay := newFakeRelay()
+	f.hub.Relay(f.machine.ID, relay)
+	if dial, ok = f.hub.SSH(f.machine.ID, vm.ID); !ok {
+		t.Fatal("not reachable through its machine's relay")
+	}
+	if c, err := dial(ctx); err != nil || len(relay.dialed) != 1 || relay.dialed[0] != vm.ID {
+		t.Errorf("dialing through the relay: %v, asked for %v", err, relay.dialed)
+	} else {
+		_ = c.Close()
 	}
 }
 
@@ -762,11 +851,13 @@ func TestReachable(t *testing.T) {
 
 	for what, st := range map[string]protocol.Status{
 		"not ready": {ID: w.ID, Attempt: 1, State: protocol.StateProgressing, Access: &protocol.Access{Token: "t0ken"}},
-		"no token":  {ID: w.ID, Attempt: 1, State: protocol.StateReady},
+		"no way in": {ID: w.ID, Attempt: 1, State: protocol.StateReady},
 	} {
 		report(hub, st)
 		check(hub, what, w, false, false)
 	}
+	report(hub, protocol.Status{ID: w.ID, Attempt: 1, State: protocol.StateReady, Access: &protocol.Access{}})
+	check(hub, "a VM, whose way in has no token", w, true, true)
 	report(hub, ready, protocol.Status{ID: parked.ID, Attempt: 1, State: protocol.StateReady, Access: &protocol.Access{Token: "t0ken"}})
 	check(hub, "a workload its machine was told to park", parked, false, false)
 	clock.Advance(46 * time.Second)

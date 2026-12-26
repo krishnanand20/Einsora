@@ -3,7 +3,7 @@
 | Term | Meaning |
 |---|---|
 | **Access proxy** | Opens a running workload's web UI in the browser at its own host, so its code can't act with the dashboard's session: `w-<id>.localhost:<port>` on the control plane's machine, or `w-<id>.<a domain of yours>` from other computers, over HTTPS (`EINSORA_ACCESS_URL`, ADR-0036). It adds the workload's own token itself, so the token is never in a URL (ADR-0017). |
-| **Access ticket** | A one-time link from `POST /v1/workloads/{id}/access`, valid for 60 seconds, that the access proxy exchanges for a cookie for that workload's site only. Only its hash is stored. |
+| **Access ticket** | A one-time link from `POST /v1/workloads/{id}/access`, valid for 60 seconds, that the access proxy exchanges for a cookie for that workload's site only, or, for a VM, for one SSH connection (`einsora ssh`, ADR-0046). Only its hash is stored. |
 | **Activity log** | Who did what in a team through the API (an audit log): every changing action, refused ones too, with its request ID; never passwords or tokens. Admins read and export the team's, members their own (ADR-0031). |
 | **Admission** | The controller's decision to place a pending or queued workload onto free capacity |
 | **Agent (node agent)** | Runs on each machine (Linux or macOS), reports its inventory, and runs workloads through drivers (ADR-0013). In Solo it runs inside the control plane's process; other machines will run `einsora agent` and dial out (Phase 2). It syncs with the control plane's agent backend (ADR-0016). |

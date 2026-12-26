@@ -40,8 +40,8 @@ func TestLifecycle(t *testing.T) {
 	r.wait(w.ID, protocol.StateProgressing, protocol.CodeStarting) // on, but its sshd doesn't answer yet
 	r.sshd()
 	st := r.wait(w.ID, protocol.StateReady)
-	if st.Attempt != 1 || st.Access != nil {
-		t.Errorf("status %+v: want attempt 1, and no web access", st)
+	if saved, _, _ := r.d.read(w.ID); st.Attempt != 1 || st.Access == nil || *st.Access != (protocol.Access{Socket: r.d.socket(saved)}) {
+		t.Errorf("status %+v: want attempt 1, and its sshd's socket without a token (ADR-0046)", st)
 	}
 	r.hv.with(func() {
 		if r.hv.networks[n.network] == "" || r.hv.volumes[n.disk] == nil || r.hv.volumes[n.seed] == nil || len(r.hv.filters) != 1 {

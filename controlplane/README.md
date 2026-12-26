@@ -27,6 +27,7 @@ The same binary is a **CLI client** for a running API ([logs and transparency](.
 | `einsora stop <workload> [-json]`, `start <workload> [-json]` | Releases its GPUs (a notebook or VM keeps its disk), or queues a stopped or failed workload again |
 | `einsora delete <workload> [-y] [-json]` | Removes it with its disk and data, after asking on the terminal; without a terminal it needs `-y`. Its timeline and export stay. |
 | `einsora events <workload> [-json]` | Prints the full timeline: every state change and note, when, why, and by whom |
+| `einsora ssh [-l user] <vm> [ssh arguments]`, `ssh -config [-l user] <vm>` | Logs in to a running VM from any computer with your own `ssh` and keys, through the access proxy ([ADR-0046](../docs/adr/0046-ssh-into-vms-from-other-computers.md)); what follows the VM is `ssh`'s: a command, `-L 8888:localhost:8888`. `-config` prints an `ssh_config` entry instead, for `scp`, `rsync`, `git`, and editors. |
 | `einsora logs <workload> [-f] [-json]` | Prints its output (stdout and stderr), with terminal escape sequences removed; `-f` keeps printing new output until Ctrl+C. Notes about output that isn't collected, or was removed, go to stderr. |
 | `einsora export <workload> [-o file] [-f]` | Saves everything recorded about the workload to a JSON file, owner-only (`0600`). It never replaces an existing file without `-f`; `-o -` writes to stdout. Works for deleted workloads too. |
 

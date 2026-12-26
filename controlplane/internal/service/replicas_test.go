@@ -277,7 +277,7 @@ func TestEndpointOpensWhileAReplicaRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	two := replicasNow(t, svc, testutil.Acme, e.ID)[2]
-	if _, _, err := svc.OpenWorkload(ctx, testutil.Acme, e.ID); code(err) != domain.CodeConflict {
+	if _, err := svc.OpenWorkload(ctx, testutil.Acme, e.ID); code(err) != domain.CodeConflict {
 		t.Errorf("opening an endpoint with none running = %v; want conflict", err)
 	}
 	machine := uuid.New()
@@ -292,10 +292,10 @@ func TestEndpointOpensWhileAReplicaRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	drive(t, st, e.TenantID, two.ID, "", domain.StateProvisioning, domain.StateRunning)
-	if _, _, err := svc.OpenWorkload(ctx, testutil.Acme, e.ID); err != nil {
+	if _, err := svc.OpenWorkload(ctx, testutil.Acme, e.ID); err != nil {
 		t.Errorf("opening an endpoint whose replica 2 runs = %v", err)
 	}
-	if _, _, err := svc.OpenWorkload(ctx, testutil.Acme, two.ID); code(err) != domain.CodeInvalid ||
+	if _, err := svc.OpenWorkload(ctx, testutil.Acme, two.ID); code(err) != domain.CodeInvalid ||
 		!strings.Contains(err.Error(), e.ID.String()) {
 		t.Errorf("opening a replica = %v; want invalid, naming its endpoint", err)
 	}

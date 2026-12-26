@@ -23,7 +23,7 @@ import (
 func TestOpeningAWorkloadGivesAOneTimeURL(t *testing.T) {
 	st := testutil.SeededStore(t)
 	ctx := context.Background()
-	id, machine, endpoint := uuid.New(), uuid.New(), uuid.New()
+	id, machine, endpoint, vm := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	err := st.InTx(ctx, func(q store.Queries) error {
 		tn, err := q.TenantBySlug(ctx, "acme")
 		if err != nil {
@@ -35,6 +35,11 @@ func TestOpeningAWorkloadGivesAOneTimeURL(t *testing.T) {
 		}
 		if err := q.CreateWorkload(ctx, domain.Workload{ID: id, TenantID: tn.ID, Name: "nb", Kind: domain.KindNotebook,
 			State: domain.StateRunning, ImageID: "pytorch-notebook", GPUClass: "l40s-48gb", GPUCount: 1, CreatedBy: "t",
+			MachineID: machine, CreatedAt: testutil.T0, UpdatedAt: testutil.T0, Region: domain.RegionLocal}); err != nil {
+			return err
+		}
+		if err := q.CreateWorkload(ctx, domain.Workload{ID: vm, TenantID: tn.ID, Name: "box", Kind: domain.KindVM,
+			State: domain.StateRunning, ImageID: "ubuntu-24.04", GPUClass: "cpu-2c-4g", GPUCount: 1, CreatedBy: "t",
 			MachineID: machine, CreatedAt: testutil.T0, UpdatedAt: testutil.T0, Region: domain.RegionLocal}); err != nil {
 			return err
 		}
@@ -71,6 +76,18 @@ func TestOpeningAWorkloadGivesAOneTimeURL(t *testing.T) {
 		t.Errorf("another tenant's endpoint access: %d; want 404", code)
 	}
 
+	// A VM's answer is for einsora ssh: its ticket goes in a header, so it's never in the URL (ADR-0046).
+	vmPath := "/v1/workloads/" + vm.String() + "/access"
+	code, body = call(t, h, "POST", vmPath, "acme", "")
+	ticket, _ := body["ticket"].(string)
+	if code != http.StatusCreated || body["url"] != "http://w-"+vm.String()+".localhost:8090/_einsora/ssh" ||
+		!strings.HasPrefix(ticket, "tat_") || body["expires_at"] == nil {
+		t.Errorf("a VM's access = %d %v; want its SSH address, with the ticket beside it", code, body)
+	}
+	if code, body := call(t, h, "POST", vmPath, "globex", ""); code != http.StatusNotFound || body["ticket"] != nil {
+		t.Errorf("another tenant's VM: %d %v; want 404", code, body)
+	}
+
 	// With EINSORA_ACCESS_URL (ADR-0036), links are under its host name, with its scheme and port.
 	for base, want := range map[string]string{ // %s: the workload's ID
 		"https://ws.example.net":      "https://w-%s.ws.example.net",
@@ -86,6 +103,9 @@ func TestOpeningAWorkloadGivesAOneTimeURL(t *testing.T) {
 		}
 		if code, body := call(t, h, "POST", endpointPath, "acme", ""); code != http.StatusCreated || body["url"] != fmt.Sprintf(want, endpoint)+"/v1" {
 			t.Errorf("%s, an endpoint: %d %v; want %s/v1", base, code, body, fmt.Sprintf(want, endpoint))
+		}
+		if code, body := call(t, h, "POST", vmPath, "acme", ""); code != http.StatusCreated || body["url"] != fmt.Sprintf(want, vm)+"/_einsora/ssh" {
+			t.Errorf("%s, a VM: %d %v; want %s/_einsora/ssh", base, code, body, fmt.Sprintf(want, vm))
 		}
 	}
 

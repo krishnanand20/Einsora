@@ -68,6 +68,9 @@ None of these live in git. Create them before the first apply:
 
 ## Versions
 
+`catalog.yaml` goes with the control plane's image: deploy both from the same version. An older control
+plane refuses a catalog with settings it doesn't know, and doesn't start.
+
 The pins in `helmfile.yaml.gotmpl` were set when the repo was scaffolded (2026-10) **and have not
 been verified against current upstream releases.** Before the first install, check each one and
 record what you verified here:

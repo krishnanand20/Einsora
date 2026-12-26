@@ -65,6 +65,10 @@ func (u unixTargets) Target(_, _ uuid.UUID) (string, func(context.Context) (net.
 	return workerToken, func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "unix", u.socket) }, true
 }
 
+func (unixTargets) SSH(_, _ uuid.UUID) (func(context.Context) (net.Conn, error), bool) {
+	return nil, false
+}
+
 // stack is the control plane over one SQLite file: the service, and the gateway in front of a running
 // endpoint, with an admin of its team and their API token.
 type stack struct {

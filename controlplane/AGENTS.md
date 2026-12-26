@@ -14,6 +14,7 @@ cmd/einsora/            main: wiring only. Server subcommands: up (Solo: everyth
                         backup.go: einsora backup and restore, on einsora up's database unless EINSORA_DATABASE_URL names one (ADR-0041)
                         client.go: CLI client commands workloads | machines | catalog | launch | stop | start | delete | events | logs | export
                         client_teams.go: teams | members | invites (ADR-0029); client_quotas.go: quotas | usage (ADR-0030);
+                        client_ssh.go: ssh, the user's own ssh through the access proxy to a VM (ADR-0046);
                         client_activity.go: activity (ADR-0031); client_keys.go: keys and their rate limits (ADR-0032, ADR-0034)
 internal/domain/        types, the state machine, and error codes. Imports nothing internal.
 internal/config/        EINSORA_* env parsing and production guards
@@ -44,7 +45,8 @@ internal/access/        the access proxy (ADR-0017): opens a running workload at
                         sessions.go: sessions end with their account, closing kernel connections (ADR-0030);
                         meter.go: counts each model request and the tokens it reported, one writer, group commit (ADR-0033);
                         limits.go: rate limits per endpoint key, and counting the requests refused (ADR-0034);
-                        replicas.go: failover between an endpoint's replicas, with requests in flight and a circuit breaker (ADR-0038)
+                        replicas.go: failover between an endpoint's replicas, with requests in flight and a circuit breaker (ADR-0038);
+                        ssh.go: SSH connections to VMs, over a WebSocket opened with a one-time ticket (ADR-0046)
 internal/auth/          authenticators: Local (API tokens and session cookies, with the CSRF check, refused from other sites), OIDC (JWT),
                         and Dev (header); Transport: what a connection may carry (HTTPS, this machine, trusted proxies)
 internal/tlsfiles/      serves HTTPS from certificate and key files, read again when they change (ADR-0036)
@@ -58,6 +60,7 @@ internal/cluster/       Backend interface (runtime-neutral: Capacity, Run, Park,
   kube/                 client-go backend with server-side apply and a kind allowlist; builds manifests from specs
   agents/               the agent backend (the hub): agents sync with it; desired state comes from the store;
                         Target: where the access proxy reaches a workload (its socket here, or its machine's relay);
+                        SSH: the same for a VM's sshd, which has no token: a workload is reached one way or the other;
                         Reachable: whether a remote workload's relay is up, for its timeline
 internal/controller/    reconcile loop: restart (ADR-0040) → admit (own class, then fallbacks; ADR-0037) → observe → park → remove; placement.go decides where workloads run;
                         moveback.go: moving workloads back from a fallback once their class has room (ADR-0039);

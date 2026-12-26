@@ -165,7 +165,7 @@ expiring, or a key file other users can read, is logged as a warning.
 **3b. Or a proxy in front serves HTTPS** (Caddy, nginx, Traefik). Einsora's proxy stays on loopback
 (`EINSORA_ACCESS_ADDR`'s default), so only the proxy in front reaches it.
 The proxy in front must pass the browser's `Host` on unchanged, add `X-Forwarded-For` and
-`X-Forwarded-Proto`, and pass WebSocket upgrades through (kernels use them). With Caddy, built with
+`X-Forwarded-Proto`, and pass WebSocket upgrades through (kernels and `einsora ssh` use them). With Caddy, built with
 your DNS provider's module for the wildcard certificate:
 
 ```
@@ -201,6 +201,13 @@ ticket, session, or key is used.
 
 ```sh
 curl https://w-<id>.ws.example.net/v1/models -H "Authorization: Bearer $EINSORA_ENDPOINT_KEY"
+```
+
+Log in to a VM, with `EINSORA_API_URL` set to the dashboard's address and `EINSORA_TOKEN` to an API token
+([more](00-quickstart.md#run-a-vm-on-linux)):
+
+```sh
+einsora ssh <vm>
 ```
 
 ## Renew or revoke

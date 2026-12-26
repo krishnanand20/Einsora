@@ -59,7 +59,7 @@ With `EINSORA_AUTH_MODE=local`, create the owner account once with `einsora setu
 then sign in on the dashboard and make API tokens there. Everyone else joins by invite link, into a team, as
 a member or admin ([ADR-0029](docs/adr/0029-teams-roles-and-invites.md)). The `einsora` binary is also a CLI client for a
 running API (set `EINSORA_TOKEN`): `einsora catalog`, `einsora launch`, `stop`, `start`, `scale`, `move-back`, `delete`,
-`einsora workloads [-all]`, `einsora machines`, `einsora events <workload>`, `einsora logs <workload> [-f]`, `einsora export <workload>`,
+`einsora ssh <vm>` (ADR-0046), `einsora workloads [-all]`, `einsora machines`, `einsora events <workload>`, `einsora logs <workload> [-f]`, `einsora export <workload>`,
 `einsora teams`, `members`, and `invites` (`EINSORA_TEAM` acts in another team, for the owner), `einsora quotas` and `einsora usage [-requests]`, `einsora activity` (the team's log; ADR-0031), and `einsora keys` (endpoint keys and their rate limits; ADR-0032, ADR-0034) (`-json` prints the API's JSON; [logs and transparency](docs/architecture/logs-and-transparency.md)). For full
 server logs, set `EINSORA_LOG_LEVEL=debug` and `EINSORA_LOG_FILE=<path>`.
 

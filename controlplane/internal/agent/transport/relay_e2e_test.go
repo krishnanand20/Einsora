@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/google/uuid"
 
 	"github.com/krishnanand20/einsora/controlplane/internal/access"
@@ -29,7 +31,8 @@ import (
 
 // A model endpoint on another machine answers through the access proxy (ADR-0035): the proxy reaches
 // it through the hub and that machine's relay, with the token its agent reported, and only on the
-// machine the store placed it on, whatever another machine's agent claims.
+// machine the store placed it on, whatever another machine's agent claims. A VM's sshd there is reached
+// the same way (ADR-0046).
 func TestAccessProxyReachesAnotherMachineThroughItsRelay(t *testing.T) {
 	ctx := context.Background()
 	st := testutil.SeededStore(t)
@@ -69,8 +72,21 @@ func TestAccessProxyReachesAnotherMachineThroughItsRelay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	vm := w
+	vm.ID, vm.Name, vm.Kind, vm.ImageID, vm.GPUClass, vm.PlacedClass, vm.Params = uuid.New(), "box", domain.KindVM, "ubuntu-24.04", "cpu-2c-4g", "cpu-2c-4g", nil
+	ticket, ticketHash, err := credential.NewToken("tat_")
+	if err != nil {
+		t.Fatal(err)
+	}
 	err = st.InTx(ctx, func(q store.Queries) error {
 		if err := q.CreateWorkload(ctx, w); err != nil {
+			return err
+		}
+		if err := q.CreateWorkload(ctx, vm); err != nil {
+			return err
+		}
+		if err := q.CreateAccessTicket(ctx, domain.AccessTicket{Hash: ticketHash, TenantID: a.TenantID, WorkloadID: vm.ID, Subject: "o",
+			ExpiresAt: time.Now().Add(time.Minute)}); err != nil {
 			return err
 		}
 		user := domain.User{ID: uuid.New(), TenantID: a.TenantID, Email: "admin@example.test", PasswordHash: "unused",
@@ -109,8 +125,32 @@ func TestAccessProxyReachesAnotherMachineThroughItsRelay(t *testing.T) {
 		return socket
 	}
 	sockets := map[uuid.UUID]string{a.ID: serve("a.sock", "gpu-box"), b.ID: serve("b.sock", "hostile")}
+	sshd := func(name, says string) string {
+		t.Helper()
+		socket := filepath.Join(dir, name)
+		l, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					_, _ = io.WriteString(c, says)
+					_, _ = io.Copy(c, c)
+					_ = c.Close()
+				}()
+			}
+		}()
+		return socket
+	}
+	sshds := map[uuid.UUID]string{a.ID: sshd("va.sock", "gpu-box"), b.ID: sshd("vb.sock", "hostile")}
 
-	// Both machines' agents: a runs the endpoint; b claims it does too, with its own server.
+	// Both machines' agents: a runs the endpoint and the VM; b claims it does too, with its own servers.
 	runCtx, stop := context.WithCancel(ctx)
 	var running []chan struct{}
 	t.Cleanup(func() {
@@ -132,15 +172,15 @@ func TestAccessProxyReachesAnotherMachineThroughItsRelay(t *testing.T) {
 			OS: "darwin", Arch: "arm64", CPUs: 11, MemoryMiB: 36 * 1024, UsableCPUs: 9, UsableMemoryMiB: 27 * 1024,
 			Accelerators: []domain.Accelerator{{Kind: domain.AcceleratorApple, Model: "Apple M3 Pro", Count: 1, MemoryMiB: 36 * 1024}},
 			Drivers:      []protocol.Driver{{Name: domain.DriverSim, Accelerators: []domain.AcceleratorKind{domain.AcceleratorApple}}}},
-			Statuses: []protocol.Status{ready}}); err != nil {
+			Statuses: []protocol.Status{ready, {ID: vm.ID, State: protocol.StateReady, Access: &protocol.Access{Socket: sshds[machine]}}}}); err != nil {
 			t.Fatal(err)
 		}
 		done := make(chan struct{})
 		running = append(running, done)
-		socket := sockets[machine]
+		served := map[uuid.UUID]string{w.ID: sockets[machine], vm.ID: sshds[machine]}
 		go func() {
 			defer close(done)
-			_ = conn.Relay(runCtx, func(id uuid.UUID) (string, bool) { return socket, id == w.ID }, slog.New(slog.DiscardHandler))
+			_ = conn.Relay(runCtx, func(id uuid.UUID) (string, bool) { s, ok := served[id]; return s, ok }, slog.New(slog.DiscardHandler))
 		}()
 	}
 	deadline := time.Now().Add(10 * time.Second)
@@ -166,4 +206,24 @@ func TestAccessProxyReachesAnotherMachineThroughItsRelay(t *testing.T) {
 		}
 	}
 	proxy.WaitForCounts()
+
+	front := httptest.NewServer(proxy)
+	defer front.Close()
+	hc := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, front.Listener.Addr().String())
+	}}}
+	ws, _, err := websocket.Dial(ctx, "http://w-"+vm.ID.String()+".localhost/_einsora/ssh", //nolint:bodyclose // Dial closes it
+		&websocket.DialOptions{HTTPClient: hc, HTTPHeader: http.Header{"Authorization": {"Bearer " + ticket}}})
+	if err != nil {
+		t.Fatalf("SSH to machine a's VM: %v", err)
+	}
+	c := websocket.NetConn(ctx, ws, websocket.MessageBinary)
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	sent := bytes.Repeat([]byte("0123456789abcdef"), 1<<16) // more than the relay's window
+	go func() { _, _ = c.Write(sent) }()
+	got := make([]byte, len("gpu-box")+len(sent))
+	if _, err := io.ReadFull(c, got); err != nil || !bytes.Equal(got, append([]byte("gpu-box"), sent...)) {
+		t.Errorf("through the relay to the VM: %v, starting %q; want machine a's sshd, and 1 MiB back unchanged", err, got[:min(20, len(got))])
+	}
 }

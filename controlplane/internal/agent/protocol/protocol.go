@@ -193,7 +193,8 @@ type Status struct {
 }
 
 // Access is how the access proxy reaches a workload on its machine: its server's Unix socket, never a
-// TCP port (ADR-0017), and the token the server expects.
+// TCP port (ADR-0017), and the token the server expects. A VM's server is its sshd, which checks its
+// user's key itself: it has no token (ADR-0046).
 type Access struct {
 	Socket string `json:"socket"`
 	Token  string `json:"token"`

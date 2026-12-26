@@ -97,6 +97,11 @@ export function canOpen(w: Pick<Workload, "kind" | "state" | "machine_id">): boo
   return w.kind === "notebook" && w.state === "running" && !!w.machine_id;
 }
 
+/** Whether `einsora ssh` can log in to a workload: a running VM on a machine (ADR-0046). */
+export function canSSH(w: Pick<Workload, "kind" | "state" | "machine_id">): boolean {
+  return w.kind === "vm" && w.state === "running" && !!w.machine_id;
+}
+
 /** States where the controller is still working, so the list should poll. */
 export function isSettling(w: Pick<Workload, "state" | "restart_at">): boolean {
   return ["pending", "queued", "provisioning", "stopping", "deleting"].includes(w.state) || !!w.restart_at;

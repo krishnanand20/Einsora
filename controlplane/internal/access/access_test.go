@@ -24,12 +24,22 @@ import (
 	"github.com/krishnanand20/einsora/controlplane/internal/testutil"
 )
 
-// targets is the agent backend's view: workload → its server's socket and token.
+// targets is the agent backend's view: workload → its server's socket and token, which a VM's sshd
+// doesn't have.
 type targets map[uuid.UUID][2]string
 
 func (t targets) Target(_, id uuid.UUID) (string, func(context.Context) (net.Conn, error), bool) {
+	v := t[id]
+	return v[1], dialUnix(v[0]), v[1] != ""
+}
+
+func (t targets) SSH(_, id uuid.UUID) (func(context.Context) (net.Conn, error), bool) {
 	v, ok := t[id]
-	return v[1], func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "unix", v[0]) }, ok
+	return dialUnix(v[0]), ok && v[1] == ""
+}
+
+func dialUnix(socket string) func(context.Context) (net.Conn, error) {
+	return func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "unix", socket) }
 }
 
 type fixture struct {

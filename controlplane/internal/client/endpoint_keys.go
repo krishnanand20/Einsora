@@ -103,15 +103,24 @@ func (c *Client) RevokeEndpointKey(ctx context.Context, id, keyID string) error 
 	return resp.Body.Close()
 }
 
-// Access is a running workload's address: a notebook's one-time link, or an endpoint's API base URL.
+// Access is a running workload's address: a notebook's one-time link, an endpoint's API base URL, or
+// where a VM's SSH connections go (SSH).
 func (c *Client) Access(ctx context.Context, id string) (string, error) {
+	a, err := c.access(ctx, id)
+	return a.URL, err
+}
+
+type access struct {
+	URL    string `json:"url"`
+	Ticket string `json:"ticket"` // a VM's: opens one SSH connection
+}
+
+func (c *Client) access(ctx context.Context, id string) (access, error) {
 	path, err := workloadPath(id, "/access")
 	if err != nil {
-		return "", err
+		return access{}, err
 	}
-	var out struct {
-		URL string `json:"url"`
-	}
+	var out access
 	err = c.doJSON(ctx, http.MethodPost, path, nil, &out)
-	return out.URL, err
+	return out, err
 }

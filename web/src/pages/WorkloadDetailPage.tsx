@@ -8,6 +8,7 @@ import { mergeOutput, type OutputView, outputText } from "../output";
 import {
   canMoveBack,
   canOpen,
+  canSSH,
   classShown,
   describeChange,
   fallbackShown,
@@ -203,6 +204,13 @@ export function WorkloadDetailPage() {
         )}{" "}
         · id {w.id}
       </p>
+      {canSSH(w) && (
+        <p>
+          Log in from any computer that has Einsora and your SSH key: <code>einsora ssh {w.name}</code>. For{" "}
+          <code>scp</code>, <code>rsync</code>, or an editor, add what <code>einsora ssh -config {w.name}</code> prints to{" "}
+          <code>~/.ssh/config</code>, then use the host <code>{w.name}.einsora</code>.
+        </p>
+      )}
       {w.state === "deleted" && (
         <p className="muted">This workload is deleted. Its timeline and full log stay available here.</p>
       )}

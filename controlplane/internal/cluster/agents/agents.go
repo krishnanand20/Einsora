@@ -322,7 +322,7 @@ func (h *Hub) sync(ctx context.Context, id uuid.UUID, req protocol.SyncRequest, 
 		}
 		if a := st.Access; a != nil {
 			switch {
-			case st.State != protocol.StateReady || a.Token == "" || len(a.Token) > 512:
+			case st.State != protocol.StateReady || len(a.Token) > 512:
 				st.Access = nil
 			case !local:
 				st.Access = &protocol.Access{Token: a.Token}
@@ -696,8 +696,27 @@ func (h *Hub) Observe(ctx context.Context, ref cluster.Ref) (cluster.Observed, s
 // its server expects, and how to connect to it, its Unix socket for the agent in this process
 // (ADR-0017) or the machine's relay for another's (ADR-0035). Only that machine's agent answers,
 // only for a workload it was told to run, while it's online and reports it ready, and, for a remote
-// machine, while its relay is connected. The token is never stored or logged.
+// machine, while its relay is connected. The token is never stored or logged. A workload without one
+// is a VM, whose server is its sshd: it's reached through SSH only (ADR-0046).
 func (h *Hub) Target(machine, id uuid.UUID) (token string, dial func(context.Context) (net.Conn, error), ok bool) {
+	token, dial, ok = h.reach(machine, id)
+	if token == "" {
+		return "", nil, false
+	}
+	return token, dial, ok
+}
+
+// SSH is how the access proxy connects to VM id's sshd on machine, where the store placed it: as
+// Target, for a workload that has no token.
+func (h *Hub) SSH(machine, id uuid.UUID) (dial func(context.Context) (net.Conn, error), ok bool) {
+	token, dial, ok := h.reach(machine, id)
+	if token != "" {
+		return nil, false
+	}
+	return dial, ok
+}
+
+func (h *Hub) reach(machine, id uuid.UUID) (token string, dial func(context.Context) (net.Conn, error), ok bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s, has := h.sessions[machine]
@@ -736,7 +755,7 @@ func (h *Hub) liveRelay(machine uuid.UUID) (protocol.Relay, bool) {
 // Reachable reports whether the access proxy can reach ref's workload, ready on another machine,
 // through that machine's relay (cluster.Reachability). A relay gone for less than relayGrace still
 // counts, as does one that hasn't connected since the agent or the hub started, for as long. Only a
-// workload the machine was told to run and reports ready, with a token, is tracked, and only while
+// workload the machine was told to run and reports ready, with a way in, is tracked, and only while
 // the machine is online: an offline machine's workloads are already waiting for it (Observe).
 // Workloads of the agent in this process are never cut off, and nothing is said while machines
 // reconnect after the hub starts.

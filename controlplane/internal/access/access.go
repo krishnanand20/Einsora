@@ -36,6 +36,9 @@ type Targets interface {
 	// Target is how to reach workload id on machine, where the store placed it: the token its server
 	// expects, and a way to connect to it (its Unix socket, or its machine's relay; ADR-0035).
 	Target(machine, id uuid.UUID) (token string, dial func(context.Context) (net.Conn, error), ok bool)
+	// SSH is how to connect to VM id's sshd, on machine likewise (ADR-0046). A workload has one or the
+	// other: never a web server for SSH, or an sshd for the web.
+	SSH(machine, id uuid.UUID) (dial func(context.Context) (net.Conn, error), ok bool)
 }
 
 const (
@@ -114,6 +117,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.open(w, r, id)
 		return
 	}
+	if r.URL.Path == sshPath {
+		s.ssh(w, r, id)
+		return
+	}
 	if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") || strings.HasPrefix(r.URL.Path, "/v1/") {
 		s.endpoint(w, r, id)
 		return
@@ -154,24 +161,8 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 		return
 	}
 	now := s.now().UTC()
-	var t domain.AccessTicket
-	var machine uuid.UUID // where the workload runs: a ticket's workload deleted since has none
-	err := s.store.InTx(r.Context(), func(q store.Queries) error {
-		var err error
-		t, err = q.UseAccessTicket(r.Context(), credential.HashToken(r.URL.Query().Get("ticket")), now)
-		if err != nil {
-			return err
-		}
-		w, err := q.GetWorkload(r.Context(), t.TenantID, t.WorkloadID)
-		switch {
-		case domain.IsNotFound(err):
-			return nil
-		case err != nil:
-			return err
-		}
-		machine = w.MachineID
-		return nil
-	})
+	t, opened, err := s.useTicket(r.Context(), r.URL.Query().Get("ticket"))
+	machine := opened.MachineID
 	switch {
 	case domain.IsNotFound(err):
 		page(w, http.StatusForbidden, "This link has been used or has expired. Open the workload again from the dashboard.")
@@ -182,6 +173,9 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 		return
 	case t.WorkloadID != id:
 		page(w, http.StatusForbidden, "This link is for another workload.")
+		return
+	case opened.Kind == domain.KindVM:
+		page(w, http.StatusForbidden, "This is a VM: connect to it with einsora ssh.")
 		return
 	}
 	token, _, ok := s.targets.Target(machine, id)
@@ -198,7 +192,7 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	var full []string
 	if len(s.sessions) >= maxSessions {
 		for k, sess := range s.sessions {
-			if !now.Before(sess.expires) {
+			if sess.expired(now) {
 				full = append(full, k)
 			}
 		}
@@ -210,8 +204,8 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	s.mu.Lock()
 	for len(s.sessions) >= maxSessions { // still full: the oldest goes
 		var oldest string
-		for k, sess := range s.sessions {
-			if oldest == "" || sess.expires.Before(s.sessions[oldest].expires) {
+		for k, sess := range s.sessions { // SSH connections have their own limit, below this one
+			if !sess.ssh && (oldest == "" || sess.expires.Before(s.sessions[oldest].expires)) {
 				oldest = k
 			}
 		}
@@ -232,6 +226,31 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer") // the ticket is in this page's URL
 	_, _ = fmt.Fprint(w, `<!doctype html><meta http-equiv="refresh" content="0; url=/"><title>Opening…</title><p>Opening…`)
+}
+
+// useTicket takes a one-time ticket, and returns it with the workload it opens, which is empty if it
+// has been deleted since. A ticket whose account has been disabled, or may no longer see the workload,
+// since it was given isn't found.
+func (s *Server) useTicket(ctx context.Context, ticket string) (t domain.AccessTicket, w domain.Workload, err error) {
+	err = s.store.InTx(ctx, func(q store.Queries) error {
+		var err error
+		if t, err = q.UseAccessTicket(ctx, credential.HashToken(ticket), s.now().UTC()); err != nil {
+			return err
+		}
+		if w, err = q.GetWorkload(ctx, t.TenantID, t.WorkloadID); domain.IsNotFound(err) {
+			w = domain.Workload{}
+			return nil
+		}
+		if err != nil || t.UserID == uuid.Nil {
+			return err
+		}
+		u, err := q.UserByID(ctx, t.UserID)
+		if err == nil && !u.MaySee(w) {
+			return domain.Errorf(domain.CodeNotFound, "the account that asked for this ticket may no longer see its workload")
+		}
+		return err
+	})
+	return t, w, err
 }
 
 // cookieName is the session cookie's name for r's connection: the __Host- form over HTTPS. Only that

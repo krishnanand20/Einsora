@@ -6,6 +6,7 @@ import {
   availableActions,
   canMoveBack,
   canOpen,
+  canSSH,
   classShown,
   describeChange,
   fallbackClasses,
@@ -109,6 +110,16 @@ describe("canOpen", () => {
     expect(canOpen({ kind: "notebook", state: "running" })).toBe(false);
     expect(canOpen({ kind: "endpoint", state: "running", machine_id: m })).toBe(false);
     expect(canOpen({ kind: "vm", state: "running", machine_id: m })).toBe(false);
+  });
+});
+
+describe("canSSH", () => {
+  it("is for running VMs that are on a machine", () => {
+    const m = "6f1c2d3e-0000-4000-8000-000000000001";
+    expect(canSSH({ kind: "vm", state: "running", machine_id: m })).toBe(true);
+    expect(canSSH({ kind: "vm", state: "stopped", machine_id: m })).toBe(false);
+    expect(canSSH({ kind: "vm", state: "running" })).toBe(false);
+    expect(canSSH({ kind: "notebook", state: "running", machine_id: m })).toBe(false);
   });
 });
 

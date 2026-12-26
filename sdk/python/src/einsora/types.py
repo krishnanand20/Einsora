@@ -111,6 +111,7 @@ class Image:
     display_name: str = ""
     kind: str = ""  # notebook, endpoint, vm, or cpu
     description: str = ""
+    ssh_user: str = ""  # the user a VM image logs in as
     runtimes: tuple[Runtime, ...] = ()
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
@@ -210,10 +211,12 @@ class OutputPage:
 
 @dataclass(frozen=True)
 class Access:
-    """A running workload's address: a notebook's one-time link (``expires_at``), or an endpoint's
-    API base URL, which takes an endpoint key or API token on every request."""
+    """A running workload's address: a notebook's one-time link (``expires_at``), an endpoint's API
+    base URL, which takes an endpoint key or API token on every request, or where a VM's SSH
+    connections go, each with a one-time ``ticket``. To log in to a VM, use ``einsora ssh``."""
 
     url: str = ""
+    ticket: str = field(default="", repr=False)
     expires_at: datetime | None = None
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 

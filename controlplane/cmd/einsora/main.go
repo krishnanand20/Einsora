@@ -124,6 +124,11 @@ what the API returned):
   logs <workload> [-f] [-json]
                         print its output (stdout and stderr, kept 14 days by default); -f keeps
                         printing new output until Ctrl+C. Output from inside VMs isn't collected
+  ssh [-l user] <vm> [ssh arguments]
+                        log in to a running VM from any computer, with your own ssh and keys; what
+                        follows the VM is ssh's: a command, -L 8888:localhost:8888, -i key
+  ssh -config [-l user] <vm>
+                        print an ssh_config entry for it, for scp, rsync, git, and editors
   export <workload> [-o file] [-f]
                         save everything recorded about a workload as one JSON file, readable by
                         you only (default einsora-<name>-<id>.json; -o - writes to stdout;

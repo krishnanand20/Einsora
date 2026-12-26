@@ -60,6 +60,7 @@ images:
     display_name: Ubuntu 24.04 + NVIDIA driver
     kind: vm
     root_disk_gib: 100
+    ssh_user: ubuntu
     description: A full VM with whole GPUs passed through. Log in over SSH with your key.
     runtimes:
       - accelerators: [nvidia]

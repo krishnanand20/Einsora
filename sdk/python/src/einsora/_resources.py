@@ -251,8 +251,9 @@ class Workloads(_Resource):
         )
 
     def access(self, workload: str | Workload) -> Access:
-        """A running workload's address: a notebook's one-time link, or an endpoint's API base URL
-        (``…/v1``), for any OpenAI client with an endpoint key."""
+        """A running workload's address: a notebook's one-time link, an endpoint's API base URL
+        (``…/v1``), for any OpenAI client with an endpoint key, or a VM's SSH address and ticket,
+        which ``einsora ssh`` uses."""
         return parse(Access, self._c._json("POST", _workload_path(workload, "/access")))
 
     def wait(

@@ -8,6 +8,7 @@
   ],
   "Access": [
     "expires_at",
+    "ticket",
     "url"
   ],
   "AccountLimit": [
@@ -79,7 +80,8 @@
     "display_name",
     "id",
     "kind",
-    "runtimes"
+    "runtimes",
+    "ssh_user"
   ],
   "Invite": [
     "accepted_at",

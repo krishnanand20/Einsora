@@ -87,6 +87,7 @@ type imageView struct {
 	DisplayName string              `json:"display_name"`
 	Kind        domain.WorkloadKind `json:"kind"`
 	Description string              `json:"description"`
+	SSHUser     string              `json:"ssh_user,omitempty"` // the user a VM image logs in as (ADR-0046)
 	Runtimes    []runtimeView       `json:"runtimes"`
 }
 
@@ -164,7 +165,7 @@ func toCatalogView(c catalog.Catalog) catalogView {
 		for j, r := range img.Runtimes {
 			runtimes[j] = runtimeView{Accelerators: r.Accelerators, Server: r.Server, ModelFormat: r.ModelFormat}
 		}
-		v.Images[i] = imageView{ID: img.ID, DisplayName: img.DisplayName, Kind: img.Kind, Description: img.Description, Runtimes: runtimes}
+		v.Images[i] = imageView{ID: img.ID, DisplayName: img.DisplayName, Kind: img.Kind, Description: img.Description, SSHUser: img.SSHUser, Runtimes: runtimes}
 	}
 	return v
 }

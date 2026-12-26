@@ -39,6 +39,10 @@ func (o oneTarget) Target(_, id uuid.UUID) (string, func(context.Context) (net.C
 	}, id == o.id
 }
 
+func (oneTarget) SSH(_, _ uuid.UUID) (func(context.Context) (net.Conn, error), bool) {
+	return nil, false
+}
+
 // notebookServer is a workload's server on a Unix socket: "jupyter" for a page, and an echo for a
 // kernel's channel.
 func notebookServer(t *testing.T) string {

@@ -550,7 +550,11 @@ func (c *Client) WorkloadID(ctx context.Context, ref string, withDeleted bool) (
 		}
 		return "", fmt.Errorf("you have no workload named %q (run `einsora workloads` to list them; a deleted one needs its ID)", ref)
 	case 1:
-		return found[0], nil
+		id, err := uuid.Parse(found[0]) // the server's word, which may go in a file or a command
+		if err != nil {
+			return "", fmt.Errorf("the API gave workload %q an ID that isn't one: %q", ref, Printable(found[0]))
+		}
+		return id.String(), nil
 	}
 	return "", fmt.Errorf("%d workloads are named %q; give one of their IDs: %s", len(found), ref, strings.Join(found, ", "))
 }
@@ -587,6 +591,7 @@ type Image struct {
 	DisplayName string    `json:"display_name"`
 	Kind        string    `json:"kind"`
 	Description string    `json:"description"`
+	SSHUser     string    `json:"ssh_user"` // a VM image's user
 	Runtimes    []Runtime `json:"runtimes"`
 }
 

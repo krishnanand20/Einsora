@@ -945,7 +945,7 @@ func (d *Driver) awake(ctx context.Context, st *state, info domainInfo, s *proto
 			return err
 		}
 	}
-	s.State, s.Code = protocol.StateReady, ""
+	s.State, s.Code, s.Access = protocol.StateReady, "", &protocol.Access{Socket: d.socket(*st)}
 	return nil
 }
 

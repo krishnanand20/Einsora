@@ -177,7 +177,7 @@ sequenceDiagram
   N-->>K: VM boots; cloud-init installs the user's SSH key
   C->>K: observe VM printableStatus = Running
   C->>DB: provisioning → running (+event); usage accounting starts
-  U->>N: ssh into the VM, run nvidia-smi
+  U->>N: ssh into the VM, run nvidia-smi (through the access proxy on agents: einsora ssh)
   U->>A: POST /v1/workloads/{id}/stop
   C->>K: runStrategy: Halted (disk kept, GPUs freed)
   C->>DB: stopping → stopped (+event); usage accounting stops

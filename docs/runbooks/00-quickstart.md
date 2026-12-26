@@ -469,15 +469,22 @@ line `driver not available here` for `libvirt`, saying why. If you set `EINSORA_
 ```bash
 einsora launch vm dev -image ubuntu-24.04 -class cpu-2c-4g -ssh-key ~/.ssh/id_ed25519.pub
 einsora events dev        # the first VM on a machine downloads the image, about 600 MB
+einsora ssh dev           # once it's running
 ```
 
-For now you log in from the machine the VM runs on, as the user who runs Einsora there; from other
-computers is the next step. The VM's SSH is on a private socket, which Einsora's log names on the line
-`a VM's SSH is served on this machine`:
+`einsora ssh` works from any computer the `einsora` command works from
+([ADR-0046](../adr/0046-ssh-into-vms-from-other-computers.md)): the VM's own machine, or another one with
+`EINSORA_API_URL` and `EINSORA_TOKEN` set, once [workloads open there](lab-agents.md#open-workloads-from-other-computers).
+It runs your own `ssh`, with your keys, and passes on what follows the VM's name:
 
 ```bash
-ssh -o ProxyCommand="nc -U <socket>" ubuntu@dev     # nc is netcat-openbsd
+einsora ssh dev uptime                              # a command
+einsora ssh dev -L 8888:localhost:8888              # a port of the VM's, on your computer
+einsora ssh -config dev >> ~/.ssh/config            # then: scp file dev.einsora:, rsync, git, or an editor's SSH
 ```
+
+Whatever runs `ssh` with that entry needs the same `EINSORA_API_URL` and `EINSORA_TOKEN` as your terminal: an editor
+started from the desktop usually doesn't have them, so start it from the terminal.
 
 You're `ubuntu`, with `sudo`. Stopping a VM shuts it down, or turns it off after a minute, and keeps its
 disk; deleting it deletes the disk. If you shut it down from inside, its timeline says it stopped by itself:

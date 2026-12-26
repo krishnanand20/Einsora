@@ -99,6 +99,8 @@ export interface CatalogImage {
   display_name: string;
   kind: WorkloadKind;
   description: string;
+  /** The user a VM image logs in as. */
+  ssh_user?: string;
   /** In order of preference; the first that supports a class's accelerator is used. */
   runtimes: ImageRuntime[];
 }
@@ -244,9 +246,13 @@ export interface ApiErrorBody {
   error: { code: string; message: string; request_id?: string };
 }
 
-/** Notebook links are one-time; endpoint base URLs require an API token on every request. */
+/**
+ * Notebook links are one-time; endpoint base URLs require an API token on every request. A VM's is
+ * where `einsora ssh` connects, with a one-time ticket beside it.
+ */
 export interface AccessGrant {
   url: string;
+  ticket?: string;
   expires_at?: string;
 }
 

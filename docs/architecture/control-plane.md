@@ -88,6 +88,18 @@ which no other host can set. The API refuses the dashboard's session cookie on a
 same-site or cross-site, so a workload under the dashboard's domain can't use it even to read.
 `EINSORA_TLS_CERT_FILE` and `_KEY_FILE` serve the API and dashboard over HTTPS the same way (with HTTP/2).
 
+**SSH into VMs** ([ADR-0046](../adr/0046-ssh-into-vms-from-other-computers.md); `internal/access/ssh.go`). `einsora ssh`
+runs the user's own `ssh`, whose connection (`ProxyCommand`) is `einsora` again: it asks the same API route for a
+ticket, and opens a WebSocket at the VM's own host, `GET /_einsora/ssh`, with the ticket in the `Authorization`
+header, never in the URL. The proxy refuses browsers (`Origin` or Fetch Metadata) before it takes the ticket, then
+joins the connection to the VM's `sshd` (`Hub.SSH`), on its socket here or through its machine's relay. SSH is
+encrypted from the user's computer to the VM, and `sshd` checks the user's key, so the proxy sees neither. A VM's
+agent reports a socket without a token: the hub gives a workload without one to `SSH` only, and one with a
+token to `Target` only. Each connection is a session with no cookie, checked again like a notebook's, but with no
+12-hour limit while there's an account to check. At most 32 are open to one VM, 128 to one machine's VMs, 500 to
+one team's, and 1,000 in all. Both ends send an empty message every 30 seconds, so nothing on the way drops an
+idle connection; neither waits for an answer, since a slow or paused one isn't dead.
+
 The notebook's token stays in the agent backend's memory, taken only from the
 agent in its own process; it's never stored, logged, exported, or in a URL. Native workloads can't listen on a
 TCP or UDP port at all: cookies ignore ports, so a workload listening on one could be handed the browser's cookies
@@ -272,7 +284,7 @@ anyone else naming another team gets a 404.
 | `GET /v1/workloads/{id}/events` | Its timeline | `einsora events` |
 | `GET /v1/workloads/{id}/logs` | Its output after the chunk `after`, with `notes`; `follow=true` waits up to 20 seconds for more ([ADR-0024](../adr/0024-workload-output.md)) | `einsora logs [-f]` |
 | `GET /v1/workloads/{id}/export` | Everything recorded about it, as one JSON file | `einsora export` |
-| `POST /v1/workloads/{id}/access` | A one-time link that opens a running notebook, or an endpoint's API base URL while any of its replicas runs ([access proxy](#opening-workloads-the-access-proxy)) | (the dashboard's **Open** and **API connection**) |
+| `POST /v1/workloads/{id}/access` | A one-time link that opens a running notebook, an endpoint's API base URL while any of its replicas runs, or the address and one-time `ticket` for one SSH connection to a running VM ([access proxy](#opening-workloads-the-access-proxy)) | `einsora ssh` (and the dashboard's **Open** and **API connection**) |
 | `GET /v1/auth/me` | Who the caller is, the team the request acts in, and their `role` (owner, admin, or member) | |
 | `POST /v1/auth/login`, `POST /v1/auth/logout`, `POST /v1/auth/password` | Sign in, sign out, and change the password (local accounts) | (the dashboard) |
 | `GET /v1/tokens`, `POST /v1/tokens`, `DELETE /v1/tokens/{id}` | The caller's API tokens: list, create (shown once), and revoke (local accounts) | (the dashboard) |
@@ -302,7 +314,7 @@ Stopping an endpoint ends a move back under way: the replica taking a place is r
 - Errors look like `{"error": {"code", "message", "request_id"}}`. The codes are `invalid_request` (400), `unauthenticated` (401), `forbidden` (403), `not_found` (404), `conflict`, `quota_exceeded`, `invalid_transition`, `idempotency_key_in_use` (409), `idempotency_key_reused` (422), and `too_many_requests` (429, with `Retry-After`).
 - Every response carries `X-Request-ID`, which the server always generates. The ID is on every log line for that request, along with the tenant and subject once the request is authenticated. A caller's own `X-Request-ID` is logged as `client_request_id` if it's safe (`[A-Za-z0-9._-]`, at most 64 characters), and dropped otherwise.
 - `GET /v1/workloads` and `GET /v1/workloads/{id}` take `include_deleted=true` to include deleted workloads, whose history stays available.
-- `POST /v1/workloads/{id}/access` returns a one-time link that opens a running notebook through the access proxy (above). It's the only API that hands out a way into a workload, and it never returns the workload's own token.
+- `POST /v1/workloads/{id}/access` returns a one-time link that opens a running notebook through the access proxy (above), or a one-time ticket for an SSH connection to a VM. It's the only API that hands out a way into a workload, and it never returns the workload's own token.
 - Unexpected errors return **500** with a generic message and the request ID. The full error goes only to the operator's log.
 - Async actions return **202** and the current state.
 - Another tenant's object is always **404**.
@@ -348,7 +360,7 @@ Stopping an endpoint ends a move back under way: the replica taking a place is r
 - **Machines** (agents): the in-process agent registers this machine and reports its inventory (built). The `/v1/machines` API, `einsora machines`, and the dashboard's Machines page (built). Network enrollment/renewal and revocation are built (ADR-0027); dashboard enrollment is built (0027); sharing levels (Phase 4) remain.
 - **Users, teams, invites**: local accounts, teams, roles, invites, limits per person, and the activity log (built, ADR-0029, ADR-0030, ADR-0031)
 - **Models:** `einsora-ml ingest` validates, then caches per machine or region (Phases 2 and 5)
-- **Access:** the access proxy opens notebooks and serves endpoints to API tokens and endpoint keys (built, ADR-0017), on any of the region's machines through their agents' relays (built, ADR-0035), on the control plane's machine or, with a domain for workloads, from other computers over HTTPS (built, ADR-0036). VM SSH (Phase 2).
+- **Access:** the access proxy opens notebooks and serves endpoints to API tokens and endpoint keys (built, ADR-0017), on any of the region's machines through their agents' relays (built, ADR-0035), on the control plane's machine or, with a domain for workloads, from other computers over HTTPS (built, ADR-0036), and SSH into VMs the same way (built, ADR-0046).
 - **Usage API:** `GET /v1/usage` and `/v1/usage/teams`, hours per person, team, and class, never money (built, ADR-0030); fair share on top (Phase 4)
 - **Logs** ([ADR-0015](../adr/0015-logs-and-transparency.md)): workload output (native and Docker, [ADR-0024](../adr/0024-workload-output.md), with bounded local retention and explicit gaps in [ADR-0025](../adr/0025-bounded-driver-output.md)), and the per-team activity log (built, [ADR-0031](../adr/0031-activity-log.md))
 - **Operations:** `/metrics`, admission aging (Phase 5). Leader election is the region lease (built).
