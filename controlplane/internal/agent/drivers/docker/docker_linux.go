@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
-	"time"
 )
 
 // New discovers a local Linux Docker Engine and advertises NVIDIA only when both its container
@@ -21,19 +20,19 @@ func New(opts Options) (*Driver, error) {
 		return nil, fmt.Errorf("EINSORA_DOCKER_SOCKET must be an absolute local Unix socket path")
 	}
 	e := localEngine(socket)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	info, err := e.detect(ctx)
+	uid, gid := currentUser()
+	d, err := newDriver(opts, e, func(ctx context.Context) (found, error) {
+		info, err := e.detect(ctx)
+		if err != nil || info.Runtimes["nvidia"] == nil {
+			return found{}, err
+		}
+		return found{nvidia: true, devices: detectNVIDIA(ctx)}, nil
+	}, uid, gid)
 	if err != nil {
 		e.close()
 		return nil, err
 	}
-	var devices []Device
-	if info.Runtimes["nvidia"] != nil {
-		devices = detectNVIDIA(ctx)
-	}
-	uid, gid := currentUser()
-	return newDriver(opts, e, devices, uid, gid)
+	return d, nil
 }
 
 func detectNVIDIA(ctx context.Context) []Device {

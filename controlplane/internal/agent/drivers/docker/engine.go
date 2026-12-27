@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/krishnanand20/einsora/controlplane/internal/redact"
@@ -21,7 +22,16 @@ import (
 // bind paths, GPU inventory, and Unix sockets must name this machine, never a different host.
 type engine struct {
 	http    *http.Client
-	version string
+	version atomic.Pointer[string] // the API version's path, as detect chose it; it's checked again while calls run
+}
+
+// path is where the Engine API has path. Its version is asked for without one, since a daemon that
+// was replaced may refuse the last.
+func (e *engine) path(path string) string {
+	if v := e.version.Load(); v != nil && path != "/version" {
+		return *v + path
+	}
+	return path
 }
 
 type engineError struct {
@@ -55,7 +65,7 @@ func (e *engine) request(ctx context.Context, method, path string, in any) (*htt
 		}
 		body = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://localhost"+e.version+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, "http://localhost"+e.path(path), body)
 	if err != nil {
 		return nil, fmt.Errorf("docker request: %w", err)
 	}
@@ -118,10 +128,11 @@ func (e *engine) detect(ctx context.Context) (engineInfo, error) {
 	if version.OS != "linux" || !apiAtLeast(version.APIVersion, 41) || apiAtLeast(version.MinAPIVersion, 48) {
 		return engineInfo{}, fmt.Errorf("docker needs a local Linux daemon accepting Engine API 1.41 through 1.47")
 	}
-	e.version = "/v1.47"
+	use := "/v1.47"
 	if !apiAtLeast(version.APIVersion, 47) {
-		e.version = "/v" + version.APIVersion
+		use = "/v" + version.APIVersion
 	}
+	e.version.Store(&use)
 	var info engineInfo
 	if err := e.do(ctx, http.MethodGet, "/info", nil, &info); err != nil {
 		return engineInfo{}, err

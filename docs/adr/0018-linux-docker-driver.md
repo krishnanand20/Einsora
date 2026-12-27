@@ -9,6 +9,16 @@
 > with llama.cpp, on NVIDIA or CPU, from `images/containers/llama-endpoint`, so CPU endpoints are no
 > longer refused.
 
+> **Extended 2026-12-27, when Docker is away** (stopped, updated, or broken), as
+> [ADR-0045](0045-linux-vms-with-libvirt.md) has it for libvirt: its workloads are never reported gone.
+> Their status is that the machine can't check on them, what was asked of them waits, and the machine's
+> other workloads aren't affected. An agent that starts without a working Docker still has the driver if
+> there are workloads here. Until Docker answers and passes every check again (its version and limits), the
+> driver offers nothing, so nothing new is placed there; this machine's GPUs are looked for again then too. A
+> Docker that works is checked again every 5 minutes, since it may have been restarted with other settings
+> unseen. A workload placed just before waits, or fails with the machine's problem as the reason if it needs a
+> GPU. Time a workload can't be checked on counts as usage, since it may well be running.
+
 > **Amended by [ADR-0019](0019-driver-specific-runtime-selection.md):** `driver_refs` generalizes
 > the Docker image override for per-driver selection. Legacy `container_ref` catalogs remain supported.
 

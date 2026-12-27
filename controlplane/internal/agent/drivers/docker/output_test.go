@@ -62,7 +62,7 @@ func TestDockerOutputDemultiplexesAndRecoversWithoutReplay(t *testing.T) {
 	}
 	// Duplicate timestamps and even identical messages do not repeat after a restart.
 	d.Close()
-	again, err := newDriver(d.opts, d.engine, nil, d.uid, d.gid)
+	again, err := newDriver(d.opts, d.engine, d.check, d.uid, d.gid)
 	if err != nil {
 		t.Fatal(err)
 	}

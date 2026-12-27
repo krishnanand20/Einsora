@@ -49,6 +49,9 @@ type fakeEngine struct {
 	info              map[string]any
 	warnings          []string
 	inspectFailures   int
+	away              bool   // stopped: it hangs up without an answer
+	apiVersion        string // the newest API it has, and the oldest
+	minAPIVersion     string
 	failNetworkDelete bool
 	loseLimits        bool
 	tmpfs             map[string]string // replaces the applied tmpfs mounts, when set
@@ -57,7 +60,7 @@ type fakeEngine struct {
 func newFakeEngine(t *testing.T) *fakeEngine {
 	t.Helper()
 	sum := sha256.Sum256([]byte("test image"))
-	f := &fakeEngine{containers: map[string]*fakeContainer{}, networks: map[string]map[string]string{}, imageID: "sha256:" + hex.EncodeToString(sum[:]), haveImage: true, pullEntered: make(chan struct{}), info: map[string]any{
+	f := &fakeEngine{containers: map[string]*fakeContainer{}, networks: map[string]map[string]string{}, apiVersion: "1.48", minAPIVersion: "1.24", imageID: "sha256:" + hex.EncodeToString(sum[:]), haveImage: true, pullEntered: make(chan struct{}), info: map[string]any{
 		"OSType": "linux", "Runtimes": map[string]any{"runc": map[string]string{}, "nvidia": map[string]string{}},
 		"MemoryLimit": true, "SwapLimit": true, "PidsLimit": true, "CpuCfsQuota": true}}
 	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -73,13 +76,37 @@ func newFakeEngine(t *testing.T) *fakeEngine {
 	})
 	return f
 }
+
+// minor is the 47 of API version 1.47.
+func minor(version string) int {
+	var n int
+	_, _ = fmt.Sscanf(version, "1.%d", &n)
+	return n
+}
 func (f *fakeEngine) respond(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
 }
 func (f *fakeEngine) serve(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/v1.47"), "/v1.41")
+	f.mu.Lock()
+	away := f.away
+	f.mu.Unlock()
+	if away {
+		hangUp(w)
+		return
+	}
+	path := r.URL.Path
+	if version, rest, ok := strings.Cut(strings.TrimPrefix(path, "/v"), "/"); ok && strings.HasPrefix(path, "/v1.") {
+		f.mu.Lock()
+		refused := !apiAtLeast(f.apiVersion, minor(version)) || !apiAtLeast(version, minor(f.minAPIVersion))
+		f.mu.Unlock()
+		if refused {
+			f.respond(w, 400, map[string]string{"message": "client version " + version + " isn't supported"})
+			return
+		}
+		path = "/" + rest
+	}
 	if path == "/images/create" {
 		f.mu.Lock()
 		blocked, bad := f.pullBlock, f.pullFailure
@@ -106,7 +133,7 @@ func (f *fakeEngine) serve(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	switch {
 	case path == "/version":
-		f.respond(w, 200, map[string]string{"ApiVersion": "1.48", "MinAPIVersion": "1.24", "Os": "linux"})
+		f.respond(w, 200, map[string]string{"ApiVersion": f.apiVersion, "MinAPIVersion": f.minAPIVersion, "Os": "linux"})
 	case path == "/info":
 		f.respond(w, 200, f.info)
 	case strings.HasPrefix(path, "/images/"):
@@ -267,11 +294,11 @@ func newTestDriver(t *testing.T, f *fakeEngine, devices ...Device) *Driver {
 	e := &engine{http: &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", f.server.Listener.Addr().String())
 	}}}}
-	if _, err := e.detect(context.Background()); err != nil {
-		t.Fatal(err)
-	}
 	uid, gid := currentUser()
-	d, err := newDriver(Options{Root: filepath.Join(t.TempDir(), "docker-state"), Runs: runs}, e, devices, uid, gid)
+	d, err := newDriver(Options{Root: filepath.Join(t.TempDir(), "docker-state"), Runs: runs}, e, func(ctx context.Context) (found, error) {
+		_, err := e.detect(ctx)
+		return found{nvidia: len(devices) > 0, devices: devices}, err
+	}, uid, gid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +357,7 @@ func TestNotebookLifecycleKeepsDataAndAdoptsRunningContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Close()
-	again, err := newDriver(d.opts, d.engine, nil, d.uid, d.gid)
+	again, err := newDriver(d.opts, d.engine, d.check, d.uid, d.gid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -607,7 +634,7 @@ func TestPreparationRecoversAfterAgentRestart(t *testing.T) {
 	}
 	d.Close()
 	close(blocked)
-	again, err := newDriver(d.opts, d.engine, nil, d.uid, d.gid)
+	again, err := newDriver(d.opts, d.engine, d.check, d.uid, d.gid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -780,7 +807,7 @@ func TestOrphanRemovalRetriesAfterLastContainerIsGone(t *testing.T) {
 	f.mu.Lock()
 	f.failNetworkDelete = false
 	f.mu.Unlock()
-	again, err := newDriver(d.opts, d.engine, d.devices, d.uid, d.gid)
+	again, err := newDriver(d.opts, d.engine, d.check, d.uid, d.gid)
 	if err != nil {
 		t.Fatal(err)
 	}

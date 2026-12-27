@@ -91,7 +91,8 @@ It runs `einsora up` for you only, starting now, at every login, and again if it
   boot, run `sudo loginctl enable-linger "$USER"`; Einsora doesn't do that for you. At boot, it finds
   Docker through Docker's socket, which systemd starts Docker for when it's first used on most
   distributions. If its log says the docker driver isn't available because Docker wasn't running yet,
-  `systemctl --user restart einsora.service` once Docker is.
+  `systemctl --user restart einsora.service` once Docker is. That's needed only on a machine with no
+  notebooks or endpoints in Docker: with some, Einsora waits for Docker by itself.
 
 It runs with your shell's PATH, so it finds `uv` and `docker` as `einsora up` does in a terminal, and
 with the same data directory. Other settings stay at their defaults unless you copy them in:
@@ -410,6 +411,12 @@ Stopping keeps notebook files; deletion removes them. Endpoints' files are remov
 controller's explicit removal intent. Running containers survive an Einsora restart and are adopted
 again; interrupted preparation and cleanup resume. Changed worker policies stop old endpoints and
 ask for a restart. Lost saved notebook disks fail rather than creating empty replacements.
+While Docker is stopped or being updated, Einsora says it can't check on them, what you ask of them is
+done once it's back, and nothing new is placed in Docker on that machine meanwhile. The exception is a GPU
+notebook or endpoint started just as Docker goes away: that start fails, so start it again. Docker stops its
+containers when it stops, so a notebook or endpoint that was running then shows as failed: start it again
+from Einsora (an endpoint restarts on its own). With Docker's
+[live restore](https://docs.docker.com/engine/daemon/live-restore/) turned on, they carry on instead.
 These containers are only for the owner's own workloads: runc shares the host kernel and outbound
 network access includes the LAN. Disk quotas are still planned.
 

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -55,13 +56,24 @@ type state struct {
 	Verified bool             `json:"verified"` // create had no warnings and effective protections were checked
 }
 
+// found is what a check of the Engine that it passed says of this machine's GPUs.
+type found struct {
+	nvidia  bool     // Docker has the NVIDIA runtime
+	devices []Device // the GPUs, or none if they couldn't be listed
+}
+
 type Driver struct {
 	opts               Options
 	engine             *engine
+	check              func(context.Context) (found, error) // whether Docker can run workloads safely, and on which GPUs
+	problem            atomic.Pointer[string]               // why Docker can't run workloads now, if it can't
 	instance           string
 	runs, bundle, user string
 	uid, gid           int
-	devices            []Device
+	devices            []Device          // guarded by mu, as the next two are; read with gpus
+	checked            time.Time         // when Docker last passed the check
+	strays             []protocol.Status // containers without state here, as last listed
+	listedOnce         bool              // since this agent started, so strays is all of them
 	ctx                context.Context
 	cancel             context.CancelFunc
 	mu                 sync.Mutex
@@ -72,7 +84,25 @@ type Driver struct {
 	alloc              sync.Mutex
 }
 
-func newDriver(opts Options, e *engine, devices []Device, uid, gid int) (*Driver, error) {
+const (
+	// checkTimeout bounds checking Docker and this machine's GPUs.
+	checkTimeout = 10 * time.Second
+	// checkEvery is how often a Docker that works is checked again: it may have been restarted with
+	// other settings between two statuses.
+	checkEvery = 5 * time.Minute
+)
+
+// newDriver makes a driver on e, which check decides is usable or not. If it isn't there's no driver,
+// unless it has workloads here: without one they'd be reported gone, and deleting them would seem to
+// work while they ran on. With one they're reported as unchecked until Docker is back, and it offers
+// nothing for new ones until Docker passes the check.
+func newDriver(opts Options, e *engine, check func(context.Context) (found, error), uid, gid int) (*Driver, error) {
+	checkCtx, checked := context.WithTimeout(context.Background(), checkTimeout)
+	defer checked()
+	gpus, unusable := check(checkCtx)
+	if unusable != nil && !hasWorkloads(opts.Root) {
+		return nil, unusable
+	}
 	root, err := privateDirectory(opts.Root, os.Getuid())
 	if err != nil {
 		return nil, err
@@ -107,18 +137,97 @@ func newDriver(opts Options, e *engine, devices []Device, uid, gid int) (*Driver
 	}
 	instance := sha256.Sum256([]byte(root))
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &Driver{opts: opts, engine: e, instance: hex.EncodeToString(instance[:8]), runs: runs, bundle: bundle,
-		user: fmt.Sprintf("%d:%d", uid, gid), uid: uid, gid: gid, devices: slices.Clone(devices), ctx: ctx, cancel: cancel,
+	d := &Driver{opts: opts, engine: e, check: check, instance: hex.EncodeToString(instance[:8]), runs: runs, bundle: bundle,
+		user: fmt.Sprintf("%d:%d", uid, gid), uid: uid, gid: gid, ctx: ctx, cancel: cancel,
 		locks: map[uuid.UUID]*sync.Mutex{}, jobs: map[uuid.UUID]context.CancelFunc{}}
-	if len(devices) == 0 {
-		opts.Log.Info("Docker offers CPU only; NVIDIA needs the container toolkit and physical device UUIDs")
+	if unusable == nil {
+		d.found(gpus)
 	}
+	d.judge(unusable)
 	return d, nil
 }
 
+// hasWorkloads reports whether a driver with this state directory has any workloads.
+func hasWorkloads(root string) bool {
+	entries, err := os.ReadDir(filepath.Join(root, "workloads"))
+	return err == nil && slices.ContainsFunc(entries, func(e os.DirEntry) bool { return uuid.Validate(e.Name()) == nil })
+}
+
+// found records the GPUs a check found. If Docker still has the NVIDIA runtime but they couldn't be
+// listed this time, those known before stay.
+func (d *Driver) found(gpus found) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	first := d.checked.IsZero()
+	d.checked = time.Now()
+	if gpus.nvidia && len(gpus.devices) == 0 && len(d.devices) > 0 {
+		d.opts.Log.Warn("couldn't list this machine's GPUs again; using those found before", "gpus", len(d.devices))
+		return
+	}
+	had := len(d.devices)
+	d.devices = slices.Clone(gpus.devices)
+	if len(d.devices) == 0 && (first || had > 0) {
+		d.opts.Log.Info("Docker offers CPU only; NVIDIA needs the container toolkit and physical device UUIDs")
+	}
+}
+
+func (d *Driver) gpus() []Device {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.devices // replaced whole, never changed
+}
+
+// judge records whether Docker can run workloads now: err is why not. It logs when that changes.
+func (d *Driver) judge(err error) {
+	var now *string
+	if err != nil {
+		text := redact.Secrets(err.Error())
+		now = &text
+	}
+	was := d.problem.Swap(now)
+	switch {
+	case now != nil && (was == nil || *was != *now):
+		d.opts.Log.Warn("can't use Docker: nothing starts in it here, and what's here may not be checked, stopped, or removed, until it works again", "err", *now)
+	case now == nil && was != nil:
+		d.opts.Log.Info("Docker works again")
+	}
+}
+
+// assess decides whether Docker can run workloads, given the error, if any, of listing them. One
+// that answers but couldn't run them before, or wasn't there, is checked again in full: it may have
+// been replaced by one that can't protect this machine, or that refuses the API version used so far.
+func (d *Driver) assess(ctx context.Context, err error) {
+	d.mu.Lock()
+	due := time.Since(d.checked) >= checkEvery
+	d.mu.Unlock()
+	if err == nil && d.problem.Load() == nil && !due {
+		return
+	}
+	var refused *engineError
+	if err == nil || errors.As(err, &refused) {
+		checkCtx, cancel := context.WithTimeout(ctx, checkTimeout)
+		defer cancel()
+		gpus, failed := d.check(checkCtx)
+		switch {
+		case errors.Is(ctx.Err(), context.Canceled): // nobody's asking any more
+			return
+		case failed != nil:
+			err = failed
+		case err == nil:
+			d.found(gpus)
+		} // otherwise it passed, but refused the list: the next one, with the version just chosen, decides
+	}
+	d.judge(err)
+}
+
 func (d *Driver) Name() string { return domain.DriverDocker }
+
+// Accelerators is nothing while Docker can't run workloads, so none are placed here meanwhile.
 func (d *Driver) Accelerators() []domain.AcceleratorKind {
-	if len(d.devices) > 0 {
+	if d.problem.Load() != nil {
+		return nil
+	}
+	if len(d.gpus()) > 0 {
 		return []domain.AcceleratorKind{domain.AcceleratorCPU, domain.AcceleratorNVIDIA}
 	}
 	return []domain.AcceleratorKind{domain.AcceleratorCPU}
@@ -231,7 +340,13 @@ func (d *Driver) cancelJob(id uuid.UUID) {
 }
 
 func (d *Driver) Run(ctx context.Context, w protocol.Desired) error {
-	if err := validateDesired(w, len(d.devices) > 0); err != nil {
+	if d.problem.Load() != nil && w.Devices > 0 {
+		// Placed here just before. Which GPUs are free can't be told without Docker; a workload
+		// without any waits for it instead (prepare).
+		return agent.WithCode(protocol.CodeDriverProblem, fmt.Errorf("docker can't be used now, so no GPUs can be allocated"))
+	}
+	devices := d.gpus()
+	if err := validateDesired(w, len(devices) > 0); err != nil {
 		return agent.WithCode(protocol.CodeInvalid, err)
 	}
 	// Device reservations and the corresponding state write are serialized across workloads.
@@ -279,15 +394,7 @@ func (d *Driver) Run(ctx context.Context, w protocol.Desired) error {
 	if known && activePhase(previous.Phase) {
 		return agent.WithCode(protocol.CodeDevicesBusy, fmt.Errorf("the previous attempt has not stopped"))
 	}
-	if known {
-		if err := d.collectOutput(ctx, w.ID); err != nil {
-			return err
-		}
-		if err := d.removeContainer(ctx, previous); err != nil {
-			return err
-		}
-	}
-	ids, ok := selectDevices(w, d.devices, used)
+	ids, ok := selectDevices(w, devices, used)
 	if !ok {
 		return agent.WithCode(protocol.CodeDevicesBusy, fmt.Errorf("no unused physical GPUs match the requested class"))
 	}
@@ -336,6 +443,9 @@ func activePhase(phase string) bool {
 }
 
 func (d *Driver) prepare(ctx context.Context, st state) {
+	if d.problem.Load() != nil {
+		return // it waits until Docker can run it: the next status tries again
+	}
 	image, err := d.engine.ensureImage(ctx, st.Desired.Runtime.Ref)
 	if ctx.Err() != nil {
 		return
@@ -353,6 +463,10 @@ func (d *Driver) prepare(ctx context.Context, st state) {
 	}
 	if !cleanID(image) {
 		d.failPreparation(ctx, current, protocol.CodeImage, fmt.Errorf("docker returned an invalid image ID"))
+		return
+	}
+	if err := d.removeOlder(ctx, current); err != nil {
+		d.failPreparation(ctx, current, protocol.CodeDriverProblem, err)
 		return
 	}
 	// A recovered create/start uses the recorded spec, token, and device IDs. It never clears the
@@ -562,22 +676,18 @@ func (d *Driver) stopContainer(ctx context.Context, st state) error {
 	}
 	return nil
 }
-func (d *Driver) removeContainer(ctx context.Context, st state) error {
-	if err := d.stopContainer(ctx, st); err != nil {
-		return err
-	}
-	err := d.engine.containerAction(ctx, http.MethodDelete, d.name(st), "?v=true")
-	if isHTTP(err, http.StatusNotFound) {
-		return nil
-	}
-	return err
-}
-
 func (d *Driver) Statuses(ctx context.Context) ([]protocol.Status, error) {
 	all, err := d.states()
 	if err != nil {
 		return nil, err
 	}
+	containers, listErr := d.listed(ctx)
+	if listErr != nil && errors.Is(ctx.Err(), context.Canceled) { // nobody's asking any more
+		return nil, listErr
+	}
+	// A Docker that's stopped, stuck, or being updated mustn't take the machine's other workloads
+	// offline with it, nor make its own look gone: containers can carry on without it (live-restore).
+	away := listErr != nil
 	var statuses []protocol.Status
 	for _, saved := range all {
 		lock := d.lock(saved.Desired.ID)
@@ -606,18 +716,35 @@ func (d *Driver) Statuses(ctx context.Context) ([]protocol.Status, error) {
 			if s.Code == "" {
 				s.Code = protocol.CodePullingImage
 			}
+			if away || d.problem.Load() != nil {
+				s.Code = protocol.CodeUnchecked
+			}
 			d.schedule(st)
 		case stopping, removing:
+			if away {
+				s.Code = protocol.CodeUnchecked
+				break
+			}
 			d.schedule(st)
 		case stopped:
 			s.State = protocol.StateStopped
 		case failed:
 			s.State, s.Code = protocol.StateFailed, st.Code
 		case running:
+			if away {
+				s.Code = protocol.CodeUnchecked
+				break
+			}
 			info, err := d.engine.inspect(ctx, d.name(st))
 			if err != nil && !isHTTP(err, http.StatusNotFound) {
-				lock.Unlock()
-				return nil, err
+				if errors.Is(ctx.Err(), context.Canceled) {
+					lock.Unlock()
+					return nil, err
+				}
+				// Docker went away since the list, or can't say: this workload may well be running.
+				d.opts.Log.Warn("couldn't check on a Docker workload", "workload", st.Desired.ID, "err", redact.Secrets(err.Error()))
+				s.Code = protocol.CodeUnchecked
+				break
 			}
 			if err == nil && !owned(info, d.instance, st) {
 				lock.Unlock()
@@ -655,12 +782,34 @@ func (d *Driver) Statuses(ctx context.Context) ([]protocol.Status, error) {
 		lock.Unlock()
 		statuses = append(statuses, s)
 	}
-	orphans, err := d.orphans(ctx, all)
+	strays, err := d.unlisted(containers, all)
 	if err != nil {
 		return nil, err
 	}
-	statuses = append(statuses, orphans...)
-	return statuses, nil
+	d.mu.Lock()
+	if !away {
+		d.strays, d.listedOnce = strays, true
+	}
+	last, listedOnce := d.strays, d.listedOnce
+	d.mu.Unlock()
+	if away {
+		if !listedOnce {
+			if last, err = d.stateless(); err != nil {
+				return nil, err
+			}
+		}
+		for _, s := range last { // they're still there, for all anyone can tell
+			if slices.ContainsFunc(all, func(st state) bool { return st.Desired.ID == s.ID }) {
+				continue
+			}
+			if s.State != protocol.StateStopped { // a stopped one can't start while Docker is away
+				s.State, s.Code = protocol.StateProgressing, protocol.CodeUnchecked
+			}
+			strays = append(strays, s)
+		}
+	}
+	d.assess(ctx, listErr)
+	return append(statuses, strays...), nil
 }
 
 func (d *Driver) healthy(ctx context.Context, st state) bool {

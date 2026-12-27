@@ -36,6 +36,11 @@ func (d *Driver) orphans(ctx context.Context, known []state) ([]protocol.Status,
 	if err != nil {
 		return nil, err
 	}
+	return d.unlisted(containers, known)
+}
+
+// unlisted are the statuses of the containers that no known state accounts for.
+func (d *Driver) unlisted(containers []listedContainer, known []state) ([]protocol.Status, error) {
 	ids := map[uuid.UUID]bool{}
 	for _, st := range known {
 		ids[st.Desired.ID] = true
@@ -64,6 +69,91 @@ func (d *Driver) orphans(ctx context.Context, known []state) ([]protocol.Status,
 	return out, nil
 }
 
+// stateless are the workloads whose directory is here without its state. Until Docker can be asked, each
+// may have a container.
+func (d *Driver) stateless() ([]protocol.Status, error) {
+	entries, err := os.ReadDir(filepath.Join(d.opts.Root, "workloads"))
+	if err != nil {
+		return nil, err
+	}
+	var out []protocol.Status
+	for _, entry := range entries {
+		id, err := uuid.Parse(entry.Name())
+		if err != nil || !entry.IsDir() {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(d.dir(id), "state.json")); os.IsNotExist(err) {
+			out = append(out, protocol.Status{ID: id, Attempt: 1, State: protocol.StateProgressing, Code: protocol.CodeUnchecked})
+		}
+	}
+	return out, nil
+}
+
+// stopListed stops one of workload id's containers, whatever attempt it's of.
+func (d *Driver) stopListed(ctx context.Context, container listedContainer, id uuid.UUID) error {
+	info, err := d.engine.inspect(ctx, container.ID)
+	if isHTTP(err, http.StatusNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Config.Labels[instanceLabel] != d.instance || info.Config.Labels[workloadLabel] != id.String() {
+		return fmt.Errorf("refusing to stop an unknown Docker container")
+	}
+	if !info.State.Running && !info.State.Paused && !info.State.Restarting {
+		return nil
+	}
+	if err := d.engine.containerAction(ctx, http.MethodPost, container.ID, "/stop?t=5"); err != nil && !isHTTP(err, http.StatusNotModified) {
+		return err
+	}
+	info, err = d.engine.inspect(ctx, container.ID)
+	if err != nil && !isHTTP(err, http.StatusNotFound) {
+		return err
+	}
+	if info.State.Running || info.State.Paused || info.State.Restarting {
+		return fmt.Errorf("unknown Docker workload has not stopped")
+	}
+	return nil
+}
+
+// removeOlder removes the containers of st's earlier attempts, once their output is kept.
+func (d *Driver) removeOlder(ctx context.Context, st state) error {
+	containers, err := d.listed(ctx)
+	if err != nil {
+		return err
+	}
+	var older []listedContainer
+	for _, container := range containers {
+		if container.Labels[instanceLabel] != d.instance || container.Labels[workloadLabel] != st.Desired.ID.String() {
+			continue
+		}
+		attempt, err := parseAttempt(container.Labels[attemptLabel])
+		if err != nil {
+			return fmt.Errorf("owned Docker container has an invalid attempt label")
+		}
+		if attempt >= st.Desired.Attempt {
+			continue
+		}
+		if err := d.stopListed(ctx, container, st.Desired.ID); err != nil {
+			return err
+		}
+		older = append(older, container)
+	}
+	if len(older) == 0 {
+		return nil
+	}
+	if err := d.collectOutput(ctx, st.Desired.ID); err != nil { // of all of them, now that they're stopped
+		return err
+	}
+	for _, container := range older {
+		if err := d.engine.containerAction(ctx, http.MethodDelete, container.ID, "?v=true"); err != nil && !isHTTP(err, http.StatusNotFound) {
+			return err
+		}
+	}
+	return nil
+}
+
 func (d *Driver) stopOrphans(ctx context.Context, id uuid.UUID, remove bool) error {
 	containers, err := d.listed(ctx)
 	if err != nil {
@@ -73,27 +163,8 @@ func (d *Driver) stopOrphans(ctx context.Context, id uuid.UUID, remove bool) err
 		if container.Labels[instanceLabel] != d.instance || container.Labels[workloadLabel] != id.String() {
 			continue
 		}
-		info, err := d.engine.inspect(ctx, container.ID)
-		if isHTTP(err, http.StatusNotFound) {
-			continue
-		}
-		if err != nil {
+		if err := d.stopListed(ctx, container, id); err != nil {
 			return err
-		}
-		if info.Config.Labels[instanceLabel] != d.instance || info.Config.Labels[workloadLabel] != id.String() {
-			return fmt.Errorf("refusing to stop an unknown Docker container")
-		}
-		if info.State.Running || info.State.Paused || info.State.Restarting {
-			if err := d.engine.containerAction(ctx, http.MethodPost, container.ID, "/stop?t=5"); err != nil && !isHTTP(err, http.StatusNotModified) {
-				return err
-			}
-			info, err = d.engine.inspect(ctx, container.ID)
-			if err != nil && !isHTTP(err, http.StatusNotFound) {
-				return err
-			}
-			if info.State.Running || info.State.Paused || info.State.Restarting {
-				return fmt.Errorf("unknown Docker workload has not stopped")
-			}
 		}
 		if remove {
 			// Keep the stopped container's run label discoverable until its files are gone.
