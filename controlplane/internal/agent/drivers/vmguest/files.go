@@ -1,8 +1,10 @@
 //go:build linux || darwin
 
-package libvirt
+package vmguest
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,14 +14,14 @@ import (
 	"syscall"
 )
 
-// privateDirectory makes path if needed, and checks that it's a real directory only this user can
+// PrivateDirectory makes path if needed, and checks that it's a real directory only this user can
 // use. It returns it with symlinks resolved.
-func privateDirectory(path string) (string, error) {
+func PrivateDirectory(path string) (string, error) {
 	if !filepath.IsAbs(path) {
-		return "", fmt.Errorf("libvirt state paths must be absolute")
+		return "", fmt.Errorf("VM state paths must be absolute")
 	}
 	if err := os.MkdirAll(path, 0o700); err != nil {
-		return "", fmt.Errorf("libvirt state directory: %w", err)
+		return "", fmt.Errorf("VM state directory: %w", err)
 	}
 	fi, err := os.Lstat(path)
 	if err != nil {
@@ -27,16 +29,16 @@ func privateDirectory(path string) (string, error) {
 	}
 	stat, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok || !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 || int(stat.Uid) != os.Getuid() {
-		return "", fmt.Errorf("libvirt state directories must be real directories owned by their user with mode 0700")
+		return "", fmt.Errorf("VM state directories must be real directories owned by their user with mode 0700")
 	}
 	return filepath.EvalSymlinks(path)
 }
 
-// reserveRun makes a new directory for one VM's socket. Drivers can share root: the name is taken
+// ReserveRun makes a new directory for one VM's socket. Drivers can share root: the name is taken
 // by making it.
-func reserveRun(root string) (string, error) {
+func ReserveRun(root string) (string, error) {
 	for range 10 {
-		name, err := randomHex(4)
+		name, err := RandomHex(4)
 		if err != nil {
 			return "", err
 		}
@@ -49,7 +51,7 @@ func reserveRun(root string) (string, error) {
 	return "", fmt.Errorf("couldn't reserve a private run directory")
 }
 
-func readJSON(path string, out any) error {
+func ReadJSON(path string, out any) error {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // bounded driver-owned state, never follows a symlink
 	if err != nil {
 		return err
@@ -60,13 +62,13 @@ func readJSON(path string, out any) error {
 		return err
 	}
 	if !fi.Mode().IsRegular() {
-		return fmt.Errorf("libvirt state must be a regular file")
+		return fmt.Errorf("VM state must be a regular file")
 	}
 	return json.NewDecoder(io.LimitReader(f, 1<<16)).Decode(out)
 }
 
-// writeJSON replaces path whole: a crash leaves the old content or the new.
-func writeJSON(path string, value any) error {
+// WriteJSON replaces path whole: a crash leaves the old content or the new.
+func WriteJSON(path string, value any) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -94,4 +96,13 @@ func writeJSON(path string, value any) error {
 	}
 	defer func() { _ = dir.Close() }()
 	return dir.Sync()
+}
+
+// RandomHex is n random bytes, in hexadecimal.
+func RandomHex(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }

@@ -1,4 +1,4 @@
-package libvirt
+package vmguest
 
 import (
 	"context"
@@ -12,13 +12,13 @@ import (
 	"path/filepath"
 )
 
-// image is one architecture's build of a VM image: a qcow2 file, used only if it has this SHA-256.
-type image struct{ URL, SHA256 string }
+// Image is one architecture's build of a VM image: a qcow2 file, used only if it has this SHA-256.
+type Image struct{ URL, SHA256 string }
 
-// images are the VM images runtime refs name, by architecture as Go names it. Dated releases, so a
+// Images are the VM images runtime refs name, by architecture as Go names it. Dated releases, so a
 // ref always means the same bytes: a newer image is a new ref here and in the catalog, and VMs that
 // exist keep the one they were made from.
-var images = map[string]map[string]image{
+var Images = map[string]map[string]Image{
 	"ubuntu-24.04-20260926": {
 		"amd64": {
 			URL:    "https://cloud-images.ubuntu.com/releases/noble/release-20260926/ubuntu-24.04-server-cloudimg-amd64.img",
@@ -34,10 +34,10 @@ var images = map[string]map[string]image{
 // maxImage bounds a download: Ubuntu's server images are about 600 MB.
 const maxImage = 8 << 30
 
-// fetchImage returns a file in dir holding img, checked against its SHA-256 whether it was
+// FetchImage returns a file in dir holding img, checked against its SHA-256 whether it was
 // downloaded now or was there already. A machine without internet access can be given the file as
 // dir/<sha256>.img.
-func fetchImage(ctx context.Context, client *http.Client, img image, dir string) (string, error) {
+func FetchImage(ctx context.Context, client *http.Client, img Image, dir string) (string, error) {
 	path := filepath.Join(dir, img.SHA256+".img")
 	switch sum, err := fileSHA256(ctx, path); {
 	case err == nil && sum == img.SHA256:
@@ -90,21 +90,21 @@ func fileSHA256(ctx context.Context, path string) (string, error) {
 	}
 	defer func() { _ = f.Close() }()
 	sum := sha256.New()
-	if _, err := io.Copy(sum, contextReader{ctx, f}); err != nil {
+	if _, err := io.Copy(sum, ContextReader{ctx, f}); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
-// contextReader stops reading once ctx ends.
-type contextReader struct {
-	ctx context.Context
-	r   io.Reader
+// ContextReader stops reading once ctx ends.
+type ContextReader struct {
+	Ctx context.Context
+	R   io.Reader
 }
 
-func (c contextReader) Read(p []byte) (int, error) {
-	if err := c.ctx.Err(); err != nil {
+func (c ContextReader) Read(p []byte) (int, error) {
+	if err := c.Ctx.Err(); err != nil {
 		return 0, err
 	}
-	return c.r.Read(p)
+	return c.R.Read(p)
 }

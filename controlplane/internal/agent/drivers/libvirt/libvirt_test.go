@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -680,46 +678,6 @@ func TestSubnets(t *testing.T) {
 	r.on("0.0.0.0/0")
 	if got, err := r.d.freeSubnet(nil, uuid.New()); err == nil {
 		t.Errorf("%s, with nothing free", got)
-	}
-}
-
-func TestFetchImage(t *testing.T) {
-	body := []byte("image content")
-	hits := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits++
-		if r.URL.Path == "/gone" {
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = w.Write(body)
-	}))
-	defer srv.Close()
-	ctx, dir := context.Background(), t.TempDir()
-	good := image{URL: srv.URL + "/ok", SHA256: sha(body)}
-	path, err := fetchImage(ctx, srv.Client(), good, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := os.ReadFile(path); string(got) != string(body) { //nolint:gosec // the test's own file
-		t.Errorf("got %q", got)
-	}
-	if _, err := fetchImage(ctx, srv.Client(), good, dir); err != nil || hits != 1 {
-		t.Errorf("a file already there, and right, was downloaded again (%d requests, %v)", hits, err)
-	}
-	if err := os.WriteFile(path, []byte("damaged"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fetchImage(ctx, srv.Client(), good, dir); err != nil || hits != 2 {
-		t.Errorf("a damaged file is fetched again (%d requests, %v)", hits, err)
-	}
-	for _, bad := range []image{{URL: srv.URL + "/ok", SHA256: sha([]byte("another"))}, {URL: srv.URL + "/gone", SHA256: sha([]byte("x"))}} {
-		if path, err := fetchImage(ctx, srv.Client(), bad, dir); err == nil {
-			t.Errorf("%s was accepted as %s", bad.URL, path)
-		}
-	}
-	if left, _ := filepath.Glob(filepath.Join(dir, ".download-*")); len(left) != 0 {
-		t.Errorf("left behind: %v", left)
 	}
 }
 

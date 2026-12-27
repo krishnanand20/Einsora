@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/vmguest"
 )
 
 // vsockConn is a vsock connection. Go's net package doesn't know AF_VSOCK, but the runtime polls
@@ -29,7 +31,7 @@ func (c vsockConn) CloseWrite() error {
 }
 
 // dialVsock connects to a guest's sshd.
-func dialVsock(ctx context.Context, cid uint32) (guestConn, error) {
+func dialVsock(ctx context.Context, cid uint32) (vmguest.Conn, error) {
 	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("vsock: %w", err)

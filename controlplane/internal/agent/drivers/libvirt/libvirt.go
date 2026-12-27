@@ -7,22 +7,17 @@ package libvirt
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,6 +25,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/krishnanand20/einsora/controlplane/internal/agent"
+	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/vmguest"
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/protocol"
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 	"github.com/krishnanand20/einsora/controlplane/internal/redact"
@@ -59,8 +55,6 @@ const (
 	// every shutdownRepeat, since one that's still booting ignores the first request.
 	shutdownGrace  = time.Minute
 	shutdownRepeat = 10 * time.Second
-	// probeTimeout bounds asking a booting guest whether its sshd answers yet.
-	probeTimeout = 500 * time.Millisecond
 	// stepTimeout bounds what's done holding a VM's lock: starting it, once its image is here, and
 	// cleaning up after it.
 	stepTimeout = time.Minute
@@ -88,8 +82,8 @@ type Driver struct {
 	runs      string
 	arch      string
 	client    *http.Client
-	images    map[string]map[string]image
-	dialGuest func(ctx context.Context, cid uint32) (guestConn, error)
+	images    map[string]map[string]vmguest.Image
+	dialGuest func(ctx context.Context, cid uint32) (vmguest.Conn, error)
 	addresses func() ([]netip.Prefix, error) // this machine's own, with their networks
 	grace     time.Duration
 	ctx       context.Context
@@ -135,16 +129,16 @@ func New(opts Options) (*Driver, error) {
 // to work while they ran on. With one they're reported as unchecked until libvirt is back, and it
 // offers nothing for new VMs until libvirt passes the check.
 func newDriver(opts Options, hv hypervisor, arch string, unusable error) (*Driver, error) {
-	if unusable != nil && !hasVMs(opts.Root) {
+	if unusable != nil && !vmguest.HasVMs(opts.Root) {
 		return nil, unusable
 	}
-	root, err := privateDirectory(opts.Root)
+	root, err := vmguest.PrivateDirectory(opts.Root)
 	if err != nil {
 		return nil, err
 	}
 	opts.Root = root
 	for _, sub := range []string{"workloads", "images"} {
-		if _, err := privateDirectory(filepath.Join(root, sub)); err != nil {
+		if _, err := vmguest.PrivateDirectory(filepath.Join(root, sub)); err != nil {
 			return nil, err
 		}
 	}
@@ -152,7 +146,7 @@ func newDriver(opts Options, hv hypervisor, arch string, unusable error) (*Drive
 	if runs == "" {
 		runs = filepath.Join(root, "run")
 	}
-	if runs, err = privateDirectory(runs); err != nil {
+	if runs, err = vmguest.PrivateDirectory(runs); err != nil {
 		return nil, err
 	}
 	if len(runs)+1+8+len("/ssh.sock") > protocol.MaxSocketPath {
@@ -164,7 +158,7 @@ func newDriver(opts Options, hv hypervisor, arch string, unusable error) (*Drive
 	instance := sha256.Sum256([]byte(root))
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &Driver{opts: opts, hv: hv, instance: hex.EncodeToString(instance[:8]), runs: runs, arch: arch,
-		client: &http.Client{}, images: images, dialGuest: dialVsock, addresses: machineAddresses, grace: shutdownGrace,
+		client: &http.Client{}, images: vmguest.Images, dialGuest: dialVsock, addresses: vmguest.MachineAddresses, grace: shutdownGrace,
 		ctx: ctx, cancel: cancel, locks: map[uuid.UUID]*sync.Mutex{}, jobs: map[uuid.UUID]context.CancelFunc{},
 		bridges: map[uuid.UUID]*bridge{}, image: make(chan struct{}, 1)}
 	d.judge(unusable)
@@ -185,12 +179,6 @@ func (d *Driver) judge(err error) {
 	case now == nil && was != nil:
 		d.opts.Log.Info("libvirt works again")
 	}
-}
-
-// hasVMs reports whether a driver with this state directory has any workloads.
-func hasVMs(root string) bool {
-	entries, err := os.ReadDir(filepath.Join(root, "workloads"))
-	return err == nil && slices.ContainsFunc(entries, func(e os.DirEntry) bool { return uuid.Validate(e.Name()) == nil })
 }
 
 // assess decides whether libvirt can run VMs, given the error, if any, of listing them. One that
@@ -227,7 +215,7 @@ func (d *Driver) Close() {
 	d.bridges = map[uuid.UUID]*bridge{}
 	d.mu.Unlock()
 	for _, b := range bridges {
-		b.close()
+		b.Close()
 	}
 	d.wg.Wait()
 	d.hv.close()
@@ -248,12 +236,12 @@ func (d *Driver) dir(id uuid.UUID) string {
 func (d *Driver) socket(st state) string { return filepath.Join(d.runs, st.Run, "ssh.sock") }
 
 func (d *Driver) write(st state) error {
-	return writeJSON(filepath.Join(d.dir(st.Desired.ID), "state.json"), st)
+	return vmguest.WriteJSON(filepath.Join(d.dir(st.Desired.ID), "state.json"), st)
 }
 
 func (d *Driver) read(id uuid.UUID) (state, bool, error) {
 	var st state
-	err := readJSON(filepath.Join(d.dir(id), "state.json"), &st)
+	err := vmguest.ReadJSON(filepath.Join(d.dir(id), "state.json"), &st)
 	if errors.Is(err, os.ErrNotExist) {
 		return state{}, false, nil
 	}
@@ -324,7 +312,7 @@ func (d *Driver) cancelJob(id uuid.UUID) {
 }
 
 func (d *Driver) Run(_ context.Context, w protocol.Desired) error {
-	if err := validateDesired(w); err != nil {
+	if err := vmguest.Validate(w); err != nil {
 		return agent.WithCode(protocol.CodeInvalid, err)
 	}
 	if _, ok := d.images[w.Runtime.Ref][d.arch]; !ok {
@@ -352,16 +340,16 @@ func (d *Driver) Run(_ context.Context, w protocol.Desired) error {
 	if known && activePhase(previous.Phase) {
 		return fmt.Errorf("the previous attempt hasn't stopped")
 	}
-	if _, err := privateDirectory(d.dir(w.ID)); err != nil {
+	if _, err := vmguest.PrivateDirectory(d.dir(w.ID)); err != nil {
 		return err
 	}
 	run := previous.Run
 	if run == "" {
-		if run, err = reserveRun(d.runs); err != nil {
+		if run, err = vmguest.ReserveRun(d.runs); err != nil {
 			return err
 		}
 	}
-	job, err := randomHex(16)
+	job, err := vmguest.RandomHex(16)
 	if err != nil {
 		return err
 	}
@@ -420,46 +408,6 @@ func (d *Driver) freeSubnet(all []state, id uuid.UUID) (netip.Prefix, error) {
 	return netip.Prefix{}, fmt.Errorf("no free network for another VM")
 }
 
-// machineAddresses are this machine's own addresses, each with the network it's on, and its gateways,
-// which may be on none of them, as on many rented servers.
-func machineAddresses() ([]netip.Prefix, error) {
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return nil, fmt.Errorf("list this machine's addresses: %w", err)
-	}
-	var out []netip.Prefix
-	for _, a := range addrs {
-		if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().Is4() {
-			out = append(out, p.Masked(), netip.PrefixFrom(p.Addr(), 32))
-		}
-	}
-	routes, err := os.ReadFile("/proc/net/route")
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("list this machine's routes: %w", err)
-	}
-	return append(out, gateways(string(routes))...), nil
-}
-
-// gateways are the routers in Linux's /proc/net/route: its third column, in hexadecimal, with the
-// bytes in this machine's order, which is little-endian wherever the driver runs.
-func gateways(routes string) []netip.Prefix {
-	var out []netip.Prefix
-	for line := range strings.Lines(routes) {
-		f := strings.Fields(line)
-		if len(f) < 3 {
-			continue
-		}
-		n, err := strconv.ParseUint(f[2], 16, 32)
-		if err != nil || n == 0 { // the header, or a network this machine is on
-			continue
-		}
-		var a [4]byte
-		binary.LittleEndian.PutUint32(a[:], uint32(n))
-		out = append(out, netip.PrefixFrom(netip.AddrFrom4(a), 32))
-	}
-	return out
-}
-
 // guard gives libvirt the filter every guest's interface uses, again whenever the networks this
 // machine is on change. libvirt applies a new version to running VMs at once.
 func (d *Driver) guard(ctx context.Context) error {
@@ -468,7 +416,7 @@ func (d *Driver) guard(ctx context.Context) error {
 		return err
 	}
 	name := filterName(d.instance)
-	text := filterXML(name, uuid.NewSHA1(uuid.NameSpaceURL, []byte(metadataNS+"/"+name)), publicNetworks(prefixes))
+	text := filterXML(name, uuid.NewSHA1(uuid.NameSpaceURL, []byte(metadataNS+"/"+name)), vmguest.PublicNetworks(prefixes))
 	d.guardMu.Lock()
 	defer d.guardMu.Unlock()
 	if text == d.guarded {
@@ -484,7 +432,7 @@ func (d *Driver) guard(ctx context.Context) error {
 // base returns the path of the volume holding img, fetching and uploading it if needed. An upload
 // that was cut short leaves a volume without its marker, which nothing uses: disks are only made
 // once the marker is there. It's made again.
-func (d *Driver) base(ctx context.Context, img image) (string, error) {
+func (d *Driver) base(ctx context.Context, img vmguest.Image) (string, error) {
 	select { // one at a time: several VMs usually want the same image
 	case d.image <- struct{}{}:
 		defer func() { <-d.image }()
@@ -513,7 +461,7 @@ func (d *Driver) base(ctx context.Context, img image) (string, error) {
 		return "", err
 	}
 	d.opts.Log.Info("getting a VM image; this happens once", "url", img.URL)
-	file, err := fetchImage(ctx, d.client, img, filepath.Join(d.opts.Root, "images"))
+	file, err := vmguest.FetchImage(ctx, d.client, img, filepath.Join(d.opts.Root, "images"))
 	if err != nil {
 		return "", agent.WithCode(protocol.CodeImage, err)
 	}
@@ -530,7 +478,7 @@ func (d *Driver) base(ctx context.Context, img image) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := d.hv.upload(ctx, volume, contextReader{ctx, f}, info.Size()); err != nil {
+	if err := d.hv.upload(ctx, volume, vmguest.ContextReader{Ctx: ctx, R: f}, info.Size()); err != nil {
 		return "", err
 	}
 	if _, err := d.hv.createVolume(ctx, marker, rawVolumeXML(marker, 0)); err != nil {
@@ -616,7 +564,7 @@ func (d *Driver) boot(ctx context.Context, st *state, base string) error {
 	if err := d.guard(ctx); err != nil {
 		return err
 	}
-	mac := macFor(w.ID)
+	mac := vmguest.MAC(w.ID)
 	if err := d.hv.startNetwork(ctx, n.network, networkXML(n.network, "ein"+st.Run, mac, w.ID, st.Subnet)); err != nil {
 		return err
 	}
@@ -627,15 +575,15 @@ func (d *Driver) boot(ctx context.Context, st *state, base string) error {
 
 // seed makes the VM's cloud-init disk.
 func (d *Driver) seed(ctx context.Context, name string, w protocol.Desired) (string, error) {
-	user, err := cloudConfig(w.SSHPublicKey)
+	user, err := vmguest.CloudConfig(w.SSHPublicKey)
 	if err != nil {
 		return "", err
 	}
-	meta, err := metaData(w.ID)
+	meta, err := vmguest.MetaData(w.ID)
 	if err != nil {
 		return "", err
 	}
-	iso, err := seedISO([]seedFile{{"meta-data", []byte(meta)}, {"user-data", []byte(user)}}, time.Now())
+	iso, err := vmguest.SeedISO([]vmguest.SeedFile{{Name: "meta-data", Data: []byte(meta)}, {Name: "user-data", Data: []byte(user)}}, time.Now())
 	if err != nil {
 		return "", err
 	}
@@ -647,12 +595,6 @@ func (d *Driver) seed(ctx context.Context, name string, w protocol.Desired) (str
 		return "", err
 	}
 	return path, d.hv.upload(ctx, name, bytes.NewReader(iso), int64(len(iso)))
-}
-
-// macFor is the VM's MAC address: always the same, so its guest finds the same interface every time.
-func macFor(id uuid.UUID) string {
-	sum := sha256.Sum256(id[:])
-	return fmt.Sprintf("52:54:00:%02x:%02x:%02x", sum[0], sum[1], sum[2])
 }
 
 func (d *Driver) Stop(ctx context.Context, id uuid.UUID) error   { return d.requestStop(ctx, id, false) }
@@ -675,7 +617,7 @@ func (d *Driver) requestStop(ctx context.Context, id uuid.UUID, remove bool) err
 		return d.hv.removeNetwork(ctx, namesFor(d.instance, id).network)
 	case !known:
 		// Recorded first, so a removal that fails halfway is seen and tried again.
-		if _, err := privateDirectory(d.dir(id)); err != nil {
+		if _, err := vmguest.PrivateDirectory(d.dir(id)); err != nil {
 			return err
 		}
 		st = state{Desired: protocol.Desired{ID: id, Attempt: 1, Kind: domain.KindVM}}
@@ -937,7 +879,7 @@ func (d *Driver) awake(ctx context.Context, st *state, info domainInfo, s *proto
 		return err
 	}
 	if !st.Ready {
-		if !d.answers(ctx, info.cid) {
+		if !vmguest.AnswersSSH(ctx, func(ctx context.Context) (vmguest.Conn, error) { return d.dialGuest(ctx, info.cid) }) {
 			return nil
 		}
 		st.Ready = true
@@ -947,30 +889,4 @@ func (d *Driver) awake(ctx context.Context, st *state, info domainInfo, s *proto
 	}
 	s.State, s.Code, s.Access = protocol.StateReady, "", &protocol.Access{Socket: d.socket(*st)}
 	return nil
-}
-
-// answers reports whether the guest's sshd answers on vsock.
-func (d *Driver) answers(ctx context.Context, cid uint32) bool {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	c, err := d.dialGuest(ctx, cid)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = c.Close() }()
-	deadline, _ := ctx.Deadline()
-	if err := c.SetReadDeadline(deadline); err != nil {
-		return false
-	}
-	banner := make([]byte, 4)
-	n, err := c.Read(banner)
-	return err == nil && string(banner[:n]) == "SSH-"
-}
-
-func randomHex(n int) (string, error) {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
 }

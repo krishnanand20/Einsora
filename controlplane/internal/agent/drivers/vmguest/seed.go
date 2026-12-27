@@ -1,4 +1,4 @@
-package libvirt
+package vmguest
 
 import (
 	"encoding/binary"
@@ -8,19 +8,19 @@ import (
 	"time"
 )
 
-// seedFile is one file on a seed disk.
-type seedFile struct {
-	name string
-	data []byte
+// SeedFile is one file on a seed disk.
+type SeedFile struct {
+	Name string
+	Data []byte
 }
 
 const sector = 2048
 
-// seedISO is a cloud-init NoCloud seed: a read-only ISO 9660 disk labelled cidata, holding files in
+// SeedISO is a cloud-init NoCloud seed: a read-only ISO 9660 disk labelled cidata, holding files in
 // its root. Written here rather than with genisoimage, so a machine needs no other program. It's the
 // smallest image the format allows: one directory, both path tables, and the files. Names are kept
 // as they are, in lower case and with a hyphen, which Linux reads and strict ISO 9660 forbids.
-func seedISO(files []seedFile, at time.Time) ([]byte, error) {
+func SeedISO(files []SeedFile, at time.Time) ([]byte, error) {
 	const (
 		descriptor = 16 // the volume descriptor's sector, after 32 KiB the format leaves unused
 		terminator = 17
@@ -30,7 +30,7 @@ func seedISO(files []seedFile, at time.Time) ([]byte, error) {
 		firstFile  = 21
 	)
 	files = slices.Clone(files)
-	slices.SortFunc(files, func(a, b seedFile) int { return strings.Compare(a.name, b.name) }) // the format wants them in order
+	slices.SortFunc(files, func(a, b SeedFile) int { return strings.Compare(a.Name, b.Name) }) // the format wants them in order
 	at = at.UTC()
 
 	dir := make([]byte, 0, sector)
@@ -39,12 +39,12 @@ func seedISO(files []seedFile, at time.Time) ([]byte, error) {
 	next := firstFile
 	starts := make([]int, len(files))
 	for i, f := range files {
-		if f.name == "" || len(f.name) > 30 || strings.ContainsAny(f.name, "/;\x00\x01") {
-			return nil, fmt.Errorf("seed file name %q", f.name)
+		if f.Name == "" || len(f.Name) > 30 || strings.ContainsAny(f.Name, "/;\x00\x01") {
+			return nil, fmt.Errorf("seed file name %q", f.Name)
 		}
 		starts[i] = next
-		dir = append(dir, dirRecord(f.name+";1", next, len(f.data), false, at)...)
-		next += sectors(len(f.data))
+		dir = append(dir, dirRecord(f.Name+";1", next, len(f.Data), false, at)...)
+		next += sectors(len(f.Data))
 	}
 	if len(dir) > sector {
 		return nil, fmt.Errorf("too many files for one seed")
@@ -86,7 +86,7 @@ func seedISO(files []seedFile, at time.Time) ([]byte, error) {
 	put(bigPath, path)
 	put(root, dir)
 	for i, f := range files {
-		put(starts[i], f.data)
+		put(starts[i], f.Data)
 	}
 	return img, nil
 }

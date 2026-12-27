@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/vmguest"
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/protocol"
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 )
@@ -65,7 +66,7 @@ func TestRealLibvirtVM(t *testing.T) {
 	t.Cleanup(func() { d.Close() })
 	const ref = "ubuntu-24.04-20260926"
 	if from := os.Getenv("EINSORA_TEST_LIBVIRT_IMAGE"); from != "" {
-		if err := copyFile(from, filepath.Join(opts.Root, "images", images[ref][d.arch].SHA256+".img")); err != nil {
+		if err := copyFile(from, filepath.Join(opts.Root, "images", vmguest.Images[ref][d.arch].SHA256+".img")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -80,7 +81,7 @@ func TestRealLibvirtVM(t *testing.T) {
 		defer hv.close()
 		_, _ = hv.destroyDomain(ctx, w.ID), hv.undefineDomain(ctx, w.ID)
 		_ = hv.removeNetwork(ctx, n.network)
-		base := prefix(d.instance) + "base-" + images[ref][d.arch].SHA256[:16]
+		base := prefix(d.instance) + "base-" + vmguest.Images[ref][d.arch].SHA256[:16]
 		for _, name := range []string{n.disk, n.seed, base + ".qcow2", base + ".complete"} {
 			_ = hv.removeVolume(ctx, name)
 		}
@@ -190,7 +191,7 @@ func TestRealLibvirtVM(t *testing.T) {
 	st, _, _ := d.read(w.ID)
 	gateway, _ := hosts(st.Subnet)
 	targets := map[string]string{"this machine through the gateway": fmt.Sprintf("%s %d", gateway, port)}
-	own, err := machineAddresses()
+	own, err := vmguest.MachineAddresses()
 	if err != nil {
 		t.Fatal(err)
 	}

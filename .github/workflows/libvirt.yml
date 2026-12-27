@@ -8,11 +8,13 @@ on:
       - .github/workflows/libvirt.yml
       - controlplane/go.mod
       - controlplane/internal/agent/drivers/libvirt/**
+      - controlplane/internal/agent/drivers/vmguest/**
   pull_request:
     paths:
       - .github/workflows/libvirt.yml
       - controlplane/go.mod
       - controlplane/internal/agent/drivers/libvirt/**
+      - controlplane/internal/agent/drivers/vmguest/**
   workflow_dispatch:
 
 permissions:
