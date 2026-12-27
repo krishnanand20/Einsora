@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/vmguest"
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/protocol"
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 )
@@ -345,13 +346,13 @@ func (r *rig) open() {
 		r.t.Fatal(err)
 	}
 	sum := sha(testImage)
-	d.images = map[string]map[string]image{testRef: {"arm64": {URL: "http://127.0.0.1:1/none", SHA256: sum}}}
+	d.images = map[string]map[string]vmguest.Image{testRef: {"arm64": {URL: "http://127.0.0.1:1/none", SHA256: sum}}}
 	if err := os.WriteFile(filepath.Join(d.opts.Root, "images", sum+".img"), testImage, 0o600); err != nil {
 		r.t.Fatal(err)
 	}
 	d.grace = 50 * time.Millisecond
 	d.addresses = func() ([]netip.Prefix, error) { return slices.Clone(*r.addrs.Load()), nil }
-	d.dialGuest = func(ctx context.Context, _ uint32) (guestConn, error) {
+	d.dialGuest = func(ctx context.Context, _ uint32) (vmguest.Conn, error) {
 		c, err := (&net.Dialer{}).DialContext(ctx, "unix", r.guest)
 		if err != nil {
 			return nil, err

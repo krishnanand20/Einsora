@@ -1,18 +1,15 @@
 package libvirt
 
 import (
-	"encoding/json"
 	"encoding/xml"
-	"fmt"
-	"io"
 	"net/netip"
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/vmguest"
 	"github.com/krishnanand20/einsora/controlplane/internal/catalog"
 	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 )
@@ -20,7 +17,7 @@ import (
 func testDomain(arch string) (string, domainSpec) {
 	w := desired()
 	s := domainSpec{Names: namesFor("0011223344556677", w.ID), Instance: "0011223344556677", W: w, Arch: arch, DiskPath: "/pool/disk", SeedPath: "/pool/seed",
-		MAC: macFor(w.ID), Guest: netip.MustParseAddr("10.213.0.2"), Gateway: netip.MustParseAddr("10.213.0.1"), FilterName: "einsora-0011223344556677-guest"}
+		MAC: vmguest.MAC(w.ID), Guest: netip.MustParseAddr("10.213.0.2"), Gateway: netip.MustParseAddr("10.213.0.1"), FilterName: "einsora-0011223344556677-guest"}
 	return domainXML(s), s
 }
 
@@ -165,30 +162,6 @@ func TestFilter(t *testing.T) {
 	}
 }
 
-func TestPublicNetworks(t *testing.T) {
-	var networks []netip.Prefix
-	for _, n := range []string{"203.0.113.9/32", "203.0.113.0/24", "192.168.1.4/32", "192.168.1.0/24", "127.0.0.1/8", "::1/128", "2001:db8::/64",
-		"198.51.100.2/32", "203.0.113.0/24", "100.100.1.1/32", "10.8.0.0/16", "0.0.0.0/0"} {
-		networks = append(networks, netip.MustParsePrefix(n))
-	}
-	if got := fmt.Sprint(publicNetworks(networks)); got != "[203.0.113.0/24 198.51.100.2/32]" {
-		t.Errorf("got %s", got)
-	}
-}
-
-// The gateway of a rented server is often on none of its networks.
-func TestGateways(t *testing.T) {
-	const routes = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n" +
-		"eth0\t00000000\t010071CB\t0003\t0\t0\t100\t00000000\t0\t0\t0\n" +
-		"eth0\t010071CB\t00000000\t0005\t0\t0\t100\tFFFFFFFF\t0\t0\t0\n\n"
-	if got := fmt.Sprint(gateways(routes)); got != "[203.113.0.1/32]" {
-		t.Errorf("got %s", got)
-	}
-	if got := gateways(""); len(got) != 0 {
-		t.Errorf("without routes: %v", got)
-	}
-}
-
 func TestNetworkXML(t *testing.T) {
 	subnet := netip.MustParsePrefix("10.213.0.8/30")
 	raw := networkXML("n", "einaabbccdd", "52:54:00:01:02:03", uuid.New(), subnet)
@@ -203,71 +176,6 @@ func TestNetworkXML(t *testing.T) {
 	}
 	if len("ein"+"aabbccdd") > 15 {
 		t.Error("Linux allows interface names of at most 15 bytes")
-	}
-}
-
-func TestCloudConfig(t *testing.T) {
-	key := "ssh-ed25519 AAAA me@laptop\", \"runcmd\": [\"evil\"]"
-	raw, err := cloudConfig(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, ok := strings.CutPrefix(raw, "#cloud-config\n")
-	if !ok {
-		t.Fatal("cloud-init reads it only with its first line")
-	}
-	var c struct {
-		Keys   []string `json:"ssh_authorized_keys"`
-		Pwauth bool     `json:"ssh_pwauth"`
-		Files  []struct {
-			Path string `json:"path"`
-		} `json:"write_files"`
-		Run [][]string `json:"runcmd"`
-	}
-	if err := json.Unmarshal([]byte(body), &c); err != nil {
-		t.Fatal(err)
-	}
-	if len(c.Keys) != 1 || c.Keys[0] != key || c.Pwauth || len(c.Files) != 2 || len(c.Run) != 2 {
-		t.Errorf("%+v", c)
-	}
-}
-
-// TestSeedISO reads the image back the way the format says to: volume descriptor, root directory,
-// files.
-func TestSeedISO(t *testing.T) {
-	big := strings.Repeat("0123456789abcdef", 300) // more than two sectors
-	at := time.Date(2026, 12, 25, 10, 20, 30, 0, time.UTC)
-	img, err := seedISO([]seedFile{{"user-data", []byte(big)}, {"meta-data", []byte("{}\n")}, {"empty", nil}}, at)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pvd := img[16*sector:]
-	if string(pvd[1:6]) != "CD001" || strings.TrimSpace(string(pvd[40:72])) != "cidata" {
-		t.Errorf("descriptor %q, label %q", pvd[1:6], pvd[40:72])
-	}
-	le := func(b []byte) int { return int(b[0]) | int(b[1])<<8 | int(b[2])<<16 | int(b[3])<<24 }
-	if le(pvd[80:])*sector != len(img) {
-		t.Errorf("it says it has %d sectors, of %d bytes", le(pvd[80:]), len(img))
-	}
-	dir := img[le(pvd[156+2:])*sector:]
-	got, order := map[string]string{}, []string{}
-	for i := 0; dir[i] != 0; i += int(dir[i]) {
-		r := dir[i:]
-		name := string(r[33 : 33+int(r[32])])
-		if name == "\x00" || name == "\x01" {
-			continue
-		}
-		start, size := le(r[2:])*sector, le(r[10:])
-		got[name] = string(img[start : start+size])
-		order = append(order, name)
-	}
-	if got["user-data;1"] != big || got["meta-data;1"] != "{}\n" || got["empty;1"] != "" || strings.Join(order, " ") != "empty;1 meta-data;1 user-data;1" {
-		t.Errorf("files %v", order)
-	}
-	for _, name := range []string{"", "a/b", "a;1", strings.Repeat("x", 31)} {
-		if _, err := seedISO([]seedFile{{name, nil}}, at); err == nil {
-			t.Errorf("a file named %q was accepted", name)
-		}
 	}
 }
 
@@ -301,14 +209,14 @@ func TestCatalogImages(t *testing.T) {
 			}
 			found++
 			for _, arch := range []string{"amd64", "arm64"} {
-				i := images[ref][arch]
+				i := vmguest.Images[ref][arch]
 				if len(i.SHA256) != 64 || !strings.HasPrefix(i.URL, "https://") || strings.Contains(i.URL, "/release/") {
 					t.Errorf("image %s on %s: %+v", ref, arch, i)
 				}
 			}
 			w := desired()
 			w.DiskGiB = img.RootDiskGiB
-			if err := validateDesired(w); err != nil {
+			if err := vmguest.Validate(w); err != nil {
 				t.Errorf("image %s: %v", img.ID, err)
 			}
 		}
@@ -317,5 +225,3 @@ func TestCatalogImages(t *testing.T) {
 		t.Error("the catalog has no image for libvirt")
 	}
 }
-
-var _ io.Reader = contextReader{}

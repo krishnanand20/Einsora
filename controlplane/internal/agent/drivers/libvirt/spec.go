@@ -2,19 +2,15 @@ package libvirt
 
 import (
 	"bytes"
-	"cmp"
-	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"net/netip"
-	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/google/uuid"
 
+	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/vmguest"
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/protocol"
-	"github.com/krishnanand20/einsora/controlplane/internal/domain"
 )
 
 // Everything libvirt is given is built here, by plain functions, and tested as data. Names come from
@@ -41,28 +37,6 @@ func namesFor(instance string, id uuid.UUID) names {
 func prefix(instance string) string { return "einsora-" + instance + "-" }
 
 func filterName(instance string) string { return prefix(instance) + "guest" }
-
-// validateDesired refuses what this driver can't run as asked. The control plane checked all of it;
-// a bug there must not reach libvirt.
-func validateDesired(w protocol.Desired) error {
-	switch {
-	case w.ID == uuid.Nil || w.Attempt < 1:
-		return fmt.Errorf("a VM needs an ID and an attempt")
-	case w.Kind != domain.KindVM:
-		return fmt.Errorf("libvirt runs VMs, not %ss", w.Kind)
-	case w.Accelerator != domain.AcceleratorCPU || w.Devices != 0:
-		return fmt.Errorf("libvirt can't pass GPUs through yet")
-	case w.VCPUs < 1 || w.VCPUs > 1024:
-		return fmt.Errorf("a VM needs between 1 and 1024 vCPUs, got %d", w.VCPUs)
-	case w.MemoryMiB < 512 || w.MemoryMiB > 64<<20:
-		return fmt.Errorf("a VM needs between 512 MiB and 64 TiB of memory, got %d MiB", w.MemoryMiB)
-	case w.DiskGiB < 4 || w.DiskGiB > 64<<10:
-		return fmt.Errorf("a VM needs a disk of 4 GiB to 64 TiB, got %d GiB", w.DiskGiB)
-	case w.SSHPublicKey == "" || len(w.SSHPublicKey) > 4096 || strings.IndexFunc(w.SSHPublicKey, unicode.IsControl) >= 0:
-		return fmt.Errorf("a VM needs one SSH public key")
-	}
-	return nil
-}
 
 // domainSpec is what a domain is built from.
 type domainSpec struct {
@@ -177,45 +151,6 @@ func hosts(subnet netip.Prefix) (gateway, guest netip.Addr) {
 	return gateway, gateway.Next()
 }
 
-// blocked are the IPv4 ranges no guest may send to: everything that isn't the public internet, and
-// the addresses clouds serve their machines' credentials from.
-var blocked = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("10.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT, Tailscale, and Alibaba Cloud's metadata
-	netip.MustParsePrefix("127.0.0.0/8"),
-	netip.MustParsePrefix("168.63.129.16/32"), // Azure's platform address, which is public
-	netip.MustParsePrefix("169.254.0.0/16"),   // link-local, with most clouds' metadata
-	netip.MustParsePrefix("172.16.0.0/12"),
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("192.168.0.0/16"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("224.0.0.0/4"), // multicast
-	netip.MustParsePrefix("240.0.0.0/4"), // reserved, and broadcast
-}
-
-// publicNetworks are the ones of networks that blocked doesn't cover: a server with a public address
-// would otherwise be reachable from its own guests, past its firewall, and so would its neighbours, as
-// at a university or in a hosting company's network.
-func publicNetworks(networks []netip.Prefix) []netip.Prefix {
-	covers := func(p netip.Prefix) func(netip.Prefix) bool {
-		return func(by netip.Prefix) bool { return by.Bits() <= p.Bits() && by.Contains(p.Addr()) }
-	}
-	sorted := slices.Clone(networks)
-	slices.SortFunc(sorted, func(a, b netip.Prefix) int { // the widest first
-		return cmp.Or(cmp.Compare(a.Bits(), b.Bits()), a.Addr().Compare(b.Addr()))
-	})
-	var out []netip.Prefix
-	for _, p := range sorted {
-		p = p.Masked()
-		if !p.Addr().Is4() || p.Bits() == 0 || slices.ContainsFunc(blocked, covers(p)) || slices.ContainsFunc(out, covers(p)) {
-			continue
-		}
-		out = append(out, p)
-	}
-	return out
-}
-
 // filterXML is what every guest may send, checked on its interface before the host's IP stack sees
 // the frame. $IP and $GATEWAY are each VM's own. Rules run in order of priority; the first that
 // matches decides. near are the public networks this machine is on.
@@ -236,7 +171,7 @@ func filterXML(name string, id uuid.UUID, near []netip.Prefix) string {
 	rule("accept", "out", 120, "<ip dstipaddr='$GATEWAY' protocol='udp' srcportstart='68' dstportstart='67'/>")
 	rule("accept", "out", 120, "<ip dstipaddr='$GATEWAY' protocol='udp' dstportstart='53'/>")
 	rule("accept", "out", 120, "<ip dstipaddr='$GATEWAY' protocol='tcp' dstportstart='53'/>")
-	for _, p := range blocked {
+	for _, p := range vmguest.Blocked {
 		rule("drop", "out", 200, fmt.Sprintf("<ip dstipaddr='%s' dstipmask='%d'/>", p.Addr(), p.Bits()))
 	}
 	for _, p := range near {
@@ -265,58 +200,4 @@ func diskXML(name string, gib int, base string) string {
 	return fmt.Sprintf("<volume><name>%s</name><capacity unit='GiB'>%d</capacity><allocation>0</allocation>"+
 		"<target><format type='qcow2'/><permissions><mode>0600</mode></permissions></target>"+
 		"<backingStore><path>%s</path><format type='qcow2'/></backingStore></volume>", text(name), gib, text(base))
-}
-
-// The guest serves sshd on vsock itself: Ubuntu 24.04's systemd doesn't do so on its own yet.
-const (
-	sshSocketUnit = `[Unit]
-Description=SSH from the machine this VM runs on (Einsora)
-
-[Socket]
-ListenStream=vsock::22
-Accept=yes
-MaxConnections=64
-
-[Install]
-WantedBy=sockets.target
-`
-	sshServiceUnit = `[Unit]
-Description=SSH session from the machine this VM runs on (Einsora)
-After=ssh.service
-
-[Service]
-ExecStart=-/usr/sbin/sshd -i
-StandardInput=socket
-KillMode=process
-RuntimeDirectory=sshd
-RuntimeDirectoryMode=0755
-RuntimeDirectoryPreserve=yes
-`
-)
-
-// cloudConfig is the guest's first-boot setup, written as JSON (valid YAML), so no input can break
-// out of its field.
-func cloudConfig(sshKey string) (string, error) {
-	body, err := json.Marshal(map[string]any{
-		"ssh_authorized_keys": []string{sshKey},
-		"ssh_pwauth":          false,
-		"disable_root":        true,
-		"manage_etc_hosts":    "localhost", // it knows its own name without asking anyone: sudo looks it up
-		"write_files": []any{
-			map[string]any{"path": "/etc/systemd/system/einsora-ssh.socket", "permissions": "0644", "content": sshSocketUnit},
-			map[string]any{"path": "/etc/systemd/system/einsora-ssh@.service", "permissions": "0644", "content": sshServiceUnit},
-		},
-		"runcmd": []any{
-			[]string{"systemctl", "daemon-reload"},
-			[]string{"systemctl", "enable", "--now", "einsora-ssh.socket"},
-		},
-	})
-	return "#cloud-config\n" + string(body) + "\n", err
-}
-
-// metaData names the VM to cloud-init. The instance ID never changes, so first-boot setup runs once,
-// however often the VM starts, and its SSH host keys stay the same.
-func metaData(id uuid.UUID) (string, error) {
-	body, err := json.Marshal(map[string]string{"instance-id": id.String(), "local-hostname": "vm-" + id.String()[:8]})
-	return string(body) + "\n", err
 }
