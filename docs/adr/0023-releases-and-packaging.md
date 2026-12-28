@@ -8,6 +8,10 @@
 
 > **Phases renumbered 2026-12-20 ([roadmap](../roadmap.md)):** Windows, which this record leaves for Phase 5, is now Phase 3.
 
+> **Extended 2026-12-27 ([ADR-0047](0047-linux-vms-on-macs.md)):** `einsora` for macOS has a small Swift program built in,
+> which runs VMs and which only a Mac can compile. A macOS job in the release workflow builds it for the rest of the
+> release, which fails without it, and the Homebrew formula compiles it on the user's Mac.
+
 ## Context
 
 Phase 1 is done when one command installs Einsora on a fresh Mac or Linux box (roadmap). Until

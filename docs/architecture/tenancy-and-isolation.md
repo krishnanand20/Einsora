@@ -45,8 +45,8 @@ has a role:
 - **What runs where today:** machines are private to their team, and sharing with other teams
   ([ADR-0014](../adr/0014-sharing-idle-compute.md)) isn't built. In a Datacenter an invited team runs
   behind KubeVirt or Kata; on Solo and Lab a new team runs only on machines enrolled into it, and an
-  invited team's workloads there are VMs on Linux (`libvirt`, on CPU classes). On a Mac they wait for
-  `macos-vz` and `macos-container` (Phase 2).
+  invited team's workloads there are Linux VMs, on Linux machines (`libvirt`) and Macs (`macos-vz`), on CPU
+  classes. Its notebooks on a Mac wait for `macos-container` (Phase 2).
 
 ## Trust matrix: what may run where
 
@@ -57,7 +57,8 @@ has a role:
 | `libvirt` VM (Linux KVM; built for CPU classes) | Strong | ✓ | ✓ | ✓ if the host opts in |
 | `docker` with Kata or gVisor | Strong | ✓ | ✓ | ✓ if the host opts in |
 | `docker` (runc) | Weak (shared kernel) | ✓ | ✗ | ✗ |
-| `macos-vz` macOS guest | Strong | ✓ | ✓ | ✓ if the host opts in (max 2 per Mac) |
+| `macos-vz` Linux guest (built, for CPU classes) | Strong | ✓ | ✓ | ✓ if the host opts in |
+| `macos-vz` macOS guest (planned) | Strong | ✓ | ✓ | ✓ if the host opts in (max 2 per Mac) |
 | `macos-container` (a Linux container in its own VM, CPU only) | Strong | ✓ | ✓ | ✓ if the host opts in |
 | `macos-native` | Weak (macOS sandbox) | ✓ | Managed inference only | Managed inference only |
 
@@ -66,7 +67,7 @@ user only sends prompts. No user code runs on the host.
 
 **Enforced in code** by `catalog.CheckLaunch`, at create, at start, and again at admission (so a changed
 catalog or tier can't be bypassed): on Apple Silicon, notebooks and endpoints run natively on macOS, so
-only trusted tenants may launch them; untrusted tenants get macOS VMs there. An endpoint's model format
+only trusted tenants may launch them; untrusted tenants get VMs there. An endpoint's model format
 is checked again for the driver it's placed with (`catalog.LaunchRuntime`): GGUF only on drivers that run
 llama.cpp (`docker`, `macos-native`), never on Kubernetes. Every driver validates each model with
 `einsora-ml validate` in its format before a server loads it.
@@ -83,8 +84,9 @@ checks each machine:
 - A driver's isolation comes from the control plane's table (`domain.LookupDriver`), never from what an agent
   reports. A host that lied about its drivers would only expose its own machine, whose guests' data it can see
   anyway.
-- `macos-vz` gives a macOS guest the Mac's GPU, so a macOS VM always takes the GPU's whole unit (no CPU-only
-  macOS VMs that would share it), and a Mac runs at most two (the macOS licence).
+- `macos-vz` will give a macOS guest the Mac's GPU, so a macOS VM always takes the GPU's whole unit (no CPU-only
+  macOS VMs that would share it), and a Mac runs at most two (the macOS licence). A Linux VM gets no GPU, so it
+  counts toward neither, and shares the Mac with a native workload.
 - A VM or notebook that has run keeps its driver, since its data is in that driver's storage.
 - Stores re-check the same rules when the placement is recorded (`SetPlacement`).
 - Agents check again: they refuse a driver they don't have, weak isolation for a workload marked as needing
@@ -113,6 +115,25 @@ checks each machine:
   still connect to a program on the host that listens on vsock, which Linux can't filter (the
   [runbook](../runbooks/00-quickstart.md#run-a-vm-on-linux) says how to check for one), and open enough
   connections to the internet to fill the host's connection table; that needs a limit before community pools.
+- `macos-vz` runs Linux VMs on Macs with Apple's Virtualization framework ([ADR-0047](../adr/0047-linux-vms-on-macs.md)).
+  Each VM has its own disk, capped at its image's size, and a network that ends in a supervisor process of its own, not in
+  the Mac's network code: frames from any address but its own are dropped, as is all IPv6, and each TCP connection or UDP
+  flow is opened again from the Mac, only to a public address that isn't the Mac's, on a network it's on, or its
+  gateway. If the Mac's networks can't be listed, nothing connects. DNS questions are asked anew, for ordinary lookups
+  only, and a name with a private address doesn't exist for the guest. A VM has at most 1,024 connections open, 256 of them
+  UDP (DNS aside). What waits for them takes up memory that all the Mac's programs share: all VMs together get half of it,
+  and a VM past its part of that has its fullest connections reset.
+  The supervisor, which reads what the guest sends, confines itself first: it can open no file but the list of DNS
+  servers, start no program, learn nothing about other processes but how many groups of them run, listen nowhere, and
+  connect to nothing on the Mac but a DNS server.
+  A second process has macOS run the VM. Its sandbox allows only that service and the VM's own files; it could still see
+  other processes and their environments, but gets nothing the guest sends. The VM itself runs in Apple's process, in
+  Apple's sandbox. It gets no GPU, USB, graphics, shared folder, clipboard, or nested virtualization, and no vsock port on the Mac to
+  connect to. `sshd` is reached over vsock through a private socket. What's left: a VPN on the Mac carries the VM's
+  connections too, so a guest reaches public addresses that only the VPN opens; it can reach the router's own address
+  on the internet, where some routers answer their own network more freely; it can learn some private names from the
+  network's DNS server; VMs' disks together can outgrow the Mac's; and a guest that broke its supervisor could connect to
+  the Mac's neighbours, and send UDP to multicast and broadcast addresses, which programs on the Mac may listen on.
 - Native CPU notebooks and endpoints can still use Metal (owner code controls its device choice; a
   CPU endpoint's llama.cpp is started with `--device none`, but the sandbox can't enforce that). The
   controller and agent therefore reserve the Apple GPU exclusively while one is active, including
@@ -185,12 +206,12 @@ checks each machine:
 
 **Compute**
 - Datacenter tenant pods get `automountServiceAccountToken: false`, no host namespaces, dropped capabilities, RuntimeDefault seccomp, requests equal to limits, and the Kata runtime class for untrusted tenants.
-- Agents run non-owner workloads only through strong-isolation drivers, per the matrix (enforced by placement and checked again by the agent). Drivers that can cap memory, CPU, GPU memory, and disk will (`docker` enforces CPU and memory through cgroups; `libvirt` caps CPUs, memory, and disk; disk quotas for the others are planned). `macos-native` can't: macOS has no per-process memory or CPU limits, so a native notebook can use the whole Mac, which is one reason it's for the owner's own workloads only. A machine's owner keeps a quarter of its CPUs and memory: placement uses only what the agent reports as usable.
+- Agents run non-owner workloads only through strong-isolation drivers, per the matrix (enforced by placement and checked again by the agent). Drivers that can cap memory, CPU, GPU memory, and disk will (`docker` enforces CPU and memory through cgroups; `libvirt` and `macos-vz` cap CPUs, memory, and disk; disk quotas for the others are planned). `macos-native` can't: macOS has no per-process memory or CPU limits, so a native notebook can use the whole Mac, which is one reason it's for the owner's own workloads only. A machine's owner keeps a quarter of its CPUs and memory: placement uses only what the agent reports as usable.
 - No GPU time-slicing between different users, ever. On a Mac, an untrusted user gets the whole GPU or none of it.
 
 **Network** (details in [networking.md](networking.md))
 - Datacenter: default-deny NetworkPolicy per tenant, egress to the public internet only, and no Kubernetes credentials for users.
-- Agents: guest workloads can't reach the LAN, private ranges, or the host (`libvirt` VMs, whoever owns them; built). Community workloads have no internet unless the pool operator allows it (planned).
+- Agents: guest workloads can't reach the LAN, private ranges, or the host (`libvirt` and `macos-vz` VMs, whoever owns them; built). Community workloads have no internet unless the pool operator allows it (planned).
 
 **Identity**
 - The tenant comes from a verified identity: a local account, OIDC, or an API token. There's no API parameter that names a tenant.

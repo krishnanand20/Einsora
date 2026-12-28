@@ -5,7 +5,7 @@ on machines they have, from one Mac to a datacenter, and launch these workloads 
 
 | Workload | What the user gets | On a Mac | On Linux + NVIDIA | In a datacenter |
 |---|---|---|---|---|
-| **GPU VM** | A full VM with root access over SSH | macOS VM with Metal (Virtualization framework) | KVM VM (libvirt; on CPU classes so far, whole-GPU passthrough planned) | KubeVirt VM with passthrough |
+| **GPU VM** | A full VM with root access over SSH | Linux VM on CPU classes (Virtualization framework); macOS VM with Metal planned | KVM VM (libvirt; on CPU classes so far, whole-GPU passthrough planned) | KubeVirt VM with passthrough |
 | **Notebook** | JupyterLab with a persistent workspace | Native Jupyter with PyTorch MPS and MLX | Container with CUDA | StatefulSet in a Kata sandbox |
 | **Model endpoint** | An OpenAI-compatible API | MLX or llama.cpp on Metal | vLLM or llama.cpp | KServe with vLLM |
 | **CPU instance** | A VM or container without a GPU, and the fallback when GPUs are busy | ✓ | ✓ | ✓ |
@@ -56,7 +56,7 @@ Moving up a profile is a backup and restore (`einsora backup`, `einsora restore`
 | Hardware | Your Macs, PCs, and servers | GPU servers with BMC, NVMe, and 25 GbE | [hardware/](../hardware/bill-of-materials.md) |
 | OS and virtualization | macOS (Virtualization framework); Linux (KVM); Windows (WSL2, planned) | Ubuntu 24.04, KVM through KubeVirt | `infra/` (Datacenter) |
 | GPU access | Metal on Macs; NVIDIA driver and container toolkit on Linux; CUDA through WSL2 on Windows (planned) | NVIDIA GPU Operator | `deploy/platform/gpu-operator` |
-| Runtime | **Node agent** (built; in-process in Solo, ADR-0016) with drivers: `macos-native`, `docker`, and `libvirt` (built); `macos-vz`, `macos-container`, and a WSL2 driver for Windows (planned) | k3s, KubeVirt, CDI, KServe ([ADR-0001](../adr/0001-kubernetes-kubevirt-gpu-operator.md)) | `controlplane/`, `deploy/` |
+| Runtime | **Node agent** (built; in-process in Solo, ADR-0016) with drivers: `macos-native`, `macos-vz`, `docker`, and `libvirt` (built); `macos-container`, and a WSL2 driver for Windows (planned) | k3s, KubeVirt, CDI, KServe ([ADR-0001](../adr/0001-kubernetes-kubevirt-gpu-operator.md)) | `controlplane/`, `deploy/` |
 | Model serving | MLX, llama.cpp, vLLM | KServe + `einsora-vllm` (CPU variant planned) | `deploy/charts/cluster-config` |
 | Store | SQLite, or Postgres for larger Labs | Postgres HA | `controlplane/internal/store` |
 | Networking | Agents dial out over mTLS; a relay for remote access | Cilium, MetalLB, Gateway API, WireGuard ([ADR-0007](../adr/0007-gateway-api-on-cilium.md)) | [networking.md](networking.md) |
@@ -184,8 +184,9 @@ sequenceDiagram
 ```
 
 On a Linux machine in a Solo or Lab, the `libvirt` driver does the same job as KubeVirt, on CPU classes so far
-([ADR-0045](../adr/0045-linux-vms-with-libvirt.md)). On a Mac, a GPU VM will be a macOS guest started by the
-`macos-vz` driver, with Metal through paravirtualized graphics (Phase 2).
+([ADR-0045](../adr/0045-linux-vms-with-libvirt.md)), and on a Mac, `macos-vz` runs the same Linux VMs
+([ADR-0047](../adr/0047-linux-vms-on-macs.md)). A GPU VM there will be a macOS guest, with Metal through paravirtualized
+graphics (Phase 2).
 
 The code for the datacenter VM flow:
 

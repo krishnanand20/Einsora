@@ -1,0 +1,21 @@
+;; The sandbox of the VM helper (ADR-0047), which has macOS run one VM. The VM itself runs in a process of
+;; Apple's, in a sandbox of its own. The helper gets that one service, and its VM's files, and no network,
+;; other file, program, or service. Nothing its guest sends reaches it.
+;;
+;; It can still see what else runs here, which is no secret from it: its supervisor can't.
+;;
+;; How rules combine: one without a filter only applies where none with a filter does; of those, one for
+;; a single operation beats one for a group (file-write-create, file-write*); and then the later one wins.
+(version 1)
+(deny default)
+(import "system.sb") ; what every program needs to start, and more, which the next rules take back
+(deny mach-lookup mach-register (global-name-prefix "") (local-name-prefix ""))
+(deny mach-lookup (xpc-service-name-prefix ""))
+(deny file-write-create file-write-data (subpath "/"))
+(deny network-outbound (subpath "/")) ; to Unix sockets: it has no other network anyway
+
+(allow process-exec* file-read* (literal (param "HELPER")))
+(allow signal (target self))
+(allow mach-lookup (xpc-service-name "com.apple.Virtualization.VirtualMachine") (global-name "com.apple.bsd.dirhelper")) ; and the names of its cache directory
+(allow file-read* (literal (param "SEED")) (subpath (param "VM")))
+(allow file-write* file-write-create file-write-data (require-all (subpath (param "VM")) (vnode-type REGULAR-FILE)))

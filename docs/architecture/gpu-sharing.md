@@ -50,7 +50,7 @@ vfio-pci for a VM, never both at once ([ADR-0045](../adr/0045-linux-vms-with-lib
   - llama.cpp with its Metal backend (GGUF weights)
   - PyTorch's MPS backend
   - Both the MLX and llama.cpp servers provide OpenAI-compatible APIs. vLLM is the NVIDIA runtime and isn't used on Macs.
-- **VMs:** macOS guests get paravirtualized Metal through Apple's Virtualization framework. The macOS licence allows at most 2 macOS VMs per Mac. Linux guests get no GPU compute.
+- **VMs:** Linux guests get no GPU, so they run on CPU classes, beside a workload that has it if that leaves them enough memory, which it does on few Macs (`macos-vz`, [ADR-0047](../adr/0047-linux-vms-on-macs.md)). macOS guests (planned) get paravirtualized Metal through Apple's Virtualization framework; the macOS licence allows at most 2 macOS VMs per Mac.
 - **No partitioning:** Metal has nothing like MIG. On shared Macs, one untrusted user gets the whole GPU or none of it, and an owner's own workloads may share freely.
 - **Capacity:** Apple classes are sized by unified memory (`apple-silicon-8gb` to `apple-silicon-128gb`), because memory decides which models fit; one unit is one Mac's whole GPU. They're offered to machines' owners only (rule 4).
 

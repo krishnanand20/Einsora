@@ -61,7 +61,7 @@ type Config struct {
 	TLSCertFile string
 	TLSKeyFile  string
 	// AgentDrivers are the in-process agent's drivers (EINSORA_AGENT_DRIVERS, comma-separated); empty
-	// means every real driver this machine can run: macos-native or docker. sim runs nothing, in dev only.
+	// means every real driver this machine can run: macos-native and macos-vz, or docker and libvirt. sim runs nothing, in dev only.
 	AgentDrivers []string
 	// AgentStateDir keeps this machine's identity for the in-process agent (EINSORA_AGENT_STATE_DIR).
 	// Empty means the SQLite database's directory or, with Postgres, einsora up's data directory.
@@ -71,7 +71,7 @@ type Config struct {
 	AgentURL        string
 	AgentCADir      string
 	// AgentRunDir holds workloads' Unix sockets (EINSORA_AGENT_RUN_DIR, ADR-0017/0018).
-	// Keep it short. Empty: ~/.einsora/run for native macOS; docker-state/run and libvirt-state/run on Linux.
+	// Keep it short. Empty: ~/.einsora/run on macOS; docker-state/run and libvirt-state/run on Linux.
 	AgentRunDir           string
 	DockerSocket          string // local Unix socket only (EINSORA_DOCKER_SOCKET)
 	LibvirtSocket         string // local Unix socket only (EINSORA_LIBVIRT_SOCKET)
@@ -244,8 +244,8 @@ func (c Config) validate() error {
 		}
 		for _, d := range c.AgentDrivers {
 			switch {
-			case d != domain.DriverSim && d != domain.DriverMacOSNative && d != domain.DriverDocker && d != domain.DriverLibvirt:
-				errs = append(errs, fmt.Errorf("EINSORA_AGENT_DRIVERS: unknown driver %q (sim, macos-native, docker, and libvirt exist so far)", d))
+			case d != domain.DriverSim && d != domain.DriverMacOSNative && d != domain.DriverMacOSVZ && d != domain.DriverDocker && d != domain.DriverLibvirt:
+				errs = append(errs, fmt.Errorf("EINSORA_AGENT_DRIVERS: unknown driver %q (sim, macos-native, macos-vz, docker, and libvirt exist so far)", d))
 			case d == domain.DriverSim && c.Env != "dev":
 				errs = append(errs, errors.New("EINSORA_AGENT_DRIVERS=sim runs nothing, so it's only for EINSORA_ENV=dev"))
 			}

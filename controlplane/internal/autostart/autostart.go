@@ -150,9 +150,9 @@ func LaunchdPath(home string) string {
 }
 
 // systemd is a user service: it starts when the user's service manager does (at login, or at boot
-// with lingering), and again if einsora fails. Its output goes to the journal. Docker's
-// containers, the only workloads on Linux, aren't in its cgroup, so stopping it leaves them running,
-// as stopping `einsora up` does.
+// with lingering), and again if einsora fails. Its output goes to the journal. The
+// workloads on Linux are Docker's containers and libvirt's VMs, which aren't in its cgroup, so stopping
+// it leaves them running, as stopping `einsora up` does.
 func systemd(o Options) Definition {
 	config := o.ConfigHome
 	if !filepath.IsAbs(config) {

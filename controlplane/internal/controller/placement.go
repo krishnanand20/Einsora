@@ -44,7 +44,7 @@ type slot struct {
 	devices   map[string]int
 	vcpus     int
 	memMiB    int64
-	running   map[string]int // workloads holding capacity here, per driver (for DriverSpec.MaxPerMachine)
+	withGPU   map[string]int // workloads holding a GPU here, per driver (for DriverSpec.MaxWithGPU)
 	appleHeld int
 	// nativeCPUs is how many native CPU notebooks or endpoints run here: they can still use Metal, so
 	// while any does, it reserves the Apple GPU.
@@ -75,7 +75,7 @@ func newPool(cat *catalog.Catalog, capacity cluster.Capacity, machines []domain.
 		if !ok {
 			continue
 		}
-		s := &slot{cat: cat, m: m, drivers: mc.Drivers, devices: map[string]int{}, vcpus: mc.VCPUs, memMiB: mc.MemoryMiB, running: map[string]int{}}
+		s := &slot{cat: cat, m: m, drivers: mc.Drivers, devices: map[string]int{}, vcpus: mc.VCPUs, memMiB: mc.MemoryMiB, withGPU: map[string]int{}}
 		for class, n := range mc.Devices {
 			s.devices[class] = n
 		}
@@ -126,8 +126,8 @@ func (s *slot) take(g catalog.GPUClass, n int, driver string) {
 	s.devices[g.ID] -= devices
 	s.vcpus -= vcpus
 	s.memMiB -= mem
-	if driver != "" {
-		s.running[driver]++
+	if driver != "" && devices > 0 {
+		s.withGPU[driver]++
 	}
 }
 
@@ -143,8 +143,8 @@ func (s *slot) give(g catalog.GPUClass, n int, driver string) {
 	s.devices[g.ID] += devices
 	s.vcpus += vcpus
 	s.memMiB += mem
-	if driver != "" {
-		s.running[driver]--
+	if driver != "" && devices > 0 {
+		s.withGPU[driver]--
 	}
 }
 
@@ -156,7 +156,7 @@ func (s *slot) saturate(driver string) {
 	}
 	s.vcpus, s.memMiB = 0, 0
 	if driver != "" {
-		s.running[driver]++
+		s.withGPU[driver]++
 	}
 }
 
@@ -166,10 +166,10 @@ func (s *slot) fits(g catalog.GPUClass, driver string) int {
 		driver == domain.DriverMacOSNative && g.Accelerator == domain.AcceleratorCPU && (s.nativeCPUs > 0 || s.appleHeld > 0) {
 		return 0
 	}
-	if spec, ok := domain.LookupDriver(driver); ok && spec.MaxPerMachine > 0 && s.running[driver] >= spec.MaxPerMachine {
+	devices, vcpus, mem := needs(g, 1)
+	if spec, ok := domain.LookupDriver(driver); ok && devices > 0 && spec.MaxWithGPU > 0 && s.withGPU[driver] >= spec.MaxWithGPU {
 		return 0
 	}
-	devices, vcpus, mem := needs(g, 1)
 	n := 1 << 30
 	if devices > 0 {
 		n = min(n, s.devices[g.ID])
@@ -340,7 +340,7 @@ func (p *pool) clone() *pool {
 	c := &pool{cat: p.cat, classes: maps.Clone(p.classes)}
 	for _, s := range p.machines {
 		cs := *s
-		cs.devices, cs.running = maps.Clone(s.devices), maps.Clone(s.running)
+		cs.devices, cs.withGPU = maps.Clone(s.devices), maps.Clone(s.withGPU)
 		c.machines = append(c.machines, &cs)
 	}
 	if p.replicasOn != nil {

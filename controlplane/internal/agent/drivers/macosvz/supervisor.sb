@@ -1,0 +1,28 @@
+;; The sandbox a VM's supervisor confines itself to (ADR-0047), before it reads anything its guest sends.
+;; This is what's left to a guest that breaks it: the connections it was given open, and new ones out from
+;; this Mac, though none to this Mac itself. It decides itself which addresses its guest may reach: the
+;; sandbox can't tell this Mac's neighbours from the internet. Everything else is denied: files, starting
+;; programs, asking the system's services for anything, listening, and signalling other processes.
+;;
+;; How rules combine: one without a filter only applies where none with a filter does; of those, one for
+;; a single operation beats one for a group (file-write-create, file-write*); and then the later one wins.
+(version 1)
+(deny default)
+
+;; What tells a process about the others: their list, programs, files, arguments, and environments, which the
+;; default doesn't cover. It gets one thing of these, about itself only: how much of this Mac's memory each of
+;; its connections takes up (vmnet). What's left is a list of numbers, one for each app's group of processes.
+(deny process-info*)
+(allow process-info-pidfdinfo (target self))
+;; Arguments and environments come from sysctl. On macOS 27 the rule above covers that too; this one is for
+;; versions where it may not.
+(deny syscall-unix (syscall-number SYS_sysctl SYS_sysctlbyname))
+
+(allow signal (target self))
+(allow file-read* (literal "/etc") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf"))
+(allow network-inbound (local unix-socket)) ; on the one socket it's given: it can't make any
+(allow network-outbound (remote tcp4) (remote udp4)) ; by protocol: "ip" would let the next rule do nothing
+(deny network-outbound (remote tcp4 "localhost:*") (remote udp4 "localhost:*")) ; this Mac, by any of its addresses
+(allow network-outbound (remote tcp4 "localhost:53") (remote udp4 "localhost:53")) ; a DNS server on it
+;; A guest has no IPv6, but a DNS server may. Nothing else: as ::ffff:0.0.0.0, this Mac isn't "localhost".
+(allow network-outbound (remote tcp6 "*:53") (remote udp6 "*:53"))

@@ -79,7 +79,7 @@ add `pool_max_conns=16` to the URL's query for more.
 
 ## Worker host
 
-Install the same Einsora version. On a Mac, install uv for native workloads; on Linux, prepare the
+Install the same Einsora version. On a Mac, install uv for native workloads (VMs need nothing more); on Linux, prepare the
 local rootful Docker Engine and NVIDIA toolkit if using NVIDIA, and libvirt to run VMs
 ([setup](00-quickstart.md#run-a-vm-on-linux)); an invited team's machines run only VMs. Use a separate state directory from
 any Solo installation and run one agent on the host. Read the token into the environment privately;

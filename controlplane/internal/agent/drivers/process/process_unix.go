@@ -14,11 +14,14 @@ import (
 // Start starts spec in a new process group and returns it. The process outlives the agent, which
 // finds it again by its Proc. Start reaps it when it exits, while this process runs.
 func Start(spec Spec) (Proc, error) {
-	stdout, err := openLog(spec.Stdout)
-	if err != nil {
-		return Proc{}, err
+	stdout := spec.Output
+	if stdout == nil {
+		var err error
+		if stdout, err = openLog(spec.Stdout); err != nil {
+			return Proc{}, err
+		}
+		defer func() { _ = stdout.Close() }()
 	}
-	defer func() { _ = stdout.Close() }()
 	stderr, err := openLog(spec.Stderr)
 	if err != nil {
 		return Proc{}, err
@@ -26,6 +29,10 @@ func Start(spec Spec) (Proc, error) {
 	defer func() { _ = stderr.Close() }()
 	cmd := exec.Command(spec.Path, spec.Args...) //nolint:gosec // the driver builds the command from its own fixed parts
 	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = spec.Env, spec.Dir, stdout, stderr
+	if spec.Input != nil { // a nil *os.File isn't a nil Stdin
+		cmd.Stdin = spec.Input
+	}
+	cmd.ExtraFiles = spec.Files
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return Proc{}, fmt.Errorf("start %s: %w", spec.Path, err)
@@ -62,6 +69,19 @@ func Alive(p Proc) bool {
 	}
 	start, err := startTime(p.PID)
 	return err == nil && start == p.Start
+}
+
+// Identify returns the process that has this ID now.
+func Identify(pid int) (Proc, error) {
+	start, err := startTime(pid)
+	return Proc{PID: pid, Start: start}, err
+}
+
+// Terminate asks p, and nothing it started, to stop. It doesn't wait.
+func Terminate(p Proc) {
+	if Alive(p) {
+		_ = syscall.Kill(p.PID, syscall.SIGTERM)
+	}
 }
 
 // Tree is every process in procs that's still running, and every process descended from them. A

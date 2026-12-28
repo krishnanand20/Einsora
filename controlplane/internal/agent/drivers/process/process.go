@@ -8,6 +8,7 @@ package process
 
 import (
 	"errors"
+	"os"
 	"time"
 )
 
@@ -19,6 +20,12 @@ type Spec struct {
 	Dir    string
 	Stdout string // log files, appended to and created owner-only
 	Stderr string
+
+	// What else it gets, already open, for one that may not open it itself. The caller still has to
+	// close these.
+	Input  *os.File   // its standard input; nil is empty
+	Output *os.File   // its standard output, instead of Stdout
+	Files  []*os.File // its file descriptors from 3 on
 }
 
 // Proc identifies a started process: its ID, and when it started, so a later process given the same

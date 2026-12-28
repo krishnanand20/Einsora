@@ -252,12 +252,28 @@ func TestADriverThatOffersNothingNow(t *testing.T) {
 func TestDriverLimitsPerMachine(t *testing.T) {
 	cat := testutil.Catalog(t)
 	apple, _ := cat.GPUClass("apple-silicon-32gb")
-	s := &slot{devices: map[string]int{apple.ID: 4}, vcpus: 64, memMiB: 512 * 1024, running: map[string]int{domain.DriverMacOSVZ: 2}}
+	s := &slot{devices: map[string]int{apple.ID: 4}, vcpus: 64, memMiB: 512 * 1024, withGPU: map[string]int{domain.DriverMacOSVZ: 2}}
 	if n := s.fits(apple, domain.DriverMacOSVZ); n != 0 {
 		t.Errorf("a third macOS VM fits %d; want 0", n)
 	}
 	if n := s.fits(apple, domain.DriverSim); n != 4 {
 		t.Errorf("another driver fits %d; want 4", n)
+	}
+	// Linux VMs have no GPU and aren't macOS, so they're limited only by CPUs and memory, and don't
+	// count towards the two.
+	cpu, _ := cat.GPUClass("cpu-2c-4g")
+	if n := s.fits(cpu, domain.DriverMacOSVZ); n != 32 {
+		t.Errorf("beside two macOS VMs, %d Linux VMs fit; want 32", n)
+	}
+	s.withGPU = map[string]int{}
+	s.take(cpu, 1, domain.DriverMacOSVZ)
+	s.take(cpu, 1, domain.DriverMacOSVZ)
+	if n := s.fits(apple, domain.DriverMacOSVZ); n != 4 {
+		t.Errorf("beside two Linux VMs, %d macOS VMs fit; want 4", n)
+	}
+	s.give(cpu, 1, domain.DriverMacOSVZ)
+	if n := s.withGPU[domain.DriverMacOSVZ]; n != 0 {
+		t.Errorf("a Linux VM that's gone left the count at %d", n)
 	}
 }
 

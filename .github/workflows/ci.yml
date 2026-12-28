@@ -75,6 +75,11 @@ jobs:
         with:
           go-version-file: controlplane/go.mod
           cache-dependency-path: controlplane/go.sum
+      # Compiled and signed, not run: GitHub's Macs are VMs themselves, and can't start others.
+      - name: the VM helper (Swift, ADR-0047)
+        run: |
+          make vz-helper
+          sh controlplane/internal/agent/drivers/macosvz/helper/check.sh
       - name: go test (darwin/arm64)
         working-directory: controlplane
         run: go vet ./... && go test ./...
@@ -166,7 +171,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: uvx --from shellcheck-py shellcheck packaging/*.sh packaging/homebrew/*.sh
+      - run: >-
+          uvx --from shellcheck-py shellcheck packaging/*.sh packaging/homebrew/*.sh
+          controlplane/internal/agent/drivers/macosvz/helper/*.sh
       - run: make test-packaging
       - uses: actions/setup-go@v5
         with:

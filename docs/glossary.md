@@ -37,6 +37,7 @@
 | **Kata Containers** | Runs each container inside a lightweight VM, giving containers a VM-grade boundary |
 | **KServe** | Kubernetes model-serving layer. `InferenceService` is its main resource. (Datacenter) |
 | **KVM** | Linux's hypervisor: it runs VMs on the CPU's own virtualization. Einsora drives it through libvirt (ADR-0045). |
+| **Virtualization framework** | Apple's API for running VMs on a Mac. The `macos-vz` driver uses it through a small Swift helper built into `einsora` (ADR-0047). |
 | **KubeVirt** | Runs VMs as Kubernetes objects (`VirtualMachine`) (Datacenter) |
 | **Managed inference** | A host runs a catalog model server with validated weights, and users only send prompts. The safe way for untrusted users to use a Mac. |
 | **Metal** | Apple's GPU API, used by MLX, llama.cpp, and PyTorch's MPS backend |

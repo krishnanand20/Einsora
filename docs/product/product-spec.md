@@ -122,7 +122,7 @@ One person with AI agents can build the software, and this repo is set up for th
 |---|---|
 | **Hardware for testing** | Solo and Lab need none beyond your own machines. **The founder's Mac is the first test host.** Windows testing needs a Windows 11 PC with an NVIDIA GPU, and Datacenter testing one Linux GPU server, which can be borrowed or shared. |
 | **Breadth of platforms** | Build in order: Mac and Linux Solo, then Lab, then Windows, then sharing, then Datacenter. CI covers linux/amd64, linux/arm64, and darwin/arm64, and windows/amd64 from M3. |
-| **Trust in a solo project** | Open source, clear security docs, reproducible releases, and a public issue tracker |
+| **Trust in a solo project** | Open source, clear security docs, signed releases built in public from the tagged source, and a public issue tracker |
 | **Moderating community pools** | Pools are run by their operators. The project only ships the tools (reports, bans, rate limits). |
 
 ## Milestones

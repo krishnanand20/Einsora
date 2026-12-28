@@ -1,7 +1,8 @@
 # Running an Apple Silicon Mac as an Einsora host
 
-> **Status:** native notebooks and endpoints (`macos-native`), Solo with `einsora up`, and joining a Lab
-> ([lab-agents.md](lab-agents.md)) are built. The `macos-vz` and `macos-container` drivers (Phase 2) and
+> **Status:** native notebooks and endpoints (`macos-native`), Linux VMs (`macos-vz`,
+> [quickstart](00-quickstart.md#run-a-vm-on-a-mac)), Solo with `einsora up`, and joining a Lab
+> ([lab-agents.md](lab-agents.md)) are built. macOS guests and the `macos-container` driver (Phase 2) and
 > sharing (Phase 4) are planned, and the steps for them below are the design
 > ([ADR-0013](../adr/0013-node-agent-and-apple-silicon.md)): verify each once it ships.
 
@@ -11,9 +12,9 @@
 |---|---|---|---|
 | Model endpoint | MLX or llama.cpp server (`macos-native`) | Metal | Owner. Invited and community users get it as **managed inference** only. |
 | Notebook | Jupyter with PyTorch (MPS) and MLX (`macos-native`) | Metal | Owner only |
-| Notebook (strong isolation) | Linux container in its own VM (`macos-container`) | CPU only | Owner, invited, community (opt-in) |
-| VM | macOS guest (`macos-vz`) | Metal (paravirtualized) | Owner, invited, community (opt-in). Max 2 macOS VMs per Mac. |
+| Notebook (strong isolation) | Linux container in its own VM (`macos-container`; planned) | CPU only | Owner, invited, community (opt-in) |
 | VM | Linux guest (`macos-vz`) | CPU only | Owner, invited, community (opt-in) |
+| VM | macOS guest (`macos-vz`; planned) | Metal (paravirtualized) | Owner, invited, community (opt-in). Max 2 macOS VMs per Mac. |
 
 The trust matrix in [tenancy-and-isolation.md](../architecture/tenancy-and-isolation.md) decides who may use what.
 
@@ -48,4 +49,8 @@ The trust matrix in [tenancy-and-isolation.md](../architecture/tenancy-and-isola
 |---|---|
 | Endpoint fails to start, "out of memory" | Model too large for the GPU's share of unified memory. Use a smaller or more quantized model. |
 | Machine shows offline | It's asleep, or the network changed. The agent reconnects by itself. |
+| VMs aren't offered on this Mac | Its log has a line `driver not available here` for `macos-vz`, saying why: macOS 13 or older, a Mac that's itself a VM, or an `einsora` built without its VM helper (`make vz-helper`) |
+| A VM waits for capacity while a notebook or endpoint uses the Mac's GPU | That workload reserves nearly all the memory Einsora uses on most Macs. Stop it, or run it on a CPU class ([more](00-quickstart.md#run-a-vm-on-a-mac)) |
+| A VM can't reach a machine on your network | It isn't meant to: a VM reaches the internet, and nothing nearer ([ADR-0047](../adr/0047-linux-vms-on-macs.md)) |
+| A VM's downloads are cut off, and `supervisor.log` says its connections took up too much of this machine's network memory | Something in the VM opened many connections and stopped reading them. All VMs together may use half of the memory that macOS sets aside for connections, each by its CPUs. Past its part, a VM's fullest connections are ended, so that your Mac's own programs keep theirs. The log is in `macos-vz-state/workloads/<workload's ID>` in Einsora's data directory |
 | Third macOS VM won't start | The macOS licence allows 2 macOS VMs per Mac |

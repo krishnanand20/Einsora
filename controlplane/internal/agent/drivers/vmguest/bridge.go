@@ -38,20 +38,35 @@ type Bridge struct {
 
 // ServeSSH serves a VM's sshd at path, which dial connects to, until ctx ends or the bridge closes.
 func ServeSSH(ctx context.Context, path string, dial func(context.Context) (Conn, error)) (*Bridge, error) {
+	ln, err := ListenSSH(path)
+	if err != nil {
+		return nil, err
+	}
+	return Serve(ctx, ln, dial), nil
+}
+
+// ListenSSH makes the Unix socket at path that a VM's sshd is served at.
+func ListenSSH(path string) (*net.UnixListener, error) {
 	if _, err := PrivateDirectory(filepath.Dir(path)); err != nil { // the run directory may not outlive a restart of the machine
 		return nil, err
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	ln, err := net.Listen("unix", path)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return nil, fmt.Errorf("serve the VM's SSH socket: %w", err)
 	}
+	return ln, nil
+}
+
+// Serve joins each connection to ln to a VM's sshd, which dial connects to, until ctx ends or the
+// bridge closes.
+func Serve(ctx context.Context, ln net.Listener, dial func(context.Context) (Conn, error)) *Bridge {
 	ctx, cancel := context.WithCancel(ctx)
 	b := &Bridge{ln: ln, dial: dial, cancel: cancel}
 	b.wg.Go(func() { b.serve(ctx) })
-	return b, nil
+	return b
 }
 
 // Close ends the socket and every session through it.

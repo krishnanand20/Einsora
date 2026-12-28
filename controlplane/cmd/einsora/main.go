@@ -27,6 +27,7 @@ import (
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/inventory"
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/libvirt"
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/macosnative"
+	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/macosvz"
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/sim"
 	"github.com/krishnanand20/einsora/controlplane/internal/api"
 	"github.com/krishnanand20/einsora/controlplane/internal/auth"
@@ -208,6 +209,8 @@ func main() {
 		err = runUp(ctx, args, os.Stdin, os.Stdout)
 	case cmd == "service":
 		err = runService(ctx, args, osServiceEnv(runtime.GOOS), os.Stdout)
+	case cmd == macosvz.Command: // not in the help: the macos-vz driver runs it, one for each VM (ADR-0047)
+		err = macosvz.Supervise(args)
 	case cmd == "version" || cmd == "--version" || cmd == "-version":
 		err = runVersion(os.Stdout)
 	case len(args) > 0:
@@ -663,7 +666,7 @@ func machineIDFile(cfg config.Config) (string, error) {
 func localDrivers(cfg config.Config, idFile string, log *slog.Logger) []agent.Driver {
 	names := cfg.AgentDrivers
 	if len(names) == 0 {
-		names = []string{domain.DriverMacOSNative, domain.DriverDocker, domain.DriverLibvirt}
+		names = []string{domain.DriverMacOSNative, domain.DriverMacOSVZ, domain.DriverDocker, domain.DriverLibvirt}
 	}
 	var drivers []agent.Driver
 	for _, name := range names {
@@ -687,6 +690,17 @@ func localDrivers(cfg config.Config, idFile string, log *slog.Logger) []agent.Dr
 				continue
 			}
 			d, err := libvirt.New(libvirt.Options{Root: filepath.Join(filepath.Dir(idFile), "libvirt-state"), Runs: cfg.AgentRunDir, Socket: cfg.LibvirtSocket, Log: log.With("driver", name)})
+			if err != nil {
+				log.Info("driver not available here", "driver", name, "why", redact.Secrets(err.Error()))
+				continue
+			}
+			drivers = append(drivers, d)
+		case domain.DriverMacOSVZ:
+			if idFile == "" {
+				log.Warn("macos-vz needs a persistent agent state directory")
+				continue
+			}
+			d, err := macosvz.New(macosvz.Options{Root: filepath.Join(filepath.Dir(idFile), "macos-vz-state"), Runs: cfg.AgentRunDir, Log: log.With("driver", name)})
 			if err != nil {
 				log.Info("driver not available here", "driver", name, "why", redact.Secrets(err.Error()))
 				continue

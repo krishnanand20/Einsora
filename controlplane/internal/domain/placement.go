@@ -166,8 +166,8 @@ type DriverSpec struct {
 	OS           string // the only OS it runs on; empty for any
 	Kinds        []WorkloadKind
 	Accelerators []AcceleratorKind
-	// MaxPerMachine limits how many of its workloads one machine runs at once; 0 means no limit.
-	MaxPerMachine int
+	// MaxWithGPU limits how many of its workloads with a GPU one machine runs at once; 0 means no limit.
+	MaxWithGPU int
 	// CapturesOutput says its agent sends its workloads' stdout and stderr to be kept (ADR-0024).
 	CapturesOutput bool
 }
@@ -183,10 +183,11 @@ func LookupDriver(driver string) (DriverSpec, bool) {
 		return DriverSpec{Isolation: IsolationWeak, OS: "darwin", Kinds: notebooksAndEndpoints,
 			Accelerators: []AcceleratorKind{AcceleratorApple, AcceleratorCPU}, CapturesOutput: true}, true
 	case DriverMacOSVZ:
-		// macOS guests get the Mac's GPU through paravirtualized Metal, so a VM is always the GPU's
-		// whole unit: no CPU-only VMs that would share it. The macOS licence allows two per Mac.
+		// Linux guests, on CPU classes, get no GPU at all. macOS guests (planned) get the Mac's through
+		// paravirtualized Metal, so one always has the GPU's whole unit, and the macOS licence allows
+		// two per Mac.
 		return DriverSpec{Isolation: IsolationStrong, OS: "darwin", Kinds: []WorkloadKind{KindVM},
-			Accelerators: []AcceleratorKind{AcceleratorApple}, MaxPerMachine: 2}, true
+			Accelerators: []AcceleratorKind{AcceleratorApple, AcceleratorCPU}, MaxWithGPU: 2}, true
 	case DriverMacOSContainer:
 		return DriverSpec{Isolation: IsolationStrong, OS: "darwin", Kinds: notebooksAndEndpoints,
 			Accelerators: []AcceleratorKind{AcceleratorCPU}}, true

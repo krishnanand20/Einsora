@@ -13,7 +13,8 @@
 | Linux + NVIDIA | Ubuntu 22.04+ (or similar), any NVIDIA GPU with 4 GB or more (PyTorch notebooks need a GTX 16-series, RTX 20-series, or newer), NVIDIA driver 525 or newer (570 or newer for RTX 50-series), Docker with the NVIDIA container toolkit, 16 GB RAM | A GPU with 24 GB+ VRAM, in a machine with 32 GB+ RAM |
 | Linux, CPU only | Any 64-bit Linux with Docker, 8 GB RAM | 16 GB+ RAM |
 
-VMs also need Linux with KVM and libvirt ([below](#run-a-vm-on-linux)).
+VMs need nothing more on a Mac ([below](#run-a-vm-on-a-mac)); on Linux, they need KVM and libvirt
+([below](#run-a-vm-on-linux)).
 
 ## Install
 
@@ -99,7 +100,7 @@ with the same data directory. Other settings stay at their defaults unless you c
 `einsora service install -env HF_TOKEN -env EINSORA_HTTP_ADDR` copies those variables, as they're set
 now, into the service's definition, a file only you can read. Run `einsora service install` again
 after changing them, or after moving the `einsora` binary. `einsora service status` shows whether it's
-running, and `einsora service uninstall` stops it and removes it; notebooks and endpoints keep
+running, and `einsora service uninstall` stops it and removes it; notebooks, endpoints, and VMs keep
 running, as when you stop `einsora up`.
 
 ## Launch something
@@ -112,9 +113,9 @@ running, as when you stop `einsora up`.
    connection**; call it with an API token (see [Run a model endpoint on your Mac](#run-a-model-endpoint-on-your-mac)
    and [Run a GGUF model with llama.cpp](#run-a-gguf-model-with-llamacpp)).
 
-3. **VM** (Linux machines, on a CPU class): Launch → VM → "Ubuntu 24.04", with your SSH public key. Set
-   up libvirt first: [Run a VM on Linux](#run-a-vm-on-linux). VMs with a GPU, and VMs on Macs, are planned
-   (Phase 2).
+3. **VM** (on a CPU class): Launch → VM → "Ubuntu 24.04", with your SSH public key. [On a Mac](#run-a-vm-on-a-mac)
+   it works as it is; on Linux, set up libvirt first: [Run a VM on Linux](#run-a-vm-on-linux). VMs with a GPU
+   are planned (Phase 2).
 
 **From the CLI,** with an API token from the dashboard's **API tokens** page in `EINSORA_TOKEN`:
 
@@ -522,6 +523,51 @@ To test a machine, with a real VM that tries to reach everything it mustn't:
 ```bash
 cd controlplane
 EINSORA_TEST_LIBVIRT=1 go test ./internal/agent/drivers/libvirt -run TestRealLibvirtVM -count=1 -v -timeout 25m
+```
+
+### Run a VM on a Mac
+
+The `macos-vz` driver runs the same Ubuntu 24.04 VMs with Apple's Virtualization framework, for you and for
+invited teams ([ADR-0047](../adr/0047-linux-vms-on-macs.md)). It needs Apple Silicon and macOS 14 or later, and
+nothing else: no installation, administrator password, or firewall change. Verified on an M3 Pro with macOS 27.3.
+It isn't in `v0.1.0-rc.2`: until the next release, build `einsora` from source on a Mac (`make build`), which needs
+Apple's command line tools (`xcode-select --install`). Linux guests get no GPU, so they run on CPU classes; macOS guests with Metal are planned.
+
+**Beside a notebook or endpoint** there has to be memory left. Einsora uses three quarters of a Mac's, and a workload on
+the Mac's GPU reserves all or nearly all of that on most Macs: 24 of the 27 GiB on a 36 GB one. A VM then waits, and its timeline
+says so, until that workload stops. It does run beside workloads on CPU classes, and on Macs with memory to spare, such as
+one with 48 GB.
+
+```bash
+einsora launch vm dev -image ubuntu-24.04 -class cpu-2c-4g -ssh-key ~/.ssh/id_ed25519.pub
+einsora events dev        # the first VM on a Mac downloads the image, about 600 MB; after that it's up in seconds
+einsora ssh dev           # once it's running
+```
+
+`einsora ssh`, stopping, and deleting work [as on Linux](#run-a-vm-on-linux). If a Mac offers no VMs, its log has a line
+`driver not available here` for `macos-vz`, saying why. If you set `EINSORA_AGENT_DRIVERS`, add `macos-vz`.
+
+**What it reaches.** The internet over TCP and UDP, but not your Mac, the networks your Mac is on, your router, or any
+private address. `ping` to the internet gets no answer, and there's no IPv6. The Mac's firewall and VPN apply to the
+VM's connections, as they come from `einsora` on your Mac. One thing near you that it can reach is your router's own
+address on the internet, because your Mac can't know it. Before you share a Mac with a team, check that the router
+doesn't show its settings page there.
+
+**When your Mac sleeps,** its VMs pause, and carry on when it wakes. A laptop with its lid closed is asleep. In a
+[Lab](lab-agents.md), workloads on a Mac that's away for more than 10 minutes are marked failed and stopped, as on any
+machine; a VM keeps its disk, and you can start it again.
+
+**Where its disk goes.** In `macos-vz-state` in Einsora's data directory. It takes only the space the VM has written, up to
+the image's size (40 GiB), so a Mac can promise more than it has. No new VM starts with less than 5 GiB free, but
+running ones aren't paused when space runs out, so keep some free. Once all its VMs are deleted, `macos-vz-state/images` still
+holds the base image; you can delete it, and the next VM downloads it again.
+
+To test a Mac, with a real VM that tries to reach everything it mustn't:
+
+```bash
+make vz-helper
+cd controlplane
+EINSORA_TEST_MACOS_VZ=1 go test ./internal/agent/drivers/macosvz -run TestRealMacVM -count=1 -v
 ```
 
 ### Local output retention

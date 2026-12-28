@@ -8,6 +8,10 @@ project_name: einsora
 before:
   hooks:
     - make web-embed # the dashboard is built into the binary
+    # So is the Swift helper that runs VMs on Macs (ADR-0047). Only a Mac can build it: the release
+    # workflow has a macOS job for that, and puts the helper in place first. A snapshot built on Linux
+    # goes without.
+    - make vz-helper
 
 builds:
   - id: einsora
@@ -25,7 +29,9 @@ builds:
     ignore:
       - goos: darwin
         goarch: amd64 # Apple Silicon only (ADR-0013)
-    mod_timestamp: "{{ .CommitTimestamp }}" # the same source gives the same files
+    # The same source gives the same files. For macOS, only with the same Swift tools too: the VM helper is
+    # built with them (ADR-0047), and the workflow's macOS job logs their versions.
+    mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
   - id: einsora

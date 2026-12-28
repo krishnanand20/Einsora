@@ -265,6 +265,7 @@ images:
         ref: ubuntu-24.04
         driver_refs:
           libvirt: ubuntu-24.04-20260926 # a pinned Ubuntu cloud image, checked by SHA-256 (ADR-0045)
+          macos-vz: ubuntu-24.04-20260926 # the same, on Apple Silicon Macs (ADR-0047)
 
   - id: pytorch-notebook
     display_name: PyTorch + JupyterLab

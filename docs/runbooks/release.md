@@ -14,6 +14,10 @@ laptop.
 > by a snapshot build (the `packaging` job in CI), which publishes nothing, and the formula is
 > built and installed from every commit (the `macos` job).
 
+The Swift program that runs VMs on Macs ([ADR-0047](../adr/0047-linux-vms-on-macs.md)) can be built only on one, so a macOS
+job, `vm-helper`, builds and signs it (ad hoc, with no Apple account), and the `release` job builds it into `einsora` for
+macOS. If that job fails, nothing is published.
+
 macOS builds aren't notarized: Einsora doesn't pay for an Apple Developer Program membership. A Mac
 runs them when they're installed with `install.sh` or Homebrew, but not when they're downloaded with
 a browser, and the release notes say so. Never work around this by removing the quarantine flag.
@@ -49,7 +53,8 @@ Users then install with `brew install krishnanand20/tap/einsora`, which builds f
    ```
 
    The workflow refuses a tag on a commit that isn't on `main`.
-4. Watch the **release** workflow in the Actions tab. For a full release, its `homebrew` job
+4. Watch the **release** workflow in the Actions tab. Its `vm-helper` job can wait a while for one
+   of GitHub's Macs. For a full release, its `homebrew` job
    publishes the formula, or says it couldn't because `HOMEBREW_TAP_TOKEN` isn't set.
 5. Check the release on GitHub. Expect these files:
    - three archives, `einsora_darwin_arm64.tar.gz`, `einsora_linux_amd64.tar.gz`, and
@@ -68,6 +73,9 @@ On a Mac and on a Linux machine:
 curl -fsSL https://einsora.com/install.sh | sh     # says it checked the SHA-256
 einsora version                                     # einsora 0.1.0 (commit …)
 ```
+
+On the Mac, `einsora up`'s log mustn't say that `macos-vz` isn't available; launch a VM to be sure
+([quickstart](00-quickstart.md#run-a-vm-on-a-mac)).
 
 On the Linux machine, also install the package for its distribution (`sudo dpkg -i ./einsora_*.deb`,
 or `sudo dnf install ./einsora-*.rpm`), then run `einsora service install` and `einsora service status`,

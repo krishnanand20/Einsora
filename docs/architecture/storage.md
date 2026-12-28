@@ -6,9 +6,9 @@
 |---|---|---|
 | Control plane store | SQLite file in the data directory, or Postgres for larger Labs | `einsora backup` takes a consistent copy while Einsora runs, and `einsora restore` loads it into SQLite or Postgres ([ADR-0041](../adr/0041-backups-that-restore-into-sqlite-or-postgres.md), [runbook](../runbooks/backup-and-restore.md)) |
 | Data directory | macOS: `~/Library/Application Support/Einsora`. Linux: `$XDG_DATA_HOME/einsora`, or `~/.local/share/einsora`. `EINSORA_DATA_DIR` chooses another. | Built; `einsora service` runs as the user, so it uses the same one |
-| Workload disks (VM disks, notebook workspaces) | Local disk on the machine that runs the workload; VM disks are in libvirt's storage pool `einsora` ([ADR-0045](../adr/0045-linux-vms-with-libvirt.md)) | **No replication.** A workload is tied to its machine's disk. |
+| Workload disks (VM disks, notebook workspaces) | Local disk on the machine that runs the workload; on Linux, VM disks are in libvirt's storage pool `einsora` ([ADR-0045](../adr/0045-linux-vms-with-libvirt.md)), and on a Mac in the data directory, cloned from their image ([ADR-0047](../adr/0047-linux-vms-on-macs.md)) | **No replication.** A workload is tied to its machine's disk. |
 | Model cache | One per machine, deduplicated by sha256 and shared between workloads | Validated before first use |
-| Disk caps | Per workload, and a total for guests on shared machines (ADR-0014) | Planned |
+| Disk caps | Per workload, and a total for guests on shared machines (ADR-0014) | Built for VMs, whose disks can't outgrow their image's size; planned for the rest |
 
 **Durability:** a Solo or Lab machine's disk is as safe as the machine. Back up the store with
 `einsora backup` and keep copies off the machine, copy the agent CA once, separately (a backup

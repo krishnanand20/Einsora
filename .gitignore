@@ -22,12 +22,17 @@ machine-id
 agent.lock
 native/
 docker-state/
+libvirt-state/
+macos-vz-state/
 
 # Go
 controlplane/bin/
 # The dashboard built into the binary (make web-embed); only the placeholder is committed
 controlplane/internal/webui/dist/*
 !controlplane/internal/webui/dist/.gitkeep
+# The Swift helper that runs VMs on Macs, built into the binary (make vz-helper); only the placeholder is committed
+controlplane/internal/agent/drivers/macosvz/embedded/*
+!controlplane/internal/agent/drivers/macosvz/embedded/.gitkeep
 *.test
 *.out
 coverage.*

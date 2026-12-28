@@ -49,7 +49,7 @@ Run from the repo root (`make help` lists everything):
 - `make web-dev` — dashboard on `:5173`, proxied to the local API
 - `make test` — all tests (`make test-cp`, `make test-ml`, `make test-sdk`, `make test-web` for one component; `test-sdk` builds `einsora` and drives `einsora dev`, so it needs Go)
 - `make lint` — gofmt, go vet, golangci-lint, ruff, mypy, tsc, yamllint
-- `make build-all` — cross-compile `einsora` for linux/amd64, linux/arm64, and darwin/arm64
+- `make build-all` — cross-compile `einsora` for linux/amd64, linux/arm64, and darwin/arm64 (with `make vz-helper`, the Swift helper that runs VMs on Macs, when it's run on a Mac)
 - `make load-test` — the gateway, API, agent syncs, and relay under many clients at once, on SQLite: throughput and latency, and a failure if any count, limit, or connection doesn't add up (CI runs it briefly); `make load-test-pg` runs it on Postgres (needs Docker; CI runs it too)
 - `make test-packaging` — test `install.sh` against fake releases on disk, and the Homebrew formula's template; `make release-check` builds a release snapshot (needs GoReleaser; CI runs it too)
 - `make fmt` — auto-format everything

@@ -79,7 +79,14 @@ internal/agent/         the node agent: syncs with the control plane and runs wo
                         a pinned release checked by SHA-256, llamacpp.go) in hashed uv environments under sandbox-exec
   drivers/docker/       docker (Linux): owner-only JupyterLab, NVIDIA vLLM, and llama.cpp (NVIDIA or CPU) through a local rootful Engine
   drivers/libvirt/      libvirt (Linux, KVM): Ubuntu VMs on CPU classes, for invited teams too, each with its own disk, network,
-                        and packet filter, its sshd over vsock (ADR-0045). spec.go builds all the XML and cloud-init
+                        and packet filter, its sshd over vsock (ADR-0045). spec.go builds all the XML
+  drivers/macosvz/      macos-vz (Apple Silicon, macOS 14+): the same VMs with Apple's Virtualization framework (ADR-0047), each with
+                        two processes that the driver starts: a supervisor (einsora vm-supervisor, which confines itself to
+                        supervisor.sb) and the Swift helper in helper/ (under helper.sb), which make vz-helper builds into embedded/
+                        (never committed)
+  drivers/vmguest/      what both VM drivers share: pinned images, cloud-init seeds, the networks no guest may reach, the SSH bridge
+  drivers/vmnet/        a macos-vz VM's network in user space (gVisor's stack): which destinations it may reach, its DNS (dns.go), and
+                        how much of the Mac's memory its connections may hold (held.go)
   drivers/logfile/      private output windows, durable retained offsets, and filesystem block reclamation (ADR-0025)
   drivers/pythonruntime/ shared embedded Python model policy and workers (regenerate with ml/scripts/bundle_native.py)
 internal/metering/      usage accounting: events → metered intervals → hourly usage records per attempt (no money)
@@ -88,7 +95,7 @@ internal/devseed/       dev tenants (acme and globex untrusted, internal trusted
 internal/testutil/      fixtures: real catalog, seeded store, manual clock, self-signed server certificates, a Postgres schema per test
 internal/loadtest/      load tests on SQLite: the gateway, the API, agents syncing (EINSORA_LOAD=1, make load-test)
 migrations/             goose SQL files embedded into the binary: postgres/ and sqlite/, one file per version in each
-(planned) internal/agent/drivers/    macosvz, macoscontainer (Phase 2)
+(planned) internal/agent/drivers/    macoscontainer (Phase 2)
 cmd/einsora/agent.go   opt-in regional TLS listener, CA persistence and remote agent command (ADR-0027)
 cmd/einsora/agent_renew.go automatic machine-certificate renewal in the remote agent (ADR-0028)
 cmd/einsora/agent_tokens.go local operator enrollment/renewal/revocation command
@@ -106,6 +113,7 @@ told); and `domain` imports nothing internal.
 - **Schema change:** add `migrations/postgres/NNNNN_*.sql` and the same change in `migrations/sqlite/NNNNN_*.sql` (`TestDialectsMatch` checks both exist), and update `storetest.SchemaColumns` and `SchemaIndexes` (both stores' tests compare their schema with them). Never edit an applied migration. SQLite tables are `STRICT`, UUIDs are text, and times are fixed-width UTC text, so text order is time order (ADR-0012). Put a new table or column in `backup.Tables`, with its type, or a table in `backup.Skips` with why (`TestTablesMatchTheSchema` fails otherwise); a table goes after those it refers to. Once released, a table's place in `Tables` or `Skips` is part of the backup format: a restore checks backups against both, so retiring a table must keep older backups restorable (keep its name in `Skips`, for one).
 - **API responses:** the dashboard and the Python SDK mirror every answer's JSON. A new or changed field: update `web/src/api/types.ts`, run `go test ./internal/api -run TestResponseFields -update` (a new answer the SDK reads goes in `responseShapes`), and give `sdk/python/src/einsora/types.py` the same field; the SDK's tests fail until it has it (ADR-0042). A new route an API token may use gets an SDK method too ([sdk/python/AGENTS.md](../sdk/python/AGENTS.md)).
 - **libvirt's packet filter** (`libvirt/spec.go`, `filterXML`; ADR-0045) is what keeps a guest off its host and LAN. Match only `<mac>`, `<arp>`, and `<ip>`, and end with a rule that has no match at all: `<all/>`, `<tcp/>`, and `<udp/>` become iptables rules, which miss IPv6, VLAN, and other frames. After changing it, boot a real VM: `EINSORA_TEST_LIBVIRT=1 go test ./internal/agent/drivers/libvirt -run TestRealLibvirtVM -v` on a Linux machine with KVM.
+- **What a Mac's VMs may reach** is decided in `vmnet` and `vmguest/networks.go`, and what their two processes may do in `macosvz/supervisor.sb` and `helper.sb` (ADR-0047). A connection is allowed only after its address is checked, and by the address, never a name. The supervisor reads what the guest sends, so it opens nothing itself: the driver opens what it needs and passes it on (`start_darwin.go`). In a sandbox profile, a rule without a filter only applies where none with a filter does, so check each change with `TestSandboxes`. After changing any of these, `macosvz/helper/`, or the seed, boot a real VM on a Mac: `make vz-helper`, then `EINSORA_TEST_MACOS_VZ=1 go test ./internal/agent/drivers/macosvz -run TestRealMacVM -v` (CI's Macs can't run VMs). The seed and the list of networks are the `libvirt` driver's too, so run its test as well.
 - **SQLite runs one transaction at a time** (one connection, `BEGIN IMMEDIATE`). That replaces Postgres's row locks, so never hold a transaction open while waiting on something else, never start one inside another, and keep transactions short: another process sharing the file waits at most 15 seconds.
 - **The SQLite file is private:** it and its `-wal`, `-shm`, and `-journal` files must be `0600` regular files, in a directory others can't write to. Paths are resolved to absolute file paths; `:memory:` and `file:` URIs are refused, because SQLite would read them as something other than the file that was checked. Keep `workload_events` append-only (a trigger enforces this).
 - **New cluster kind:** add the builder in `manifests/`, add the GVK to `kube.allowed`, and add the RBAC rule in `deploy/charts/einsora/templates/controller.yaml`. `TestBuildersOnlyEmitAllowedKinds` fails if the allowlist is missing an entry.

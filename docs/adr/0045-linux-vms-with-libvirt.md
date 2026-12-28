@@ -8,6 +8,9 @@
 > **Extended 2026-12-26 ([ADR-0046](0046-ssh-into-vms-from-other-computers.md)):** `einsora ssh` logs in to a VM from
 > any computer, through the access proxy and the relay: the next step named below.
 
+> **Extended 2026-12-27 ([ADR-0047](0047-linux-vms-on-macs.md)):** Macs run the same VMs, from the same image. The code
+> both drivers need moved to `controlplane/internal/agent/drivers/vmguest`.
+
 ## Context
 
 An invited team's code may run only behind strong isolation (rule 4), and the Linux agent's one driver,

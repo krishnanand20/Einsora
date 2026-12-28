@@ -208,7 +208,7 @@ vocabulary, never from raw runtime messages, and `service.CleanReason` cleans ev
   - the driver and the image runtime both support the workload's kind and class's accelerator (catalog `driver_refs`, ADR-0019), and **weak isolation** (`macos-native`, plain `docker`, `sim`) is only for the machine owner's own workloads (`Machine.Permits`, the trust matrix). A driver's isolation comes from `domain.LookupDriver`, never from what an agent reports;
   - the class's devices, CPUs, and memory are free on the machine. An NVIDIA or AMD device matches the class listing its model (catalog `models`), or else the largest class taking any model (`any_model`) whose `vram_gb` its memory reaches, within 7% (ADR-0044); a Mac's GPU matches the largest Apple class its unified memory holds. For a class by memory, the hub names the machine's cards in it, so the agent uses only those;
   - a VM or notebook that has run before goes back to the machine holding its disk, with the driver holding its data, and waits for them;
-  - a driver's per-machine limit holds (`macos-vz`: two macOS VMs per Mac).
+  - a driver's limit on workloads with a GPU holds (`macos-vz`: two macOS VMs per Mac, once it runs them; Linux VMs have no GPU and don't count).
 - **Agents check too:** an agent refuses a driver it doesn't have, weak isolation for a workload that needs strong, a notebook or VM asked to move to another driver, and starting a workload while any other is still active on the GPU it needs. It deletes data only for a workload listed for removal; one it wasn't told about is stopped and kept.
 - **Attempts:** each admission is a new attempt (`workloads.attempt`). An agent starts an attempt at most once, so a workload that failed or stopped by itself isn't restarted until it's started again, and drivers report which attempt a status is about. A workload still running another attempt is stopped first (keeping its data), and its GPU counts as taken until it has; attempts are compared for equality, so a restored database's lower count still runs. A status answers the controller only for the attempt and mode (run, park, or remove) the store expects, and only once the agent has applied them; before that, even no status at all reads as still in progress.
 - **Native CPU on Macs:** CPU notebooks use the pinned native Jupyter environment, and CPU endpoints run llama.cpp with no GPU device (`--device none`). Owner code can still use Metal, so controller placement and the agent reserve the Apple GPU exclusively while one is active, including preparing or stopping. Its admission reason explains this; usage stays on its CPU class.
@@ -249,12 +249,12 @@ Every tenant also gets a namespace bundle: PSA baseline, a GPU `ResourceQuota`, 
 
 **Agents** (ADR-0013, ADR-0017, [ADR-0018](../adr/0018-linux-docker-driver.md), [ADR-0022](../adr/0022-llama-cpp-endpoints.md)). Built: `macos-native`
 notebooks (Apple GPU or explicit CPU), MLX endpoints, and llama.cpp endpoints (Apple GPU or CPU); Linux `docker` notebooks
-(CPU or NVIDIA), NVIDIA vLLM endpoints, and llama.cpp endpoints (NVIDIA or CPU). Linux/CUDA hardware validation is pending. Network enrollment is implemented ([ADR-0027](../adr/0027-agent-enrollment-and-credentials.md)); Linux `libvirt` VMs run on CPU classes ([ADR-0045](../adr/0045-linux-vms-with-libvirt.md)); the Mac VM drivers remain Phase 2. `sim` runs
+(CPU or NVIDIA), NVIDIA vLLM endpoints, and llama.cpp endpoints (NVIDIA or CPU). Linux/CUDA hardware validation is pending. Network enrollment is implemented ([ADR-0027](../adr/0027-agent-enrollment-and-credentials.md)); Linux VMs run on CPU classes, on Linux with `libvirt` ([ADR-0045](../adr/0045-linux-vms-with-libvirt.md)) and on Macs with `macos-vz` ([ADR-0047](../adr/0047-linux-vms-on-macs.md)); macOS guests and `macos-container` remain Phase 2. `sim` runs
 nothing and is for development only.
 
 | Kind | Mac | Linux |
 |---|---|---|
-| vm | macOS guest (`macos-vz`, Metal) or Linux guest (CPU); planned | KVM guest (`libvirt`; on CPU classes, built; VFIO GPU planned) |
+| vm | Linux guest (`macos-vz`; on CPU classes, built); macOS guest (Metal; planned) | KVM guest (`libvirt`; on CPU classes, built; VFIO GPU planned) |
 | notebook | Native JupyterLab in a sandbox (`macos-native`, Metal or explicit CPU; built), or a Linux container in its own VM (`macos-container`, CPU) | Container (`docker`, CUDA or CPU) |
 | endpoint | MLX with safetensors, or llama.cpp with GGUF (`macos-native`, Metal or explicit CPU) | vLLM with safetensors (`docker`, NVIDIA), or llama.cpp with GGUF (`docker`, NVIDIA or CPU) |
 

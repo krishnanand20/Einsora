@@ -25,6 +25,8 @@ class Einsora < Formula
       system "npm", "run", "build"
     end
     (buildpath/"controlplane/internal/webui/dist").install Dir["web/dist/*"]
+    # So is the small Swift program that runs VMs on Macs (ADR-0047), as `make vz-helper` does.
+    system "sh", "controlplane/internal/agent/drivers/macosvz/helper/build.sh" if OS.mac?
     cd "controlplane" do
       system "go", "build", *std_go_args(ldflags: "-s -w -X main.version=#{version}"), "./cmd/einsora"
     end
