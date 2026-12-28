@@ -219,11 +219,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uvx --from shellcheck-py shellcheck infra/scripts/*.sh
-      # Pinned, so a new Ansible release can't turn main red on its own.
-      - name: ansible collections
-        working-directory: infra/ansible
-        run: uvx --from ansible-core==2.22.0 ansible-galaxy collection install -r requirements.yml
+      # Pinned, so a new Ansible release can't turn main red on its own. The collections in requirements.yml
+      # come from PyPI's ansible package, since Ansible Galaxy is down now and then.
       - name: ansible-lint
         working-directory: infra/ansible
-        run: uvx --with ansible-core==2.22.0 ansible-lint==26.10.1 --offline
+        run: uvx --with ansible-core==2.22.0 --with ansible==15.0.0 ansible-lint==26.10.1 --offline
       - run: uvx yamllint -c .yamllint.yaml .

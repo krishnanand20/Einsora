@@ -12,7 +12,7 @@ macOS (Apple Silicon) and Linux.
 | `sdk/python/**`, or an API response (`controlplane/internal/api`) | `make lint-sdk test-sdk` (needs Go: the tests build `einsora` and drive `einsora dev`) |
 | `web/**` | `make lint-web test-web` and `cd web && npm run build` |
 | `deploy/**` | `make deploy-check` |
-| `infra/**` | `cd infra/ansible && uvx ansible-lint --offline`, plus `shellcheck infra/scripts/*.sh` |
+| `infra/**` | `cd infra/ansible && uvx --with ansible==15.0.0 ansible-lint --offline`, plus `shellcheck infra/scripts/*.sh` |
 | `packaging/**`, `.goreleaser.yaml`, `.github/workflows/release.yml` | `make test-packaging`, `uvx --from shellcheck-py shellcheck packaging/*.sh packaging/homebrew/*.sh`, and `make release-check` if GoReleaser is installed (CI's `packaging` job runs it otherwise: say which). CI's `macos` job builds and installs the Homebrew formula; don't run `packaging/homebrew/install_test.sh` locally, since it changes the machine's Homebrew |
 | Any `*.yaml` | `make lint-yaml` |
 | Docs only | Check that links resolve and that code references (paths, function names) still exist |
