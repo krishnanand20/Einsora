@@ -370,7 +370,9 @@ so you measure the server rather than its queue.
 The `docker` driver runs the machine owner's notebooks on CPU or NVIDIA, safetensors model endpoints
 on NVIDIA with vLLM, and GGUF endpoints on NVIDIA or CPU with llama.cpp
 ([ADR-0018](../adr/0018-linux-docker-driver.md), [ADR-0022](../adr/0022-llama-cpp-endpoints.md)).
-Linux/CUDA hardware validation is pending; the daemon-backed notebook test below is opt-in.
+Checked from start to finish on a Linux machine without a GPU (arm64, 4 CPUs, 8 GB, 2026-12-28), with the images
+already on it: a notebook ran 11 seconds after `einsora up` was started, and a GGUF endpoint answered after 130 seconds, its
+model's download included. NVIDIA hardware is still to be checked. The notebook test below is opt-in.
 
 Use an already configured local **rootful Docker Engine**, without `userns-remap`, accepting Engine
 API 1.41–1.47 and enforcing CPU, memory, swap, and PID cgroup limits. The user running `einsora`
@@ -378,8 +380,10 @@ needs access to its Unix socket. NVIDIA also needs the NVIDIA container runtime 
 physical GPU discovery. Einsora reports an unavailable driver if these daemon requirements fail;
 it does not install or reconfigure Docker or the host. Rootless and remote daemons aren't supported.
 
-Build the [local pinned notebook and endpoint images](../../images/README.md#build-linux-solo-images)
-first. Then, from the repository root:
+Until they're published, [build the notebook and GGUF endpoint images](../../images/README.md#the-container-images)
+first. vLLM's is its own, and is downloaded when it's first used: 12.5 GB, while a start that isn't ready within 30 minutes
+fails. If your connection is slower than about 60 Mbit/s, download it beforehand, with
+`docker pull "$(grep -o 'vllm/vllm-openai:.*' images/catalog.yaml)"`. Then, from the repository root:
 
 ```bash
 cd controlplane

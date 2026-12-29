@@ -7,7 +7,8 @@ macOS (Apple Silicon) and Linux.
 | Paths changed | Run (from repo root) |
 |---|---|
 | `controlplane/**` | `make lint-cp test-cp build-all` (`make test-cp-pg` too if `store/` or `migrations/` changed; the SQLite store's tests always run). If the gateway (`access/`), the hub (`cluster/agents/`), the agent transport or relay, the API's hot paths, or a store changed, `make load-test` too, and compare its numbers with `controlplane/README.md#load`; for a store, `make load-test-pg` as well (needs Docker; otherwise say CI's run covers it) |
-| `images/catalog.yaml` | `make test-cp` (the tests load the real catalog) |
+| `images/catalog.yaml` | `make test-cp` (the tests load the real catalog), and with Docker, `sh images/containers/pullable.sh` (CI's `catalog` workflow runs it otherwise) |
+| `images/containers/**`, `.github/workflows/images.yml` | `uvx --from shellcheck-py shellcheck images/containers/*.sh`, `uvx --from actionlint-py actionlint .github/workflows/images.yml`, and on Linux with Docker, `sh images/containers/build.sh <image> <cpu or cuda>` for each changed image. CI's `images` workflow builds and checks all variants |
 | `ml/**` | `make lint-ml test-ml` |
 | `sdk/python/**`, or an API response (`controlplane/internal/api`) | `make lint-sdk test-sdk` (needs Go: the tests build `einsora` and drive `einsora dev`) |
 | `web/**` | `make lint-web test-web` and `cd web && npm run build` |

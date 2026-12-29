@@ -431,7 +431,7 @@ func TestRuntimeSelectionIncludesDriver(t *testing.T) {
 		{"pytorch-notebook", domain.AcceleratorNVIDIA, domain.DriverMacOSNative, ""},
 		{"pytorch-notebook", domain.AcceleratorNVIDIA, domain.DriverDocker, "ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0-cuda"},
 		{"pytorch-notebook", domain.AcceleratorCPU, domain.DriverMacOSContainer, ""},
-		{"openai-endpoint", domain.AcceleratorNVIDIA, domain.DriverDocker, "ghcr.io/krishnanand20/einsora-vllm-endpoint:0.1.0"},
+		{"openai-endpoint", domain.AcceleratorNVIDIA, domain.DriverDocker, "vllm/vllm-openai:v0.11.0@sha256:014a95f21c9edf6abe0aea6b07353f96baa4ec291c427bb1176dc7c93a85845c"},
 		{"openai-endpoint", domain.AcceleratorNVIDIA, "", "einsora-vllm"},
 		{"gguf-endpoint", domain.AcceleratorNVIDIA, domain.DriverDocker, "ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.1-cuda"},
 		{"gguf-endpoint", domain.AcceleratorCPU, domain.DriverDocker, "ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.1"},

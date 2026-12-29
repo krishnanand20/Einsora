@@ -34,6 +34,6 @@ scripts/                       read-only diagnostics to run on a node (IOMMU gro
 ```bash
 cd infra/ansible
 uvx --from ansible-core ansible-playbook --syntax-check -i inventory/hosts.example.yml site.yml
-uvx ansible-lint
+uvx --with ansible==15.0.0 ansible-lint --offline   # its collections come from PyPI, not Ansible Galaxy
 shellcheck ../scripts/*.sh
 ```

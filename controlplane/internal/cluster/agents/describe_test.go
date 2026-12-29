@@ -2,6 +2,7 @@ package agents
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/protocol"
@@ -16,7 +17,7 @@ func TestDescribeDockerUsesContainerImageAndExactPlacedModels(t *testing.T) {
 	if err := h.describe(&d, w, domain.Machine{}); err != nil {
 		t.Fatal(err)
 	}
-	if d.Runtime.Ref != "ghcr.io/krishnanand20/einsora-vllm-endpoint:0.1.0" || d.Runtime.Server != "vllm" || d.Runtime.ModelFormat != "safetensors" || d.Accelerator != domain.AcceleratorNVIDIA || !slices.Contains(d.DeviceModels, "NVIDIA L40S") {
+	if !strings.HasPrefix(d.Runtime.Ref, "vllm/vllm-openai:v0.11.0@sha256:") || d.Runtime.Server != "vllm" || d.Runtime.ModelFormat != "safetensors" || d.Accelerator != domain.AcceleratorNVIDIA || !slices.Contains(d.DeviceModels, "NVIDIA L40S") {
 		t.Fatalf("incorrect Docker desired runtime: %+v", d)
 	}
 	w.Driver = domain.DriverSim

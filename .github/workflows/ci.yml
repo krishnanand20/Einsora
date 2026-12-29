@@ -173,7 +173,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: >-
           uvx --from shellcheck-py shellcheck packaging/*.sh packaging/homebrew/*.sh
-          controlplane/internal/agent/drivers/macosvz/helper/*.sh
+          controlplane/internal/agent/drivers/macosvz/helper/*.sh images/containers/*.sh
       - run: make test-packaging
       - uses: actions/setup-go@v5
         with:

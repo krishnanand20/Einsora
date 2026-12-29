@@ -34,7 +34,7 @@ guests from each other, and be honest that hosts can see guest data. See
 | `web/` | Dashboard (to be embedded in the binary for Solo) | TypeScript, React, Vite, TanStack Query |
 | `deploy/` | **Datacenter profile:** cluster add-ons (helmfile), `cluster-config` chart, `einsora` chart | Helm, helmfile, Kustomize |
 | `infra/` | **Datacenter profile:** Linux server bootstrap (OS, IOMMU/VFIO, k3s, WireGuard) | Ansible, bash |
-| `images/` | Launch catalog (`catalog.yaml`); notebook and VM image definitions | Dockerfile, cloud-init |
+| `images/` | Launch catalog (`catalog.yaml`); the container images for Linux, built and published by `.github/workflows/images.yml` ([ADR-0048](docs/adr/0048-publish-container-images.md)); VM image definitions | Dockerfile, sh, cloud-init |
 | `docs/` | Product spec, architecture, ADRs, roadmap, runbooks, playbooks, hardware | Markdown |
 | `packaging/` | Releases ([ADR-0023](docs/adr/0023-releases-and-packaging.md)): `install.sh` (published at einsora.com/install.sh) and its test, and the Homebrew formula (`homebrew/`). GoReleaser's config is `.goreleaser.yaml`; the workflow is `.github/workflows/release.yml` | POSIX sh, GoReleaser |
 | `site/` | The website: landing page, the thinking behind Einsora, the licence, and every doc in this repo, rendered at build time (never copied) | Astro Starlight, published by Cloudflare Pages to einsora.com |

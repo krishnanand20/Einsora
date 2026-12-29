@@ -1,10 +1,6 @@
-# syntax=docker/dockerfile:1
 # The GGUF endpoint image (ADR-0022): llama.cpp's own server image at v0.5.0 (build b11146), pinned
-# by digest, plus the Python worker's dependencies, pinned by hash. Build from the repository root,
-# once per variant:
-#   docker build -f images/containers/llama-endpoint/Dockerfile -t ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.1 .
-#   docker build -f images/containers/llama-endpoint/Dockerfile --build-arg VARIANT=cuda \
-#     -t ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.1-cuda .
+# by digest, plus the Python worker's dependencies, pinned by hash. Build it with
+# images/containers/build.sh, once per variant.
 # The driver supplies its bundled ML policy read-only and starts einsora_ml.llama_server, which
 # validates a GGUF model before execing /app/llama-server offline on a Unix socket.
 ARG VARIANT=cpu

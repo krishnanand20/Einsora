@@ -6,12 +6,12 @@ What users can launch.
 |---|---|
 | `catalog.yaml` | The launch catalog for Solo and Lab (and `make dev`): regions, classes, and images. The control plane loads it, and its tests validate it. The Datacenter profile uses [`deploy/catalog.yaml`](../deploy/catalog.yaml), which offers only what Kubernetes can run. |
 | `containers/pytorch-notebook/` | JupyterLab with PyTorch and CUDA (catalog id `pytorch-notebook`), for Linux |
-| `containers/vllm-endpoint/` | NVIDIA vLLM endpoint with the driver-supplied safetensors validation worker |
 | `containers/llama-endpoint/` | llama.cpp endpoint (catalog id `gguf-endpoint`) for CPU, or NVIDIA with `VARIANT=cuda`, with the driver-supplied GGUF validation worker |
+| (vLLM's own image) | safetensors endpoint for NVIDIA (catalog id `openai-endpoint`), with the driver-supplied validation worker: `vllm/vllm-openai`, by digest |
 | (Ubuntu's own cloud image) | VM on Linux machines and Macs (catalog id `ubuntu-24.04`): downloaded by the `libvirt` and `macos-vz` drivers, which share its pinned release and SHA-256s (`controlplane/internal/agent/drivers/vmguest/images.go`; [ADR-0045](../docs/adr/0045-linux-vms-with-libvirt.md), [ADR-0047](../docs/adr/0047-linux-vms-on-macs.md)) |
 | `vm/ubuntu-24.04-cuda/` | Datacenter VM base image, as a CDI DataSource (catalog id `ubuntu-24.04-cuda`) |
 
-For Linux Solo, build the vLLM and llama.cpp images below. In a datacenter, the `openai-endpoint` catalog entry's vLLM runtime
+`containers/*.sh` build, check, and publish our two container images ([below](#the-container-images)). In a datacenter, the `openai-endpoint` catalog entry's vLLM runtime
 points to the `einsora-vllm` ClusterServingRuntime in `deploy/charts/cluster-config`, which pins an
 upstream vLLM image.
 
@@ -42,28 +42,32 @@ Rules for images in user workloads:
 - Expose the documented port only for Datacenter workloads; Solo uses private Unix sockets and publishes no ports.
 - Free to use and redistribute: no paid or licence-key software (rule 12).
 
-## Build Linux Solo images
+## The container images
 
-From the repository root, on an already configured Linux Docker host:
+Published by `.github/workflows/images.yml` to `ghcr.io/krishnanand20/einsora-<image>`, for amd64 and arm64, each version
+once ([ADR-0048](../docs/adr/0048-publish-container-images.md); how: [release runbook](../docs/runbooks/release.md#the-container-images)).
+**The first aren't published yet.** Until they are, build them on the Linux machine that runs them, with Docker, from
+the repository root:
 
 ```bash
-docker build -f images/containers/pytorch-notebook/Dockerfile -t ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0 .
-docker build -f images/containers/pytorch-notebook/Dockerfile --build-arg VARIANT=cuda \
-  -t ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0-cuda .  # for NVIDIA
-docker build -f images/containers/vllm-endpoint/Dockerfile -t ghcr.io/krishnanand20/einsora-vllm-endpoint:0.1.0 .
-docker build -f images/containers/llama-endpoint/Dockerfile -t ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.1 .
-docker build -f images/containers/llama-endpoint/Dockerfile --build-arg VARIANT=cuda \
-  -t ghcr.io/krishnanand20/einsora-llama-endpoint:0.1.1-cuda .   # for NVIDIA
+sh images/containers/build.sh pytorch-notebook cpu     # or cuda, for NVIDIA
+sh images/containers/build.sh llama-endpoint cpu       # or cuda
 ```
 
-These are local tags matching `images/catalog.yaml`, not published images. Change the catalog refs
-if you tag them differently; keep explicit versions or sha256 digests. The vLLM base is pinned to
-v0.11.0 for Unix socket support, independently of Datacenter's image. Its extra pinned `boto3`
-dependency supports the existing S3 ingestion path. The llama.cpp image builds on llama.cpp's own
-`server-v0.5.0` image (or `server-cuda-v0.5.0`), pinned by digest, the same release Macs use
-([ADR-0022](../docs/adr/0022-llama-cpp-endpoints.md)), and adds Ubuntu's Python 3.12 with the
-worker's dependencies from `requirements.txt`, wheels only, checked by hash; its header says how to
-regenerate it. The CUDA base is several GB; build with BuildKit (Docker's default builder since 23.0), which pulls only the base the variant uses. The Go binary supplies its embedded Python
+It tags them as `images/catalog.yaml` names them, on this machine only, and checks that they start. Building needs Docker's
+buildx (`docker-buildx` on Ubuntu, or `docker-buildx-plugin` from Docker's own packages), and the CUDA variants some 30 GB of
+free disk.
+
+`containers/pullable.sh` checks that every image the catalogs name by digest can be downloaded by anyone; the `catalog`
+workflow runs it when one changes.
+
+To change one, edit its directory and raise the number in its `VERSION`: a published version never changes. Every base is
+pinned by digest, and Python packages by hash; the requirements files' headers say how to regenerate them. The
+llama.cpp image is llama.cpp's own `server-v0.5.0` (or `server-cuda-v0.5.0`), the release that Macs use too
+([ADR-0022](../docs/adr/0022-llama-cpp-endpoints.md)), with Ubuntu's Python 3.12 and what the worker needs.
+
+vLLM's image is its own, v0.11.0, which serves on a Unix socket and has what the worker needs, `boto3` for S3 included. It's
+pinned independently of the Datacenter's. The Go binary supplies its embedded Python
 policy archive read-only; regenerate it with `python3 ml/scripts/bundle_native.py` after ML source
 changes. Container commands and auth are set by the driver, overriding image defaults.
 

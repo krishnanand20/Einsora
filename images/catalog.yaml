@@ -298,7 +298,8 @@ images:
         model_format: safetensors
         ref: einsora-vllm # KServe ClusterServingRuntime (deploy/charts/cluster-config)
         driver_refs:
-          docker: ghcr.io/krishnanand20/einsora-vllm-endpoint:0.1.0
+          # vLLM's own image (ADR-0048)
+          docker: vllm/vllm-openai:v0.11.0@sha256:014a95f21c9edf6abe0aea6b07353f96baa4ec291c427bb1176dc7c93a85845c
       - accelerators: [apple]
         server: mlx
         model_format: safetensors

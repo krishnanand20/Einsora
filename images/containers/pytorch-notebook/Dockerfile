@@ -1,13 +1,9 @@
-# syntax=docker/dockerfile:1
 # JupyterLab + PyTorch for notebook workloads (catalog id: pytorch-notebook), for amd64 and arm64, in
 # two variants with the same packages and versions:
 #   cpu (the default): PyTorch's CPU build;
 #   cuda: PyTorch's CUDA 12.8 build, for NVIDIA GPUs. Its wheels bring CUDA's libraries, so the host
 #   needs only its NVIDIA driver and the NVIDIA container toolkit.
-# Build from the repository root, once per variant:
-#   docker build -f images/containers/pytorch-notebook/Dockerfile -t ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0 .
-#   docker build -f images/containers/pytorch-notebook/Dockerfile --build-arg VARIANT=cuda \
-#     -t ghcr.io/krishnanand20/einsora-pytorch-notebook:0.2.0-cuda .
+# Build it with images/containers/build.sh, once per variant.
 # The docker driver runs JupyterLab itself, as the agent's user, on a private Unix socket, with this
 # workload's data at /work and its own token (overriding the command below). Kubernetes runs the
 # command below as uid 1000, with the workload's volume at /home/jovyan/work; JUPYTER_TOKEN will be
@@ -35,15 +31,17 @@ ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
 
 # Wheels only, checked against their hashes (requirements-<variant>-<arch>.txt): no build code runs,
 # and pip takes nothing it can't match by hash, whichever index offers it. PyTorch's own packages
-# come from its index for the variant.
+# come from its index for the variant. They're several GB, so a download that breaks off is resumed.
 FROM variant-${VARIANT}
 ARG VARIANT
 ARG TARGETARCH
+COPY images/containers/pytorch-notebook/requirements-pip.txt /tmp/pip.txt
 COPY images/containers/pytorch-notebook/requirements-${VARIANT}-${TARGETARCH}.txt /tmp/requirements.txt
 RUN case "${VARIANT}" in cpu) index=cpu ;; cuda) index=cu128 ;; *) echo "VARIANT is cpu or cuda" >&2; exit 1 ;; esac \
- && /opt/einsora/venv/bin/pip install --no-cache-dir --require-hashes --only-binary :all: \
+ && /opt/einsora/venv/bin/pip install --no-cache-dir --require-hashes --only-binary :all: -r /tmp/pip.txt \
+ && /opt/einsora/venv/bin/pip install --no-cache-dir --require-hashes --only-binary :all: --resume-retries 20 \
       --extra-index-url "https://download.pytorch.org/whl/${index}" -r /tmp/requirements.txt \
- && rm /tmp/requirements.txt
+ && rm /tmp/pip.txt /tmp/requirements.txt
 ENV PATH=/opt/einsora/venv/bin:$PATH
 USER 1000
 WORKDIR /home/jovyan/work

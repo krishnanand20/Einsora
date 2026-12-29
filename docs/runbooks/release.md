@@ -87,6 +87,34 @@ checks the signature too, and says so. To check by hand, follow the release note
 section. For a full release with the tap set up, also try `brew install krishnanand20/tap/einsora`
 (it builds for a few minutes) and `brew test einsora`.
 
+## The container images
+
+Notebooks and endpoints on Linux run in images that `.github/workflows/images.yml` publishes to GitHub's registry
+([ADR-0048](../adr/0048-publish-container-images.md)). They don't go with releases: publish them when one has changed.
+
+1. Change the image and raise the number in its `images/containers/<image>/VERSION`, in one pull request. The workflow's
+   `check` jobs build and start all variants, and publish nothing. Merge it.
+2. In the **Actions** tab, open **images**, choose **Run workflow**, and run it on `main`. It publishes the versions that aren't
+   there yet, and the summary of its `publish` job lists each with its digest.
+3. The first time only: GitHub makes a new package private. Open each in the repository's **Packages**,
+   `einsora-pytorch-notebook` and `einsora-llama-endpoint`, and under **Package settings** change its visibility to public.
+4. Copy the names with their digests (`…:0.2.0@sha256:…`) from the summary to `images/catalog.yaml`, and
+   the notebook's `-cuda` one to `deploy/catalog.yaml`. Run `make catalog`, and put them in the tests that name them. The
+   `catalog` workflow then checks that they're right, and that anyone can download them. Machines get the new images with
+   the next release of Einsora.
+
+To check an image's signature, with the name and digest from the catalog:
+
+```bash
+cosign verify ghcr.io/krishnanand20/einsora-pytorch-notebook@sha256:… \
+  --certificate-identity https://github.com/krishnanand20/Einsora/.github/workflows/images.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+If a run fails halfway, use its **Re-run failed jobs** within 7 days: it finishes what's missing, and never replaces a
+version that's there. If that fails too, its message says whether to start a new run or raise the `VERSION`. A
+published image that's broken stays as it is; publish a new version, and change the catalog.
+
 ## If something's wrong
 
 - **The workflow failed before publishing:** fix it on `main`, delete the tag

@@ -9,6 +9,9 @@
 > with llama.cpp, on NVIDIA or CPU, from `images/containers/llama-endpoint`, so CPU endpoints are no
 > longer refused.
 
+> **Amended by [ADR-0048](0048-publish-container-images.md) (2026-12-29):** the images will be downloaded, not built on
+> each machine, once the first are published. NVIDIA safetensors endpoints run vLLM's own image, and `images/containers/vllm-endpoint` is gone.
+
 > **Extended 2026-12-27, when Docker is away** (stopped, updated, or broken), as
 > [ADR-0045](0045-linux-vms-with-libvirt.md) has it for libvirt: its workloads are never reported gone.
 > Their status is that the machine can't check on them, what was asked of them waits, and the machine's

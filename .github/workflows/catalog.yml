@@ -1,0 +1,23 @@
+# Checks that the container images the catalogs name by digest are there for anyone to download (ADR-0048).
+name: catalog
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/catalog.yml, images/catalog.yaml, deploy/catalog.yaml, images/containers/pullable.sh]
+  pull_request:
+    paths: [.github/workflows/catalog.yml, images/catalog.yaml, deploy/catalog.yaml, images/containers/pullable.sh]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: sh images/containers/pullable.sh

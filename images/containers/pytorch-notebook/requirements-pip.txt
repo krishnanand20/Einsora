@@ -1,0 +1,5 @@
+# The pip that installs everything else, and that notebooks have. Ubuntu's (24.0) can't resume a download that breaks off,
+# and then says that the package doesn't match its hash. To update it, take the version and the wheel's SHA-256 from
+# https://pypi.org/project/pip/#files.
+pip==26.3.1 \
+    --hash=sha256:5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb
