@@ -16,6 +16,23 @@ func (w Workload) EndpointID() uuid.UUID {
 	return w.ID
 }
 
+// KeepsDownload reports whether w, an endpoint's replica that failed and restarts on its own (ADR-0040),
+// keeps what it has downloaded on its machine meanwhile, so it needn't fetch its model again
+// (ADR-0049): until its restart is due, and then until there's room for it. Any other endpoint that
+// isn't running keeps nothing, also one that stopped only to move back from a fallback (ADR-0039).
+func (w Workload) KeepsDownload() bool {
+	if w.Kind != KindEndpoint || w.MachineID == uuid.Nil || w.Restarting {
+		return false
+	}
+	switch w.State {
+	case StateFailed:
+		return !w.RestartAt.IsZero()
+	case StatePending, StateQueued:
+		return w.Restarts > 0
+	}
+	return false
+}
+
 // OnFallback reports whether w was placed on a class other than the one it asked for (ADR-0037).
 func (w Workload) OnFallback() bool { return w.PlacedClass != "" && w.PlacedClass != w.GPUClass }
 

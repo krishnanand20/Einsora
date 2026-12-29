@@ -5,6 +5,9 @@
 - **Deciders:** Krishnanand
 - **Builds on:** ADR-0018 (the `docker` driver), ADR-0022 (llama.cpp), ADR-0023 (releases and their signatures)
 
+> **Amended by [ADR-0049](0049-downloads-dont-count-as-being-stuck.md) (2026-12-29):** a download no longer fails for taking
+> longer than 30 minutes, so vLLM's image needn't be downloaded beforehand on a slow line.
+
 ## Context
 
 On Linux, notebooks and endpoints run in containers from images that this repository defines

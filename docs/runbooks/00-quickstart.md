@@ -328,6 +328,15 @@ The API accepts up to 1 MiB per request, 8192 prompt-plus-output tokens, and 409
 made, the tokens the model reported, and the requests refused for a key's rate limit. To measure it, run `einsora-ml bench` with the same URL and key, one request at a time
 ([Benchmark an endpoint](../../ml/README.md#benchmark-an-endpoint)).
 
+#### Large models and slow connections
+
+A 40 GB model takes about an hour at 100 Mbit/s. The timeline says that it's downloading, and it's left to finish: a start
+fails only once it hasn't got any further for 30 minutes (`EINSORA_PROVISION_TIMEOUT`), or after 24 hours in all. It holds
+its GPU meanwhile. If the endpoint fails and restarts on its own, it goes on with the files it had finished, on the same
+machine if there's room; stopping it deletes them ([ADR-0049](../adr/0049-downloads-dont-count-as-being-stuck.md)).
+
+#### Private models
+
 For private model downloads, start `einsora` with `HF_TOKEN` or the standard explicit AWS credential
 environment variables (and `AWS_ENDPOINT_URL_S3` for another S3-compatible store). Credentials never
 go in `model_uri` or the endpoint URL. They are removed before the model-serving process starts,
@@ -381,9 +390,8 @@ physical GPU discovery. Einsora reports an unavailable driver if these daemon re
 it does not install or reconfigure Docker or the host. Rootless and remote daemons aren't supported.
 
 Until they're published, [build the notebook and GGUF endpoint images](../../images/README.md#the-container-images)
-first. vLLM's is its own, and is downloaded when it's first used: 12.5 GB, while a start that isn't ready within 30 minutes
-fails. If your connection is slower than about 60 Mbit/s, download it beforehand, with
-`docker pull "$(grep -o 'vllm/vllm-openai:.*' images/catalog.yaml)"`. Then, from the repository root:
+first. vLLM's is its own, and is downloaded when it's first used: 12.5 GB, about 17 minutes at 100 Mbit/s. The timeline says
+so meanwhile, and a slow download is left to finish ([below](#large-models-and-slow-connections)). Then, from the repository root:
 
 ```bash
 cd controlplane

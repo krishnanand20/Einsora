@@ -186,6 +186,10 @@ type Status struct {
 	Attempt int64     `json:"attempt"` // the attempt the driver last ran it for
 	State   State     `json:"state"`
 	Code    Code      `json:"code,omitempty"`
+	// Progress is how far the step that Code names has come, in bytes, such as how much of an image or a
+	// model is here. It means nothing but that a higher number is further, so that a slow download isn't
+	// taken for a start that's stuck (ADR-0049). 0 when the driver can't tell.
+	Progress int64 `json:"progress,omitempty"`
 	// Access is where a ready workload's web server listens on its machine, and the token it
 	// expects (ADR-0017). The control plane keeps it in memory only, for its access proxy: a remote
 	// machine's token only, which the proxy sends through the relay (ADR-0035), never its socket.

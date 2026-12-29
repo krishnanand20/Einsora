@@ -23,6 +23,8 @@ const (
 	restartLongest = 5 * time.Minute
 	restartReset   = 10 * time.Minute
 	restartsInARow = 5
+	// restartsInPlace is how many of those prefer the machine that has the replica's download (ADR-0049).
+	restartsInPlace = 3
 )
 
 // restartDelay is how long a replica waits before its nth restart in a row, from 1.

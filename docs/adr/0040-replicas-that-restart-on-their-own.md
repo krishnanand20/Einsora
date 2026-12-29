@@ -5,6 +5,9 @@
 - **Deciders:** Krishnanand
 - **Builds on:** ADR-0038 (endpoint replicas), ADR-0039 (moving back from a fallback)
 
+> **Amended by [ADR-0049](0049-downloads-dont-count-as-being-stuck.md) (2026-12-29):** a replica keeps what it downloaded while
+> it waits to restart, and its first three restarts in a row go back to that machine if there's room.
+
 ## Context
 
 Since [ADR-0038](0038-endpoint-replicas-and-request-failover.md), an endpoint runs up to 8 replicas,

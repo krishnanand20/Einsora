@@ -7,6 +7,7 @@ package cluster
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -103,6 +104,14 @@ type Reachability interface {
 	// yet; a connection that has just dropped still counts as reachable for a little while, as it's
 	// usually back within seconds.
 	Reachable(ref Ref) (reachable, tracked bool)
+}
+
+// Progress is a Backend that can tell a start that's slow, such as one downloading a large model, from
+// one that's stuck: the provisioning timeout counts from its last progress (ADR-0049).
+type Progress interface {
+	// LastProgress is when ref's current attempt last got further: a step it hadn't been at, or more of
+	// a download. Zero when the backend can't tell.
+	LastProgress(ref Ref) time.Time
 }
 
 // The timeline notes for a running workload that's cut off from the access proxy, and for when it

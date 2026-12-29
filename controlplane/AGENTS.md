@@ -54,7 +54,7 @@ internal/agentidentity/ machine certificate identities, regional CA/CSR issuance
 internal/credential/    argon2id password hashing, and random tokens stored only as SHA-256 hashes
 internal/redact/        removes credentials from URIs and free text; imports nothing internal, so the agent can use it
 internal/client/        Go client for the /v1 API, used by the CLI commands (and tests); keeps exports byte-for-byte
-internal/cluster/       Backend interface (runtime-neutral: Capacity, Run, Park, Observe, Delete; optionally Leader and Reachability), labels, CheckJSONTypes
+internal/cluster/       Backend interface (runtime-neutral: Capacity, Run, Park, Observe, Delete; optionally Leader, Reachability, and Progress), labels, CheckJSONTypes
   manifests/            pure builders that return Kubernetes objects as map[string]any
   fake/                 in-memory backend
   kube/                 client-go backend with server-side apply and a kind allowlist; builds manifests from specs
@@ -65,7 +65,8 @@ internal/cluster/       Backend interface (runtime-neutral: Capacity, Run, Park,
 internal/controller/    reconcile loop: restart (ADR-0040) → admit (own class, then fallbacks; ADR-0037) → observe → park → remove; placement.go decides where workloads run;
                         moveback.go: moving workloads back from a fallback once their class has room (ADR-0039);
                         restart.go: restarting failed replicas on their own, with a back-off and a limit (ADR-0040);
-                        trouble.go: noting when a running workload isn't running normally, and when that's over (ADR-0045)
+                        trouble.go: noting when a running workload isn't running normally, and when that's over (ADR-0045);
+                        progress.go: failing a start that's stuck, not one that's slow, and noting its steps (ADR-0049)
 internal/agent/         the node agent: syncs with the control plane and runs workloads through drivers
   protocol/             the Sync messages, status codes, and the fixed reasons they map to
   transport/            bounded HTTPS/mTLS protocol.Conn and hub adapter (ADR-0026); registration/region/revocation authorization required;
@@ -88,7 +89,8 @@ internal/agent/         the node agent: syncs with the control plane and runs wo
   drivers/vmnet/        a macos-vz VM's network in user space (gVisor's stack): which destinations it may reach, its DNS (dns.go), and
                         how much of the Mac's memory its connections may hold (held.go)
   drivers/logfile/      private output windows, durable retained offsets, and filesystem block reclamation (ADR-0025)
-  drivers/pythonruntime/ shared embedded Python model policy and workers (regenerate with ml/scripts/bundle_native.py)
+  drivers/pythonruntime/ shared embedded Python model policy and workers (regenerate with ml/scripts/bundle_native.py), and reading
+                        what an endpoint's worker says about its start (worker.go)
 internal/metering/      usage accounting: events → metered intervals → hourly usage records per attempt (no money)
 internal/output/        workload output (ADR-0024): stores what agents ship, credentials removed, and trims and expires it, counting what's removed
 internal/devseed/       dev tenants (acme and globex untrusted, internal trusted), with a limit for every class (0 where none is given)

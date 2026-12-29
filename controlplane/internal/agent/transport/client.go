@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -34,6 +35,9 @@ type Conn struct {
 	// relayMin is the least time between the relay's connections: relayMinInterval, which the
 	// control plane holds a machine to.
 	relayMin time.Duration
+	// progress is whether the control plane, as of its last answer, takes how far a start has come
+	// (progressHeader). It refuses a field it doesn't know, so an older one is never sent that.
+	progress atomic.Bool
 }
 
 var _ protocol.Conn = (*Conn)(nil)
@@ -138,6 +142,12 @@ func (e *Error) Error() string {
 }
 
 func (c *Conn) Sync(ctx context.Context, req protocol.SyncRequest) (protocol.SyncResponse, error) {
+	if !c.progress.Load() {
+		req.Statuses = slices.Clone(req.Statuses)
+		for i := range req.Statuses {
+			req.Statuses[i].Progress = 0
+		}
+	}
 	var out protocol.SyncResponse
 	err := c.call(ctx, "/agent/v1/sync", req, &out)
 	return out, err
@@ -180,6 +190,9 @@ func (c *Conn) call(ctx context.Context, path string, in, out any) error {
 		return fmt.Errorf("agent HTTPS connection failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if path == "/agent/v1/sync" {
+		c.progress.Store(resp.Header.Get(progressHeader) != "")
+	}
 	if resp.TLS == nil || !validNow(resp.TLS.VerifiedChains, c.now()) {
 		return errors.New("agent server certificate expired before its response")
 	}

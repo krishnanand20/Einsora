@@ -199,7 +199,13 @@ def test_serving_reexec_starts_offline_without_fetch_credentials(
     )
     monkeypatch.setenv("HF_TOKEN", "not-a-real-token")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "not-a-real-credential")
-    monkeypatch.setattr(native, "fetch_model", lambda *args, **kwargs: {})
+
+    def fetch(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        kwargs["downloaded"](5)
+        assert json.loads((tmp_path / "status.json").read_text())["downloaded"] == 5
+        return {}
+
+    monkeypatch.setattr(native, "fetch_model", fetch)
 
     def reexec(executable: str, args: list[str], env: dict[str, str]) -> None:
         assert args[-1] == "--prepared"

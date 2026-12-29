@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -41,6 +42,7 @@ type fakeEngine struct {
 	imageID           string
 	haveImage         bool
 	pullFailure       bool
+	pullAnswer        string // what a pull says before it blocks
 	pullBlock         <-chan struct{}
 	pullEntered       chan struct{}
 	pullOnce          sync.Once
@@ -109,9 +111,13 @@ func (f *fakeEngine) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == "/images/create" {
 		f.mu.Lock()
-		blocked, bad := f.pullBlock, f.pullFailure
+		blocked, bad, answer := f.pullBlock, f.pullFailure, f.pullAnswer
 		f.mu.Unlock()
 		f.pullOnce.Do(func() { close(f.pullEntered) })
+		if answer != "" {
+			_, _ = io.WriteString(w, answer)
+			w.(http.Flusher).Flush()
+		}
 		if blocked != nil {
 			select {
 			case <-blocked:

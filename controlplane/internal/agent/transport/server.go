@@ -195,6 +195,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			response, err = h.renew(r.Context(), id, leaf, req)
 		}
 	case "/agent/v1/sync":
+		w.Header().Set(progressHeader, "1")
 		var req protocol.SyncRequest
 		if err = decode(r.Body, &req); err == nil && req.Version != protocol.Version {
 			err = &inputError{errors.New("unsupported agent protocol")}
@@ -276,6 +277,11 @@ func (h *handler) authorizedNow(w http.ResponseWriter, r *http.Request, id uuid.
 	}
 	return true
 }
+
+// progressHeader says, on every answer to a sync, that this control plane takes protocol.Status.Progress
+// (ADR-0049). Both sides refuse fields they don't know, and ignore headers they don't, so agents and
+// control planes from before it keep working with newer ones.
+const progressHeader = "X-Einsora-Agent-Progress"
 
 const (
 	// maxWorking bounds the requests other than syncs in progress at once, from every machine together.

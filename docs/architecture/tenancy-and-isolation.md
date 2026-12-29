@@ -168,7 +168,9 @@ checks each machine:
   that ran before but whose data directory is gone fails instead of starting with an empty one.
 - Native MLX endpoints fetch models into per-workload storage and validate them with the same
   `einsora_ml.validate` policy before loading weights. Accepted snapshots have a checksum manifest;
-  reused files are revalidated. Serving re-execs offline without the download credentials and loads
+  reused files are revalidated, and downloaded again if they changed. An endpoint waiting to restart on its own keeps its
+  model and any files it finished downloading, in its own storage only; once it's stopped, deleted, or out of restarts,
+  they're deleted ([ADR-0049](../adr/0049-downloads-dont-count-as-being-stuck.md)). Serving re-execs offline without the download credentials and loads
   only that local model with remote code disabled. API requests cannot select another model, an
   adapter, or a file. The access proxy accepts an endpoint key made for that endpoint
   ([ADR-0032](../adr/0032-endpoint-api-keys.md)), or an API token, and checks its active user (for a

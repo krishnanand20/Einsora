@@ -843,14 +843,14 @@ func (d *Driver) Statuses(ctx context.Context) ([]protocol.Status, error) {
 				process.StopAll(d.forget(id), 0) // its kernels would go on without it
 				s.State, s.Code = protocol.StateFailed, protocol.CodeExited
 				if st.Kind == domain.KindEndpoint {
-					s.Code = d.endpointCode(st, true)
+					s.Code, _ = d.workerStatus(st, true)
 				}
 			case d.healthy(ctx, d.socket(st), healthPath(st)):
 				s.State, s.Access = protocol.StateReady, &protocol.Access{Socket: d.socket(st), Token: st.Token}
 			default:
 				s.State, s.Code = protocol.StateProgressing, protocol.CodeStarting
 				if st.Kind == domain.KindEndpoint {
-					s.Code = d.endpointCode(st, false)
+					s.Code, s.Progress = d.workerStatus(st, false)
 				}
 			}
 		default:

@@ -87,6 +87,7 @@ var (
 	_ cluster.Backend      = (*Hub)(nil)
 	_ cluster.Leader       = (*Hub)(nil)
 	_ cluster.Reachability = (*Hub)(nil)
+	_ cluster.Progress     = (*Hub)(nil)
 )
 
 // session is what the hub knows about one machine's agent since the hub started: runtime state,
@@ -95,7 +96,8 @@ type session struct {
 	inventory     protocol.Inventory // validated
 	hasInventory  bool
 	statuses      map[uuid.UUID]protocol.Status
-	since         time.Time // when the agent first synced since the hub started
+	starts        map[uuid.UUID]start // how far the workloads in progress have come (LastProgress)
+	since         time.Time           // when the agent first synced since the hub started
 	lastSync      time.Time
 	heartbeatAt   time.Time
 	polling       int    // syncs waiting right now
@@ -119,6 +121,59 @@ type session struct {
 	sentAt  map[uuid.UUID]uint64
 }
 
+// start is how far one attempt of a workload that isn't ready yet has come.
+type start struct {
+	attempt int64
+	at      time.Time // when it last got further
+	// steps is how far each step had come when it was last reported, by its fixed reason, so an agent's
+	// own words are never kept. Only a step it hadn't been at, or more of one, counts, so a report that
+	// goes back and forth between two isn't progress.
+	steps map[string]int64
+}
+
+// follow updates how far the machine's starts have come from its latest statuses (ADR-0049). The first
+// report of an attempt counts as progress. A download that starts over, as when its machine's Docker or
+// agent restarts, counts again from there: how long that can go on is bounded by the controller. A start
+// its agent doesn't mention, such as right after the agent restarted, keeps what it had for as long as
+// the agent is told to run it, and one it wasn't told to run is ignored. Call with h.mu held.
+func (s *session) follow(statuses map[uuid.UUID]protocol.Status, now time.Time) {
+	starts := map[uuid.UUID]start{}
+	for id, was := range s.starts {
+		if _, reported := statuses[id]; !reported && s.sent[id] == (instruction{was.attempt, protocol.ModeRun}) {
+			starts[id] = was
+		}
+	}
+	for id, st := range statuses {
+		if st.State != protocol.StateProgressing || s.sent[id] != (instruction{st.Attempt, protocol.ModeRun}) {
+			continue
+		}
+		step := protocol.ProgressReason(st.Code)
+		was, ok := s.starts[id]
+		if !ok || was.attempt != st.Attempt {
+			was = start{attempt: st.Attempt, at: now, steps: map[string]int64{step: st.Progress}}
+		}
+		if last, been := was.steps[step]; !been || st.Progress > last {
+			was.at = now
+		}
+		was.steps[step] = st.Progress
+		starts[id] = was
+	}
+	s.starts = starts
+}
+
+// LastProgress is when the agent last reported that ref's current attempt got further. Before its first
+// report, that's when the hub started: what was reported to an earlier one isn't known.
+func (h *Hub) LastProgress(ref cluster.Ref) time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if s, ok := h.sessions[ref.MachineID]; ok {
+		if st, ok := s.starts[ref.ID]; ok && st.attempt == ref.Attempt {
+			return st.at
+		}
+	}
+	return h.started
+}
+
 // instruction is what a desired state told an agent to do with one workload.
 type instruction struct {
 	attempt int64
@@ -126,15 +181,16 @@ type instruction struct {
 }
 
 // modeFor is what the agent should do with a workload of kind in state: run it while it's admitted,
-// remove it when it's being deleted (and an endpoint whenever it's not running, as it keeps
-// nothing), and otherwise park it, keeping its disk.
-func modeFor(kind domain.WorkloadKind, state domain.State) protocol.Mode {
+// remove it when it's being deleted, and otherwise park it, keeping its disk. An endpoint that isn't
+// running keeps nothing, so it's removed, unless it restarts on its own and keeps its download
+// meanwhile (keeps, Workload.KeepsDownload).
+func modeFor(kind domain.WorkloadKind, state domain.State, keeps bool) protocol.Mode {
 	switch {
 	case state == domain.StateDeleting || state == domain.StateDeleted:
 		return protocol.ModeRemove
 	case state == domain.StateProvisioning || state == domain.StateRunning:
 		return protocol.ModeRun
-	case kind == domain.KindEndpoint:
+	case kind == domain.KindEndpoint && !keeps:
 		return protocol.ModeRemove
 	}
 	return protocol.ModePark
@@ -334,6 +390,7 @@ func (h *Hub) sync(ctx context.Context, id uuid.UUID, req protocol.SyncRequest, 
 	}
 	h.mu.Lock()
 	s.statuses, s.statusesKnown, s.lastSync, s.applied, s.local = statuses, true, now, req.Applied, local
+	s.follow(statuses, now)
 	h.mu.Unlock()
 
 	if err := h.recordInventory(ctx, s, m, req.Inventory, now); err != nil {
@@ -362,7 +419,7 @@ func (h *Hub) sync(ctx context.Context, id uuid.UUID, req protocol.SyncRequest, 
 	if err := ctx.Err(); err != nil {
 		return protocol.SyncResponse{}, err
 	}
-	desired, err := h.desired(ctx, m)
+	desired, err := h.desired(ctx, m, statuses)
 	if err != nil {
 		return protocol.SyncResponse{}, err
 	}
@@ -493,18 +550,24 @@ func printable(s string) bool {
 // desired is what machine m should be doing: every workload placed on it, by state. Placed and
 // admitted ones run; deleting ones are removed; endpoints that stopped are removed (they keep
 // nothing); everything else is parked, keeping its disk.
-func (h *Hub) desired(ctx context.Context, m domain.Machine) ([]protocol.Desired, error) {
-	var ws []domain.Workload
+func (h *Hub) desired(ctx context.Context, m domain.Machine, has map[uuid.UUID]protocol.Status) ([]protocol.Desired, error) {
+	var ws, left []domain.Workload
 	if err := h.store.InTx(ctx, func(q store.Queries) error {
 		var err error
-		ws, err = q.WorkloadsOnMachine(ctx, m.ID)
+		if ws, err = q.WorkloadsOnMachine(ctx, m.ID); err != nil {
+			return err
+		}
+		left, err = leftBehind(ctx, q, m, ws, has)
 		return err
 	}); err != nil {
 		return nil, err
 	}
-	out := make([]protocol.Desired, 0, len(ws))
+	out := make([]protocol.Desired, 0, len(ws)+len(left))
+	for _, w := range left {
+		out = append(out, protocol.Desired{ID: w.ID, Mode: protocol.ModeRemove, Attempt: w.Attempt, Kind: w.Kind, Driver: w.Driver})
+	}
 	for _, w := range ws {
-		d := protocol.Desired{ID: w.ID, Mode: modeFor(w.Kind, w.State), Attempt: w.Attempt, Kind: w.Kind, Driver: w.Driver,
+		d := protocol.Desired{ID: w.ID, Mode: modeFor(w.Kind, w.State, w.KeepsDownload()), Attempt: w.Attempt, Kind: w.Kind, Driver: w.Driver,
 			StrongIsolation: w.TenantID != m.TenantID}
 		if err := h.describe(&d, w, m); err != nil && d.Mode == protocol.ModeRun {
 			// Removed from the catalog since. An agent leaves a workload that's already running
@@ -513,6 +576,38 @@ func (h *Hub) desired(ctx context.Context, m domain.Machine) ([]protocol.Desired
 			h.log.Warn("workload can't be fully described to its agent", "workload", w.ID, "err", err)
 		}
 		out = append(out, d)
+	}
+	return out, nil
+}
+
+// maxLeftBehind bounds the lookups for one sync. A machine has few of these, if any; the rest wait for the
+// next one.
+const maxLeftBehind = 32
+
+// leftBehind is the endpoints that m still has though the store placed them on another machine since:
+// one that kept its download to restart (Workload.KeepsDownload), and restarted elsewhere. An agent never
+// removes what it isn't told to, so it's told. Only an endpoint of the machine's own team that the store
+// knows is somewhere else counts: anything else a machine has and the store doesn't list is kept.
+func leftBehind(ctx context.Context, q store.Queries, m domain.Machine, placed []domain.Workload, has map[uuid.UUID]protocol.Status) ([]domain.Workload, error) {
+	var out []domain.Workload
+	looked := 0
+	for id := range has {
+		if slices.ContainsFunc(placed, func(w domain.Workload) bool { return w.ID == id }) {
+			continue
+		}
+		if looked++; looked > maxLeftBehind {
+			break
+		}
+		w, err := q.GetWorkloadHistory(ctx, m.TenantID, id)
+		if domain.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if w.Kind == domain.KindEndpoint && w.MachineID != uuid.Nil && w.MachineID != m.ID {
+			out = append(out, w)
+		}
 	}
 	return out, nil
 }
@@ -667,7 +762,7 @@ func (h *Hub) Observe(ctx context.Context, ref cluster.Ref) (cluster.Observed, s
 	}
 	// Only a report from after the agent applied what the store now expects answers it; anything
 	// earlier, even no status at all, is still in progress.
-	want := instruction{ref.Attempt, modeFor(ref.Kind, ref.State)}
+	want := instruction{ref.Attempt, modeFor(ref.Kind, ref.State, false)} // only an endpoint that failed or waits keeps its download
 	if g, sent := s.sentAt[ref.ID]; !sent || s.sent[ref.ID] != want || s.applied < g {
 		return cluster.ObservedProgressing, "", nil
 	}

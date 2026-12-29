@@ -167,7 +167,9 @@ func (e *engine) image(ctx context.Context, ref string) (string, error) {
 	return result.ID, err
 }
 
-func (e *engine) ensureImage(ctx context.Context, ref string) (string, error) {
+// ensureImage returns image ref's ID, pulling it if it isn't here. Meanwhile it calls progress with how
+// far the pull has come: a number that only grows, by about a byte for each one downloaded or unpacked.
+func (e *engine) ensureImage(ctx context.Context, ref string, progress func(int64)) (string, error) {
 	id, err := e.image(ctx, ref)
 	if err == nil {
 		return id, nil
@@ -180,23 +182,79 @@ func (e *engine) ensureImage(ctx context.Context, ref string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	decoder := json.NewDecoder(io.LimitReader(resp.Body, 16<<20))
+	// The answer goes on for as long as the pull does, a message at a time, so only each one is bounded.
+	body := &io.LimitedReader{R: resp.Body}
+	decoder := json.NewDecoder(body)
+	var so pullProgress
 	for {
-		var progress struct {
-			Error string `json:"error"`
-		}
-		err := decoder.Decode(&progress)
+		var message pullMessage
+		body.N = maxPullMessage
+		err := decoder.Decode(&message)
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
 			return "", fmt.Errorf("pull image: %w", err)
 		}
-		if progress.Error != "" {
-			return "", fmt.Errorf("pull image: %s", redact.Secrets(progress.Error))
+		if message.Error != "" {
+			return "", fmt.Errorf("pull image: %s", redact.Secrets(message.Error))
+		}
+		if so.add(message) {
+			progress(so.total)
 		}
 	}
 	return e.image(ctx, ref)
+}
+
+// maxPullMessage bounds one message of a pull's answer, and maxPullParts what's remembered of it.
+const (
+	maxPullMessage = 1 << 20
+	maxPullParts   = 4096
+)
+
+// pullMessage is one message of a pull's answer: an error, or what one layer (ID) is at.
+type pullMessage struct {
+	Error  string `json:"error"`
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Detail struct {
+		Current int64  `json:"current"`
+		Units   string `json:"units"` // "s" while a containerd image store unpacks: seconds, not bytes
+	} `json:"progressDetail"`
+}
+
+// pullProgress adds up how far each layer has come with each thing done to it. A layer that starts over
+// adds nothing until it's past where it was.
+type pullProgress struct {
+	parts map[[2]string]int64
+	total int64
+}
+
+// add reports whether m was progress. Other messages, such as that a layer is waiting, or tried again
+// in 5 seconds, then 4, aren't.
+func (p *pullProgress) add(m pullMessage) bool {
+	n := m.Detail.Current
+	switch m.Status {
+	case "Downloading", "Extracting":
+		if m.Detail.Units != "" {
+			return false
+		}
+	case "Download complete", "Pull complete", "Already exists":
+		n = 1
+	default:
+		return false
+	}
+	part := [2]string{m.ID, m.Status}
+	was, known := p.parts[part]
+	if n <= was || !known && len(p.parts) >= maxPullParts {
+		return false
+	}
+	if p.parts == nil {
+		p.parts = map[[2]string]int64{}
+	}
+	p.parts[part] = n
+	p.total += n - was
+	return true
 }
 
 type containerInfo struct {

@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Protocol
 
-from einsora_ml.local import failure, fetch_model
+from einsora_ml.local import Status, failure, fetch_model
 
 MAX_BODY_BYTES = 1024**2
 MAX_CONTEXT_TOKENS = 8192
@@ -371,23 +371,25 @@ def main() -> int:
     args = parser.parse_args()
     os.umask(0o077)
 
-    def stage(name: str, code: str = "") -> None:
-        tmp = args.status.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"stage": name, "code": code}), encoding="utf-8")
-        tmp.replace(args.status)
-
+    status = Status(args.status)
     phase = "fetching"
     try:
         if args.prepared and not args.model_dir.is_dir():
             raise ValueError("prepared model is missing")
-        fetch_model(args.source, args.model_dir, args.max_bytes, stage=stage)
+        fetch_model(
+            args.source,
+            args.model_dir,
+            args.max_bytes,
+            stage=status.stage,
+            downloaded=status.downloaded,
+        )
         # The model loader gets a local, validated directory and cannot fetch anything else.
         for name in list(os.environ):
             if name.startswith(("AWS_", "HF_")):
                 os.environ.pop(name, None)
         os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
         phase = "loading"
-        stage(phase)
+        status.stage(phase)
         if not args.prepared:
             # Hub/Transformers cache offline flags at import. Start serving in a fresh process
             # image whose environment is offline and contains no model-download credentials.
@@ -399,11 +401,11 @@ def main() -> int:
         engine = MLXEngine(args.model_dir)
         token = os.environ.pop("EINSORA_NATIVE_TOKEN")
         with Server(args.socket, args.source, token, engine) as server:
-            stage("ready")
+            status.stage("ready")
             server.serve_forever()
     except Exception as exc:
         code, detail = failure(exc, phase)
-        stage("failed", code)
+        status.stage("failed", code)
         print(json.dumps(detail), file=sys.stderr)
         return 1
     return 0

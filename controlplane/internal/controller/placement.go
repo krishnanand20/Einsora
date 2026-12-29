@@ -243,6 +243,13 @@ func (p *pool) choose(w domain.Workload, g catalog.GPUClass) (placement, int, st
 		return placement{class: g.ID}, free, "", true
 	}
 	candidates := p.candidates(w)
+	// An endpoint that restarts on its own goes back to the machine that has its download, if there's room
+	// (ADR-0049). After a few restarts in a row it goes anywhere, as that machine may be what's wrong.
+	back := uuid.Nil
+	if w.KeepsDownload() && w.Restarts <= restartsInPlace {
+		back = w.MachineID
+		slices.SortStableFunc(candidates, func(a, b *slot) int { return cmp.Compare(btoi(b.m.ID == back), btoi(a.m.ID == back)) })
+	}
 	diskBound := w.MachineID != uuid.Nil && w.Kind != domain.KindEndpoint
 	if diskBound && len(candidates) == 0 {
 		return placement{}, 0, "waiting for its machine to come online: its disk is there", false
@@ -266,7 +273,7 @@ func (p *pool) choose(w domain.Workload, g catalog.GPUClass) (placement, int, st
 		pl := placement{class: g.ID, machineID: s.m.ID, machine: s.m.Name, driver: driver}
 		// Replicas prefer machines apart, so one machine going away doesn't take the endpoint down;
 		// never a reason to wait.
-		if !p.replicasOn[w.EndpointID()][s.m.ID] || w.Kind != domain.KindEndpoint {
+		if !p.replicasOn[w.EndpointID()][s.m.ID] || w.Kind != domain.KindEndpoint || s.m.ID == back {
 			return pl, n, "", true
 		}
 		if sharedFree < 0 {
@@ -289,6 +296,13 @@ func (p *pool) choose(w domain.Workload, g catalog.GPUClass) (placement, int, st
 		return placement{}, 0, fmt.Sprintf("waiting for a machine that can run %s to come online", g.ID), false
 	}
 	return placement{}, free, "", false
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // plural names a kind of workload in a reason.

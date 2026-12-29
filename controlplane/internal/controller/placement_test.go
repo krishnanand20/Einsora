@@ -408,6 +408,57 @@ func TestReplicasPreferDifferentMachines(t *testing.T) {
 	}
 }
 
+// A replica that restarts on its own goes back to the machine that has its download if there's room, even
+// beside another replica, and elsewhere otherwise. After a few restarts there it goes anywhere, and one
+// started by its user, which kept nothing, does too (ADR-0049).
+func TestARestartGoesBackToItsDownload(t *testing.T) {
+	cat := testutil.Catalog(t)
+	owner := uuid.New()
+	var ms []domain.Machine
+	var capacity cluster.Capacity
+	for _, name := range []string{"alpha", "bravo", "charlie"} {
+		m := domain.Machine{ID: uuid.New(), TenantID: owner, Name: name, Region: domain.RegionLocal, Sharing: domain.SharingPrivate}
+		ms = append(ms, m)
+		capacity.Machines = append(capacity.Machines, cluster.MachineCapacity{ID: m.ID, Devices: map[string]int{"l40s-48gb": 2}, VCPUs: 30, MemoryMiB: 192 * 1024,
+			Drivers: []cluster.Driver{{Name: domain.DriverDocker, Accelerators: []domain.AcceleratorKind{domain.AcceleratorNVIDIA}}}})
+	}
+	l40s, _ := cat.GPUClass("l40s-48gb")
+	endpoint := domain.Workload{ID: uuid.New(), TenantID: owner, Region: domain.RegionLocal, Kind: domain.KindEndpoint,
+		ImageID: "openai-endpoint", GPUClass: "l40s-48gb", PlacedClass: "l40s-48gb", GPUCount: 1, State: domain.StateRunning,
+		MachineID: ms[2].ID, Driver: domain.DriverDocker, Replica: 1}
+	two := endpoint
+	two.ID, two.ReplicaOf, two.Replica, two.State = uuid.New(), endpoint.ID, 2, domain.StatePending
+	busy := endpoint // both of charlie's GPUs are taken
+	busy.ID, busy.GPUCount = uuid.New(), 2
+
+	queued := func(w *domain.Workload) { w.State = domain.StateQueued }
+	movingBack := func(w *domain.Workload) { w.Restarting = true }
+	for _, tt := range []struct {
+		name     string
+		restarts int
+		but      func(*domain.Workload)
+		held     []domain.Workload
+		want     string
+	}{
+		{"a first restart, beside the endpoint", 1, nil, []domain.Workload{endpoint}, "charlie"},
+		{"the last one that prefers it", restartsInPlace, nil, []domain.Workload{endpoint}, "charlie"},
+		{"one that had to wait for room", 1, queued, []domain.Workload{endpoint}, "charlie"},
+		{"no room there", 1, nil, []domain.Workload{busy}, "alpha"},
+		{"it keeps failing there", restartsInPlace + 1, nil, []domain.Workload{endpoint}, "alpha"},
+		{"started by its user", 0, nil, []domain.Workload{endpoint}, "alpha"},
+		{"moving back from a fallback, which keeps nothing", 1, movingBack, []domain.Workload{endpoint}, "alpha"},
+	} {
+		w := two
+		w.Restarts = tt.restarts
+		if tt.but != nil {
+			tt.but(&w)
+		}
+		if pl, _, _, ok := newPool(cat, capacity, ms, tt.held).choose(w, l40s); !ok || pl.machine != tt.want {
+			t.Errorf("%s: placed on %q (ok=%v), want %s", tt.name, pl.machine, ok, tt.want)
+		}
+	}
+}
+
 // Moving back asks what would fit once a workload stopped (ADR-0039): release gives back exactly
 // what it held, and a clone answers without changing the pass's pool. Metal stays reserved while any
 // native CPU workload is left on the Mac.

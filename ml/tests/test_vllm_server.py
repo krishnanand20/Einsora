@@ -66,6 +66,8 @@ def test_fetch_credentials_are_removed_before_vllm_import(
     def fetch(source: str, dest: Path, limit: int, **kwargs: Any) -> dict[str, Any]:
         assert source == "hf://org/model" and dest == model and limit == 1048576
         calls.append("validated")
+        kwargs["downloaded"](5)
+        assert json.loads((tmp_path / "status.json").read_text())["downloaded"] == 5
         return {}
 
     def execute(executable: str, args: list[str], env: dict[str, str]) -> None:

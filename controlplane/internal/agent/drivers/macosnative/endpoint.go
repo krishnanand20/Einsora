@@ -5,13 +5,10 @@ package macosnative
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/process"
 	"github.com/krishnanand20/einsora/controlplane/internal/agent/drivers/pythonruntime"
@@ -106,37 +103,7 @@ func (d *Driver) endpoint(w protocol.Desired, env string, st state) process.Spec
 	return spec
 }
 
-// Only fixed codes from the worker enter a status or timeline. Its status file lives in a writable
-// directory, so never follow a symlink or read an unbounded file from outside the sandbox.
-func (d *Driver) endpointCode(st state, exited bool) protocol.Code {
-	fallback := protocol.CodeFetchingModel
-	if exited {
-		fallback = protocol.CodeExited
-	}
-	f, err := os.OpenFile(filepath.Join(d.runDir(st), "status.json"), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return fallback
-	}
-	defer func() { _ = f.Close() }()
-	var status struct {
-		Stage string        `json:"stage"`
-		Code  protocol.Code `json:"code"`
-	}
-	if err := json.NewDecoder(io.LimitReader(f, 4096)).Decode(&status); err != nil {
-		return fallback
-	}
-	if exited {
-		switch status.Code {
-		case protocol.CodeModelRejected, protocol.CodeModelNotFound, protocol.CodeImage, protocol.CodeDriverProblem:
-			return status.Code
-		}
-		return fallback
-	}
-	switch status.Stage {
-	case "validating":
-		return protocol.CodeValidatingModel
-	case "loading":
-		return protocol.CodeLoadingModel
-	}
-	return fallback
+// workerStatus is what the endpoint's worker last said about its start (pythonruntime.WorkerStatus).
+func (d *Driver) workerStatus(st state, exited bool) (code protocol.Code, downloaded int64) {
+	return pythonruntime.WorkerStatus(filepath.Join(d.runDir(st), "status.json"), exited)
 }

@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from einsora_ml.local import failure, fetch_model
+from einsora_ml.local import Status, failure, fetch_model
 
 
 def server_command(
@@ -59,16 +59,18 @@ def main() -> int:
     args = parser.parse_args()
     os.umask(0o077)
 
-    def stage(name: str, code: str = "") -> None:
-        temporary = args.status.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"stage": name, "code": code}), encoding="utf-8")
-        temporary.replace(args.status)
-
+    status = Status(args.status)
     phase = "fetching"
     try:
         if not 1 <= args.devices <= 64:
             raise ValueError("vLLM requires an explicit NVIDIA allocation")
-        fetch_model(args.source, args.model_dir, args.max_bytes, stage=stage)
+        fetch_model(
+            args.source,
+            args.model_dir,
+            args.max_bytes,
+            stage=status.stage,
+            downloaded=status.downloaded,
+        )
         config = json.loads((args.model_dir / "config.json").read_text(encoding="utf-8"))
         limits = [8192]
         for key in ("max_position_embeddings", "n_positions"):
@@ -79,7 +81,7 @@ def main() -> int:
             args.model_dir, args.source, args.socket, args.devices, min(limits)
         )
         phase = "loading"
-        stage(phase)
+        status.stage(phase)
         environ = {
             key: value for key, value in os.environ.items() if not key.startswith(("HF_", "AWS_"))
         }
@@ -91,7 +93,7 @@ def main() -> int:
         os.execvpe(sys.executable, command, environ)  # noqa: S606 - pinned interpreter and fixed module
     except Exception as exc:
         code, detail = failure(exc, phase)
-        stage("failed", code)
+        status.stage("failed", code)
         print(json.dumps(detail), file=sys.stderr)
         return 1
     return 0

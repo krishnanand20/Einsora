@@ -145,6 +145,9 @@ def test_server_starts_without_credentials_or_llama_settings(
 
     def fetch(*args: Any, **kwargs: Any) -> dict[str, Any]:
         fetched.update(kwargs)
+        kwargs["downloaded"](5)
+        said = {"stage": "fetching", "code": "", "downloaded": 5}
+        assert json.loads(status.read_text()) == said
         return {"model_file": "Q4_K_M/model-Q4_K_M.gguf"}
 
     def execve(path: str, args: list[str], env: dict[str, str]) -> None:

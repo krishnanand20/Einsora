@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from einsora_ml.ingest import ModelSourceError
-from einsora_ml.local import failure, fetch_model
+from einsora_ml.local import Status, failure, fetch_model
 
 #: The same bounds as Einsora's other endpoints: an 8192-token context shared by four requests at
 #: a time, and at most 4096 generated tokens per request.
@@ -113,17 +113,18 @@ def main() -> int:
     args = parser.parse_args()
     os.umask(0o077)  # llama-server's socket inherits it
 
-    def stage(name: str, code: str = "") -> None:
-        temporary = args.status.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"stage": name, "code": code}), encoding="utf-8")
-        temporary.replace(args.status)
-
+    status = Status(args.status)
     phase = "starting"
     try:
         offload(args.accelerator, args.devices)  # before downloading anything
         phase = "fetching"
         manifest = fetch_model(
-            args.source, args.model_dir, args.max_bytes, model_format="gguf", stage=stage
+            args.source,
+            args.model_dir,
+            args.max_bytes,
+            model_format="gguf",
+            stage=status.stage,
+            downloaded=status.downloaded,
         )
         # The validated file, by an absolute path: never a name a server could read as a flag.
         model_file = args.model_dir.absolute() / str(manifest["model_file"])
@@ -137,13 +138,13 @@ def main() -> int:
             args.threads,
         )
         phase = "loading"
-        stage(phase)
+        status.stage(phase)
         environ = {k: v for k, v in os.environ.items() if not k.startswith(_REMOVED_ENV)}
         environ["LLAMA_API_KEY"] = environ.pop("EINSORA_NATIVE_TOKEN")
         os.execve(command[0], command, environ)  # noqa: S606 - pinned server and fixed arguments
     except Exception as exc:
         code, detail = failure(exc, phase)
-        stage("failed", code)
+        status.stage("failed", code)
         print(json.dumps(detail), file=sys.stderr)
         return 1
     return 0

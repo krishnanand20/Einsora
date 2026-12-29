@@ -31,7 +31,9 @@ var errNotInCatalog = errors.New("is no longer offered by this installation")
 type Options struct {
 	// Region is the one region this controller reconciles (ADR-0009). It never sees, counts, or
 	// admits another region's workloads. Empty means local, the region of a Solo install.
-	Region           domain.Region
+	Region domain.Region
+	// ProvisionTimeout is how long a start may go without getting any further (cluster.Progress) before it
+	// fails; without that, how long it may take. No start takes longer than longestStart.
 	ProvisionTimeout time.Duration
 	// LeaseTTL is how long the region's lease lasts between renewals; zero means three intervals,
 	// at least 30 seconds.
@@ -70,6 +72,9 @@ type Controller struct {
 	// trouble is what's wrong with running workloads, and what their timelines say of it (noteTrouble).
 	// A workload missing from it is looked up in its timeline, once, as for cutOff.
 	trouble map[uuid.UUID]trouble
+
+	// steps is the step each starting workload is at, and whether its timeline says so (noteStep).
+	steps map[uuid.UUID]step
 
 	// Moving back from a fallback (ADR-0039): noted is what was last noted on each workload that
 	// could move back, so it's said once while the same holds; paused is when each endpoint's moves
@@ -543,7 +548,7 @@ func (c *Controller) observe(ctx context.Context) error {
 	if err != nil {
 		return wrap("observe", err)
 	}
-	running := map[uuid.UUID]bool{}
+	running, starting := map[uuid.UUID]bool{}, map[uuid.UUID]bool{}
 	defer func() {
 		for id := range c.cutOff {
 			if !running[id] { // it changed state, which ends what its notes were about
@@ -555,9 +560,14 @@ func (c *Controller) observe(ctx context.Context) error {
 				delete(c.trouble, id)
 			}
 		}
+		for id := range c.steps {
+			if !starting[id] {
+				delete(c.steps, id)
+			}
+		}
 	}()
 	for _, w := range ws {
-		running[w.ID] = w.State == domain.StateRunning
+		running[w.ID], starting[w.ID] = w.State == domain.StateRunning, w.State == domain.StateProvisioning
 		ref, err := c.ref(ctx, w)
 		var obs cluster.Observed
 		var reason string
@@ -567,9 +577,9 @@ func (c *Controller) observe(ctx context.Context) error {
 		if err != nil {
 			// A status that can't be read must not hold GPUs forever: the provisioning timeout
 			// still applies.
-			if w.State == domain.StateProvisioning && c.now().Sub(w.UpdatedAt) > c.opts.ProvisionTimeout {
+			if why := c.overdue(w, ref, obs); why != "" {
 				c.logError("observe failed", w, err)
-				c.fail(ctx, w, fmt.Sprintf("not ready after %s: couldn't read its status from the runtime", c.opts.ProvisionTimeout))
+				c.fail(ctx, w, why+": couldn't read its status from the runtime")
 				continue
 			}
 			c.retryLater(ctx, w, "read its status from the runtime", err)
@@ -619,11 +629,12 @@ func (c *Controller) observe(ctx context.Context) error {
 				c.noteTrouble(ctx, w, reason)
 			}
 			continue
+		case w.State == domain.StateProvisioning && obs == cluster.ObservedProgressing:
+			c.noteStep(ctx, w, reason)
 		}
 		// Still provisioning, including when the move to running didn't happen: a workload must
 		// never hold GPUs forever.
-		if w.State == domain.StateProvisioning && c.now().Sub(w.UpdatedAt) > c.opts.ProvisionTimeout {
-			why := fmt.Sprintf("not ready after %s", c.opts.ProvisionTimeout)
+		if why := c.overdue(w, ref, obs); why != "" {
 			if reason != "" {
 				why += ": " + reason
 			}
@@ -932,6 +943,9 @@ func (c *Controller) place(ctx context.Context, w domain.Workload, pl placement,
 	}
 	if server != "" {
 		reason += ", served by " + server
+	}
+	if w.KeepsDownload() && pl.machineID == w.MachineID {
+		reason += "; it ran there before, so it goes on with what it downloaded" // ADR-0049
 	}
 	reason += fallback
 	if g, ok := c.catalog.GPUClass(pl.class); ok && pl.driver == domain.DriverMacOSNative && g.Accelerator == domain.AcceleratorCPU {

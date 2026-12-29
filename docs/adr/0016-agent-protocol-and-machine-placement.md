@@ -5,6 +5,10 @@
 - **Deciders:** Krishnanand
 - **Amends:** ADR-0013 (the agent), and AGENTS.md rule 2
 
+> **Amended by [ADR-0049](0049-downloads-dont-count-as-being-stuck.md) (2026-12-29):** a status also says how far a step such
+> as a download has come. An endpoint that failed and restarts on its own is parked, not removed, so it keeps its
+> download; if it restarts on another machine, the one it left is told to remove it.
+
 ## Context
 
 ADR-0013 decided that a node agent runs workloads on Macs and Linux machines, connecting outbound with

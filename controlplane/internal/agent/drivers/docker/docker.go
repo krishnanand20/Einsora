@@ -79,6 +79,7 @@ type Driver struct {
 	mu                 sync.Mutex
 	locks              map[uuid.UUID]*sync.Mutex
 	jobs               map[uuid.UUID]context.CancelFunc
+	pulls              map[uuid.UUID]int64 // how far each image being pulled has come (ensureImage)
 	closed             bool
 	wg                 sync.WaitGroup
 	alloc              sync.Mutex
@@ -90,6 +91,10 @@ const (
 	// checkEvery is how often a Docker that works is checked again: it may have been restarted with
 	// other settings between two statuses.
 	checkEvery = 5 * time.Minute
+	// pullTimeout bounds getting an image and starting its container, and stopTimeout stopping one. A pull
+	// that's stuck ends long before: the control plane sees it get no further, and calls it off (ADR-0049).
+	pullTimeout = 24 * time.Hour
+	stopTimeout = 30 * time.Minute
 )
 
 // newDriver makes a driver on e, which check decides is usable or not. If it isn't there's no driver,
@@ -139,7 +144,7 @@ func newDriver(opts Options, e *engine, check func(context.Context) (found, erro
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &Driver{opts: opts, engine: e, check: check, instance: hex.EncodeToString(instance[:8]), runs: runs, bundle: bundle,
 		user: fmt.Sprintf("%d:%d", uid, gid), uid: uid, gid: gid, ctx: ctx, cancel: cancel,
-		locks: map[uuid.UUID]*sync.Mutex{}, jobs: map[uuid.UUID]context.CancelFunc{}}
+		locks: map[uuid.UUID]*sync.Mutex{}, jobs: map[uuid.UUID]context.CancelFunc{}, pulls: map[uuid.UUID]int64{}}
 	if unusable == nil {
 		d.found(gpus)
 	}
@@ -316,14 +321,23 @@ func (d *Driver) schedule(st state) {
 		d.mu.Unlock()
 		return
 	}
-	ctx, cancel := context.WithTimeout(d.ctx, 30*time.Minute)
+	timeout := stopTimeout
+	if st.Phase == preparing {
+		timeout = pullTimeout
+	}
+	ctx, cancel := context.WithTimeout(d.ctx, timeout)
 	d.jobs[st.Desired.ID] = cancel
 	d.wg.Add(1)
 	d.mu.Unlock()
 	go func() {
 		defer d.wg.Done()
 		defer cancel()
-		defer func() { d.mu.Lock(); delete(d.jobs, st.Desired.ID); d.mu.Unlock() }()
+		defer func() {
+			d.mu.Lock()
+			delete(d.jobs, st.Desired.ID)
+			delete(d.pulls, st.Desired.ID)
+			d.mu.Unlock()
+		}()
 		if st.Phase == preparing {
 			d.prepare(ctx, st)
 		} else {
@@ -446,7 +460,11 @@ func (d *Driver) prepare(ctx context.Context, st state) {
 	if d.problem.Load() != nil {
 		return // it waits until Docker can run it: the next status tries again
 	}
-	image, err := d.engine.ensureImage(ctx, st.Desired.Runtime.Ref)
+	image, err := d.engine.ensureImage(ctx, st.Desired.Runtime.Ref, func(n int64) {
+		d.mu.Lock()
+		d.pulls[st.Desired.ID] = n
+		d.mu.Unlock()
+	})
 	if ctx.Err() != nil {
 		return
 	}
@@ -719,6 +737,9 @@ func (d *Driver) Statuses(ctx context.Context) ([]protocol.Status, error) {
 			if away || d.problem.Load() != nil {
 				s.Code = protocol.CodeUnchecked
 			}
+			d.mu.Lock()
+			s.Progress = d.pulls[st.Desired.ID]
+			d.mu.Unlock()
 			d.schedule(st)
 		case stopping, removing:
 			if away {
@@ -760,7 +781,7 @@ func (d *Driver) Statuses(ctx context.Context) ([]protocol.Status, error) {
 				if info.State.OOMKilled {
 					st.Code = protocol.CodeOutOfMemory
 				} else if st.Desired.Kind == domain.KindEndpoint {
-					st.Code = d.workerCode(st, true)
+					st.Code, _ = d.workerStatus(st, true)
 				}
 				if err := d.write(st); err != nil {
 					lock.Unlock()
@@ -772,7 +793,7 @@ func (d *Driver) Statuses(ctx context.Context) ([]protocol.Status, error) {
 			default:
 				s.Code = protocol.CodeStarting
 				if st.Desired.Kind == domain.KindEndpoint {
-					s.Code = d.workerCode(st, false)
+					s.Code, s.Progress = d.workerStatus(st, false)
 				}
 			}
 		default:
@@ -836,32 +857,9 @@ func (d *Driver) healthy(ctx context.Context, st state) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-func (d *Driver) workerCode(st state, exited bool) protocol.Code {
-	fallback := protocol.CodeFetchingModel
-	if exited {
-		fallback = protocol.CodeExited
-	}
-	var status struct {
-		Stage string        `json:"stage"`
-		Code  protocol.Code `json:"code"`
-	}
-	if err := readJSON(filepath.Join(d.run(st), "status.json"), &status); err != nil {
-		return fallback
-	}
-	if exited {
-		switch status.Code {
-		case protocol.CodeModelRejected, protocol.CodeModelNotFound, protocol.CodeImage, protocol.CodeDriverProblem:
-			return status.Code
-		}
-		return fallback
-	}
-	switch status.Stage {
-	case "validating":
-		return protocol.CodeValidatingModel
-	case "loading":
-		return protocol.CodeLoadingModel
-	}
-	return fallback
+// workerStatus is what the endpoint's worker last said about its start (pythonruntime.WorkerStatus).
+func (d *Driver) workerStatus(st state, exited bool) (code protocol.Code, downloaded int64) {
+	return pythonruntime.WorkerStatus(filepath.Join(d.run(st), "status.json"), exited)
 }
 
 func downloadCredentials() []string {
