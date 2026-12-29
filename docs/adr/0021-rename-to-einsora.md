@@ -1,5 +1,9 @@
 # 0021. Rename the product to Einsora
 
+> **Update 2026-12-29:** the owner searched the trademark registers, found nothing like Einsora, and decided to release
+> without an attorney's opinion. Such a search can miss names that only sound alike. `einsora.com` is in use;
+> `einsora.dev` is still to be registered.
+
 - **Status:** Accepted
 - **Date:** 2026-11-01
 - **Deciders:** Krishnanand

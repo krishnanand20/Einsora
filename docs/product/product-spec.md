@@ -1,8 +1,8 @@
 # Einsora: product definition
 
 > The product's name is **Einsora** ([ADR-0021](../adr/0021-rename-to-einsora.md)), and it's MIT-licensed
-> ([ADR-0020](../adr/0020-name-and-licence.md)). Before the first release: a trademark attorney's view,
-> then register `einsora.dev` and `einsora.com`.
+> ([ADR-0020](../adr/0020-name-and-licence.md)). The owner searched the trademark registers, found nothing
+> like it, and decided to release under it (2026-12-29). Left: register `einsora.dev`.
 
 This is the north star for what we're building and for whom. Engineering docs say *how*; this
 document says *what* and *why*. Every roadmap item should trace back to something here.
@@ -109,7 +109,7 @@ Check this list again before launch, because these projects move fast.
 
 | Topic | What it means | Needed by |
 |---|---|---|
-| Licence and trademark | Licence: MIT (decided). Name: Einsora (decided); a trademark search (classes 9 and 42) and the `einsora.dev` domain before the first release | M1 |
+| Licence and trademark | Licence: MIT (decided). Name: Einsora (decided; trademark registers searched by the owner, 2026-12-29); the `einsora.dev` domain | M1 |
 | Privacy | Solo keeps everything local. Pools hold account data, so a pool operator needs a privacy notice (GDPR, DPDP, CCPA and others apply to operators, not to the software). | M4 |
 | Acceptable use | A default AUP template for pools: no attacks, no illegal content, no crypto mining on shared hosts | M4 |
 | Host disclosure | Clear in-product warnings that host owners can see guest data | M4 |
